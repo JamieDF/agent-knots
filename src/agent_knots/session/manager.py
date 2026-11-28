@@ -20,13 +20,22 @@ from typing import Any
 from agent_knots.events import Event, EventType, ToolCall, ToolResult
 from agent_knots.gitutil import (
     BranchResult,
+    adhoc_branch_name,
     branch_exists,
     current_branch,
     delete_branch_if_empty_async,
     ensure_session_branch_async,
+    ensure_worktree_async,
     is_dirty,
+    is_linked_worktree,
     is_repo,
+    remove_worktree_if_empty_async,
     session_branch_name,
+    task_branch,
+    task_branch_name,
+    unique_branch_name,
+    worktree_for_branch,
+    worktree_path,
 )
 from agent_knots.vault.store import VaultStore
 
@@ -118,6 +127,9 @@ class Session:
     branch: str | None = None
     branch_created: bool = False
     branch_base: str = ""
+    # True when start() made this session's git worktree (working_dir).
+    # Teardown only ever removes worktrees it created, and only if empty.
+    worktree_created: bool = False
     # Advisory sessions are read-only observers sharing another session's
     # working tree (a reviewer role on the same task). They never create
     # or switch branches — the writer owns HEAD — and never take over the
@@ -361,7 +373,13 @@ class SessionManager:
         # underneath an agent that had already started.
         branch_result = await self._ensure_branch(
             resolved_working_dir, project_id, task_id, session_id, advisory,
+            session_name=session_name, prompt=task_description or "",
         )
+        # Writers get their own worktree; advisory sessions get the
+        # writer's. Either way the session works there, never in the
+        # user's own checkout.
+        if branch_result.worktree:
+            resolved_working_dir = branch_result.worktree
 
         # Resolved once, synchronously, so any unavailable credential is
         # visible in the system prompt from the agent's first turn
@@ -418,6 +436,7 @@ class SessionManager:
             model=provider.model,
             branch=branch_result.name,
             branch_created=branch_result.created,
+            worktree_created=branch_result.worktree_created,
             branch_base=branch_result.base,
             advisory=advisory,
             allowed_tools=set(allowed_tools) if allowed_tools is not None else None,
@@ -642,7 +661,33 @@ class SessionManager:
             if self._repo_writers.get(session.working_dir) == session.id:
                 del self._repo_writers[session.working_dir]
 
+        owns_worktree = session.worktree_created and session.working_dir
+        if owns_worktree and session.branch and session.branch_base:
+            try:
+                removed = await remove_worktree_if_empty_async(
+                    Path(session.working_dir), session.branch, session.branch_base,
+                    delete_branch=session.branch_created,
+                )
+                if removed:
+                    message = (
+                        f"Removed empty branch {session.branch}." if session.branch_created
+                        else "Removed its empty worktree."
+                    )
+                    if session.branch_created:
+                        session.branch = None
+                    session._broadcast(Event(
+                        type=EventType.STATE_CHANGE,
+                        session_id=session.id,
+                        message=message,
+                        data={"branch": session.branch},
+                    ))
+            except Exception:
+                pass
+            return
+
         if not (session.branch_created and session.working_dir and session.branch_base):
+            return
+        if is_linked_worktree(Path(session.working_dir)):
             return
         try:
             deleted = await delete_branch_if_empty_async(
@@ -1206,57 +1251,116 @@ class SessionManager:
         task_id: str | None,
         session_id: str,
         advisory: bool,
+        *,
+        session_name: str = "",
+        prompt: str = "",
     ) -> BranchResult:
-        """Put this session on its own git branch, if that's possible here.
+        """Give this session its own branch in its own git worktree, if
+        that's possible here.
+
+        Writers work in a worktree under config.worktrees_dir(), so the
+        user's own checkout never moves and two agents on different tasks
+        never share a working tree. A task keeps one branch (stored on
+        Task.branch) and one worktree across sessions, so resuming it
+        lands back on the same uncommitted work.
+
+        Advisory sessions never branch: they read the writer's worktree.
 
         Every "no" is a skip carrying a reason, never an exception — a
         git problem is not a reason to refuse to start an agent.
-
-        Advisory sessions never branch: they share the writer's working
-        tree, and since `git checkout` is process-global, branching would
-        move the writer's files too.
         """
+        task = None
+        if task_id:
+            from agent_knots.storage import task_store
+
+            task = task_store().get(task_id)
+
         if advisory:
-            return BranchResult(skipped_reason="advisory session shares the writer's branch")
+            result = BranchResult(skipped_reason="advisory session shares the writer's branch")
+            if task and working_dir and is_repo(Path(working_dir)):
+                writer_tree = worktree_for_branch(Path(working_dir), task_branch(task))
+                if writer_tree is not None:
+                    result.worktree = str(writer_tree)
+            return result
         if not working_dir:
             return BranchResult(skipped_reason="no working directory")
 
-        # A second writer in the same repo would fight the first over
-        # HEAD. Leave it on whatever the first writer checked out.
-        owner = self._repo_writers.get(working_dir)
-        if owner is not None and owner in self._sessions:
-            return BranchResult(
-                skipped_reason=f"repo already checked out by session {owner}",
-            )
-
         repo = Path(working_dir)
-        # Checked here as well as inside ensure_session_branch so the
-        # skip reason is the accurate one — resolving a base branch in a
-        # non-repo also fails, but "no base branch" would misdescribe why.
+        # Checked up front so the skip reason is the accurate one —
+        # resolving a base branch in a non-repo also fails, but "no base
+        # branch" would misdescribe why.
         if not is_repo(repo):
             return BranchResult(skipped_reason="not a git repository")
+
+        name = self._branch_name_for(repo, task, session_id, session_name, prompt)
+
+        # One writer per branch: a second session on the same task would
+        # share its worktree and fight over the files.
+        owner = next(
+            (s for s in self._sessions.values() if s.branch == name and not s.advisory), None,
+        )
+        if owner is not None:
+            return BranchResult(
+                skipped_reason=f"branch {name} is already checked out by session {owner.id}",
+            )
 
         base = self._resolve_base_branch(repo, project_id)
         if not base:
             return BranchResult(skipped_reason="no base branch (detached HEAD?)")
 
-        task_title = ""
-        if task_id:
+        from agent_knots.config import worktrees_dir
+
+        dest = worktree_path(worktrees_dir(), repo, name)
+        result = await ensure_worktree_async(repo, name, base, dest)
+        if result.skipped_reason is None:
+            if task is not None and not task.branch:
+                self._remember_task_branch(task.id, name)
+            return result
+
+        # Worktrees unavailable (very old git, odd filesystem): fall back
+        # to checking the branch out in place, as before worktrees.
+        return await self._ensure_branch_in_place(repo, name, base, task)
+
+    def _branch_name_for(
+        self, repo: Path, task: Any, session_id: str, session_name: str, prompt: str,
+    ) -> str:
+        """Readable branch name: the task's (stored on the task once
+        chosen), or the agent's name plus what it was asked to do."""
+        if task is not None:
+            if task.branch:
+                return task.branch
+            # Tasks from before Task.branch resume on their legacy branch.
+            legacy = session_branch_name(task.id, task.title, session_id)
+            if branch_exists(repo, legacy):
+                return legacy
+            return unique_branch_name(repo, task_branch_name(task.title))
+        desired = adhoc_branch_name(session_name or f"session-{session_id}", prompt)
+        return unique_branch_name(repo, desired)
+
+    @staticmethod
+    def _remember_task_branch(task_id: str, name: str) -> None:
+        try:
             from agent_knots.storage import task_store
 
-            task = task_store().get(task_id)
-            if task:
-                task_title = task.title
+            store = task_store()
+            task = store.get(task_id)
+            if task is not None and not task.branch:
+                task.branch = name
+                store.update(task)
+        except Exception:
+            pass
 
-        name = session_branch_name(task_id, task_title, session_id)
-
-        # An earlier session (stopped, or interrupted by a restart) can
-        # leave its unreviewed work uncommitted on its own knots/ branch.
-        # Branching from base now would carry those files onto this
-        # session's new branch (git checkout semantics), mixing two
-        # agents' work. Flag it instead. Resuming the same task is fine:
-        # that lands back on the same branch by design. Per-session
-        # worktrees will remove this case entirely.
+    async def _ensure_branch_in_place(
+        self, repo: Path, name: str, base: str, task: Any,
+    ) -> BranchResult:
+        """Pre-worktree behaviour: check the branch out in the repo itself.
+        Only reached when `git worktree add` fails."""
+        owner = self._repo_writers.get(str(repo))
+        if owner is not None and owner in self._sessions:
+            return BranchResult(skipped_reason=f"repo already checked out by session {owner}")
+        # An earlier session can leave unreviewed work uncommitted on its
+        # knots/ branch; branching from base would carry those files onto
+        # this branch (git checkout semantics). Flag it instead.
         leftover = current_branch(repo)
         if leftover and leftover != name and leftover.startswith("knots/") and is_dirty(repo):
             return BranchResult(
@@ -1265,7 +1369,10 @@ class SessionManager:
                     "review or discard them first"
                 ),
             )
-        return await ensure_session_branch_async(repo, name, base)
+        result = await ensure_session_branch_async(repo, name, base)
+        if result.skipped_reason is None and task is not None and not task.branch:
+            self._remember_task_branch(task.id, name)
+        return result
 
     @staticmethod
     def _resolve_base_branch(repo: Path, project_id: str | None) -> str:
@@ -1419,7 +1526,7 @@ class SessionManager:
         }
         all_tools = [session_aware.get(getattr(t, "__name__", ""), t) for t in all_tools]
 
-        from agent_knots.session.features import make_delegate_tool, make_ask_user_tool
+        from agent_knots.session.features import make_ask_user_tool, make_delegate_tool
         all_tools.append(make_delegate_tool(self, session_id))
         all_tools.append(make_ask_user_tool(self, session_id))
         return all_tools
@@ -1458,7 +1565,7 @@ class SessionManager:
         """Swap in sandboxed shell/editor tools if we have a workspace."""
         if not (ws_sandbox and ws_sandbox.exists):
             return all_tools
-        from agent_knots.sandbox_tools import make_sandboxed_shell, make_sandboxed_editor
+        from agent_knots.sandbox_tools import make_sandboxed_editor, make_sandboxed_shell
 
         ws = ws_sandbox.workspace_dir
         sb_shell = make_sandboxed_shell(

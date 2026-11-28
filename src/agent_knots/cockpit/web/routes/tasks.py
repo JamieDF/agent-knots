@@ -22,7 +22,7 @@ from agent_knots.gitutil import (
     merge_branch_async,
     open_pull_request_async as open_pr_async,
     push_branch_async,
-    session_branch_name,
+    task_branch,
 )
 from agent_knots.project.models import resolve_finish
 from agent_knots.storage import project_store, task_store
@@ -65,6 +65,7 @@ def _task_to_response(task: Task, store: TaskStore | None = None) -> dict:
         "required_credentials": task.required_credentials,
         "merged_into": task.merged_into,
         "pull_request_url": task.pull_request_url,
+        "branch": task.branch,
         "steps": [
             {
                 "id": s.id,
@@ -123,9 +124,7 @@ def task_finish_state(task: Task, session_manager: SessionManager) -> dict:
     session = next(
         (s for s in session_manager.active if s.task_id == task.id and not s.advisory), None,
     )
-    branch = (session.branch if session and session.branch else None) or session_branch_name(
-        task.id, task.title, "",
-    )
+    branch = (session.branch if session and session.branch else None) or task_branch(task)
     base = proj.default_branch or "main"
     ahead = commits_ahead(repo, branch, base) if branch_exists(repo, branch) else 0
 
@@ -160,8 +159,14 @@ def _finishable(task_id: str, store: TaskStore, session_manager: SessionManager)
     if not (repo / ".git").is_dir():
         raise HTTPException(status_code=400, detail="Workspace is not a git repository")
 
-    owner = session_manager._repo_writers.get(str(repo))
-    if owner is not None and owner in session_manager._sessions:
+    state = task_finish_state(task, session_manager)
+    branch = state["branch"]
+    # Agents commit in their worktree; merging or publishing the branch
+    # under a live writer would race whatever it does next.
+    owner = next(
+        (s for s in session_manager.active if s.branch == branch and not s.advisory), None,
+    )
+    if owner is not None:
         raise HTTPException(
             status_code=409,
             detail=(
@@ -170,8 +175,6 @@ def _finishable(task_id: str, store: TaskStore, session_manager: SessionManager)
             ),
         )
 
-    state = task_finish_state(task, session_manager)
-    branch = state["branch"]
     if not branch_exists(repo, branch):
         raise HTTPException(status_code=400, detail=f"No branch {branch!r} to finish")
     return task, proj, repo, branch

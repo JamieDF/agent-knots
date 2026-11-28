@@ -36,7 +36,14 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 
 from agent_knots.cockpit.web.models import ReviewApproveRequest, ReviewRejectRequest
-from agent_knots.gitutil import _git_diff_for_file, _git_diff_stat, _run_git, current_branch, session_branch_name
+from agent_knots.gitutil import (
+    _git_diff_for_file,
+    _git_diff_stat,
+    _run_git,
+    current_branch,
+    task_branch,
+    worktree_for_branch,
+)
 from agent_knots.project.models import resolve_finish
 from agent_knots.storage import project_store, task_store
 from agent_knots.task.lifecycle import maybe_fire_role_triggers, maybe_pause_or_stop_finished_sessions
@@ -67,7 +74,11 @@ def _task_repo(task: Task) -> Path | None:
     if proj is None or not proj.repository:
         return None
     repo = Path(proj.repository)
-    return repo if (repo / ".git").is_dir() else None
+    if not (repo / ".git").is_dir():
+        return None
+    # Agents work in their own worktree, so the task's pending changes
+    # are wherever its branch is checked out — not the user's checkout.
+    return worktree_for_branch(repo, task_branch(task)) or repo
 
 
 def _task_session(task: Task, session_manager: Any) -> Any:
@@ -82,9 +93,7 @@ def _task_session(task: Task, session_manager: Any) -> Any:
 def _task_branch(task: Task, session: Any) -> str:
     """The branch a task's work is on, falling back to the
     deterministic name when there's no live session to ask."""
-    return (session.branch if session and session.branch else None) or session_branch_name(
-        task.id, task.title, "",
-    )
+    return (session.branch if session and session.branch else None) or task_branch(task)
 
 
 def _require_repo(task: Task) -> Path:

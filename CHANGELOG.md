@@ -5,6 +5,33 @@ All notable changes to agent-knots are documented here.
 ## [Unreleased]
 
 ### Added
+- **Each agent works in its own git worktree, on a readable branch.**
+  Agents used to check their branch out in the workspace's repo itself:
+  your own checkout moved under you, a second agent in the same repo
+  had to share the first one's working tree, and after a restart a new
+  agent could pick up another agent's unreviewed files.
+
+  A writer session now gets a worktree under
+  `~/.agent-knots/worktrees/<repo>-<hash>/<branch>` and works there. Your
+  checkout stays on whatever you left it on, and agents on different
+  tasks in one repo never see each other's files. A task keeps one
+  branch and one worktree across sessions, so resuming it lands back on
+  the same uncommitted work; a second *live* writer on the same task is
+  still refused. Advisory sessions (the Reviewer) read the writer's
+  worktree.
+
+  Branch names are readable: a task's branch is its title
+  (`knots/persist-transcripts-as-they-stream`, with `-2` on a clash),
+  stored on the task as `Task.branch` and returned by the task API; a
+  session without a task uses the agent's name plus what it was asked
+  (`knots/witty-sparrow-write-a-proof-file`). Tasks from before this keep
+  resolving to their old hash-suffixed branch.
+
+  Review, approve and finish find a task's changes in its worktree.
+  Stopping a session removes its worktree only if it holds no work;
+  deleting it from the wastebin removes the worktree and its branch. If
+  `git worktree add` fails, sessions fall back to the old in-place
+  checkout.
 - **Sessions and their transcripts now survive a restart.** Sessions
   lived only in memory: a stopped session left a wastebin tombstone, but
   one that was never stopped, or anything running when the server was

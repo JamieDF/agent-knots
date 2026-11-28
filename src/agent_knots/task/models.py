@@ -130,6 +130,11 @@ class Task:
     # commits sat somewhere nothing pointed at. Also carries the PR URL
     # when the workspace finishes tasks that way instead.
     merged_into: str = ""
+    # The git branch this task's work is on, chosen when its first
+    # session starts (gitutil.task_branch_name) and reused on resume.
+    # "" for tasks that predate this; they resolve to the legacy
+    # gitutil.session_branch_name() instead (see task_branch()).
+    branch: str = ""
     pull_request_url: str = ""
 
     # Timestamps.

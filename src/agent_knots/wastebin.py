@@ -32,7 +32,12 @@ from pathlib import Path
 from typing import Any
 
 from agent_knots.config import wastebin_dir
-from agent_knots.gitutil import delete_branch_force, is_repo
+from agent_knots.gitutil import (
+    delete_branch_force,
+    is_linked_worktree,
+    is_repo,
+    remove_worktree_force,
+)
 from agent_knots.storage.db import get_connection
 
 
@@ -235,7 +240,17 @@ class WastebinStore:
         if entry is None:
             raise ValueError(f"wastebin entry {session_id!r} not found")
 
-        if entry.branch and entry.branch not in protected_branches and entry.working_dir:
+        if entry.working_dir and is_linked_worktree(Path(entry.working_dir)):
+            # The session's own worktree: remove it, and its branch unless
+            # something still being kept points at that branch.
+            keep_branch = not entry.branch or entry.branch in protected_branches
+            try:
+                remove_worktree_force(
+                    Path(entry.working_dir), None if keep_branch else entry.branch,
+                )
+            except Exception:
+                pass
+        elif entry.branch and entry.branch not in protected_branches and entry.working_dir:
             try:
                 repo = Path(entry.working_dir)
                 if is_repo(repo):

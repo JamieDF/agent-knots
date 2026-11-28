@@ -320,22 +320,29 @@ class TestLeftoverWork:
     silently carry those files onto its own branch."""
 
     @pytest.mark.asyncio
-    async def test_new_session_does_not_branch_over_another_sessions_dirty_tree(
-        self, home, sessions_dir, git_repo,
+    async def test_in_place_fallback_does_not_branch_over_a_dirty_tree(
+        self, home, sessions_dir, git_repo, monkeypatch,
     ):
-        from agent_knots.gitutil import current_branch
+        """When worktrees aren't available, sessions check branches out in
+        place; a new one must not carry another session's files along."""
+        from agent_knots.gitutil import BranchResult, current_branch
+        from agent_knots.session import manager as manager_mod
 
+        async def no_worktrees(*_a, **_k):
+            return BranchResult(skipped_reason="worktree add failed: unsupported")
+
+        monkeypatch.setattr(manager_mod, "ensure_worktree_async", no_worktrees)
         mgr = SessionManager(sessions_dir)
         first = await mgr._ensure_branch(str(git_repo), None, None, "old1", False)
-        assert first.name == "knots/session-old1"
+        assert first.worktree is None and first.name
         (git_repo / "agent_work.txt").write_text("unreviewed\n")
         mgr._repo_writers.clear()  # what a restart looks like
 
         result = await mgr._ensure_branch(str(git_repo), None, None, "new2", False)
 
         assert result.name is None
-        assert "knots/session-old1" in result.skipped_reason
-        assert current_branch(git_repo) == "knots/session-old1"
+        assert first.name in result.skipped_reason
+        assert current_branch(git_repo) == first.name
 
     @pytest.mark.asyncio
     async def test_clean_leftover_branch_does_not_block(self, home, sessions_dir, git_repo):
