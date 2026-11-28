@@ -5,6 +5,31 @@ All notable changes to agent-knots are documented here.
 ## [Unreleased]
 
 ### Added
+- **A lead agent per workspace, plus a global one, that survives
+  restarts.** The lead is the agent you talk to: it answers questions,
+  plans, makes tasks, and hands real changes to subagents
+  (`spawn_agent`), then checks and reports what they bring back. It
+  works in the workspace's folder but never branches or edits there: its
+  tools are restricted to reading (`read_file`, `list_dir`, `git_log`,
+  `list_workspaces`), tasks, subagents and `ask_user`. The global lead
+  (no workspace) can see every workspace, sends work to one with
+  `spawn_agent(workspace=...)`, and is told to ask which workspace when
+  a request is ambiguous.
+
+  A lead is a conversation, not a run. Every session's model-facing
+  conversation is now saved after each turn (new `session_messages`
+  table, schema version 5). If agent-knots goes down, recovery marks a
+  lead *dormant* instead of ending it, and the next `POST /api/lead` for
+  that workspace resumes it with the same id, its conversation and its
+  transcript, with a "restarted" marker in between. Stopping a lead ends
+  it; the next request starts a fresh one.
+
+  New endpoints: `POST /api/lead` (`{"project_id": ...}`, omit for the
+  global lead) returns the running, resumed or newly started lead;
+  `GET /api/leads` lists running and dormant leads; `GET /api/lead?project=`
+  peeks without starting one. Talking to a lead uses the ordinary agent
+  endpoints. Long conversations rely on Strands' default sliding window
+  for now; summarising older context is still to do.
 - **Agents can start and supervise other agents, and hear back from
   them.** `delegate_task` was fire-and-forget: it started the subagent
   with no workspace (so it worked in an empty folder, not the parent's

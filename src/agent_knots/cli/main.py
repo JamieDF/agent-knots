@@ -67,9 +67,19 @@ def _recover_interrupted_sessions() -> None:
         typer.echo(f"Warning: could not recover previous sessions: {exc}")
         return
     if recovered:
-        n = len(recovered)
-        plural = "s" if n != 1 else ""
-        typer.echo(f"Recovered {n} session{plural} from the last run (marked interrupted).")
+        from agent_knots.session.persist import DORMANT, get_session_row
+
+        leads = sum(
+            1 for sid in recovered
+            if (get_session_row(db_path(), sid) or {}).get("state") == DORMANT
+        )
+        ended = len(recovered) - leads
+        parts = []
+        if ended:
+            parts.append(f"{ended} session{'s' if ended != 1 else ''} marked interrupted")
+        if leads:
+            parts.append(f"{leads} lead{'s' if leads != 1 else ''} ready to resume")
+        typer.echo("From the last run: " + ", ".join(parts) + ".")
 
 
 def _launch_web(host: str, port: int) -> None:

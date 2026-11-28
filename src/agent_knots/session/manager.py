@@ -307,6 +307,11 @@ class SessionManager:
         allowed_tools: list[str] | None = None,
         role: str = "",
         parent_id: str | None = None,
+        resume_id: str | None = None,
+        resume_name: str = "",
+        resume_messages: list[Any] | None = None,
+        resume_history: list[dict[str, Any]] | None = None,
+        resume_started_at: float | None = None,
     ) -> Session:
         """Start a new Strands-powered agent session.
 
@@ -330,7 +335,11 @@ class SessionManager:
                       mode. Typically a Role's tools list for an
                       advisory session; None elsewhere.
             role: Key of the Role that's auto-firing this session, if
-                      any — display-only.
+                      any — display-only. "lead" marks a lead (session/lead.py).
+            parent_id: The session that spawned this one, if any.
+            resume_*: Bring a previous session back to life (a dormant
+                      lead): same id and name, its saved agent conversation,
+                      and its stored transcript for the UI.
 
         Returns:
             The created Session.
@@ -365,9 +374,14 @@ class SessionManager:
                 "Or configure a provider in the Settings screen."
             )
 
-        session_id = uuid.uuid4().hex[:12]
+        session_id = resume_id or uuid.uuid4().hex[:12]
         from agent_knots.names import generate_name
-        session_name = generate_name({s.name for s in self._sessions.values()})
+        if resume_name:
+            session_name = resume_name
+        elif role == "lead":
+            session_name = f"lead-{project_id}" if project_id else "lead"
+        else:
+            session_name = generate_name({s.name for s in self._sessions.values()})
 
         task_context = self._resolve_task_context(session_id, task_id, advisory)
         workspace_context = self._build_workspace_context(project_id)
@@ -404,6 +418,10 @@ class SessionManager:
         all_tools = self._build_tools(
             tools, resolved_working_dir, session_id, project_id, is_child=bool(parent_id),
         )
+        if role == "lead":
+            from agent_knots.session.lead import make_lead_tools
+
+            all_tools.extend(make_lead_tools(resolved_working_dir))
         model_instance = self._build_model_instance(provider)
 
         # background_pids is created here (before the Session below exists)
@@ -428,6 +446,7 @@ class SessionManager:
 
         agent = Agent(
             model=model_instance,
+            messages=resume_messages or None,
             tools=all_tools,
             system_prompt=full_prompt,
             sandbox=None,
@@ -451,6 +470,7 @@ class SessionManager:
             allowed_tools=set(allowed_tools) if allowed_tools is not None else None,
             role=role,
             parent_id=parent_id,
+            started_at=resume_started_at or time.time(),
             _agent=agent,
             _background_pids=background_pids,
             _base_prompt=system_prompt,
@@ -458,7 +478,15 @@ class SessionManager:
             _workspace_context=workspace_context,
         )
         self._sessions[session_id] = session
-        self._attach_recorder(session)
+        if resume_history:
+            from agent_knots.events import event_from_dict
+
+            # Already stored: show it, don't record it again.
+            restored = [event_from_dict(d) for d in resume_history]
+            session._history = restored[-session._history_limit:]
+            self._attach_recorder(session, record_existing=False)
+        else:
+            self._attach_recorder(session)
 
         if branch_result.name and resolved_working_dir and not advisory:
             self._repo_writers[resolved_working_dir] = session_id
@@ -636,17 +664,19 @@ class SessionManager:
             "pid": os.getpid(),
         }
 
-    def _attach_recorder(self, session: Session) -> None:
+    def _attach_recorder(self, session: Session, *, record_existing: bool = True) -> None:
         """Start persisting a session: snapshot now, then record every
-        event it broadcasts (including any already in its history)."""
+        event it broadcasts (and, unless resuming, any already in its
+        history)."""
         recorder = self._recorder()
         if recorder is None:
             return
         from agent_knots.events import serialize_event
 
         recorder.record_snapshot(session.id, self._session_meta(session))
-        for event in session._history:
-            recorder.record_event(session.id, serialize_event(event))
+        if record_existing:
+            for event in session._history:
+                recorder.record_event(session.id, serialize_event(event))
         session._on_event = lambda e, sid=session.id: recorder.record_event(sid, serialize_event(e))
 
     def _snapshot(self, session: Session) -> None:
@@ -656,6 +686,10 @@ class SessionManager:
         recorder = self._recorder()
         if recorder is not None:
             recorder.record_snapshot(session.id, self._session_meta(session))
+            agent = session._agent
+            messages = getattr(agent, "messages", None) if agent is not None else None
+            if isinstance(messages, list):
+                recorder.record_messages(session.id, messages)
 
     async def _teardown_branch(self, session: Session) -> None:
         """Release the session's hold on the repo, deleting its branch

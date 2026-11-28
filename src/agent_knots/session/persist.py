@@ -39,6 +39,9 @@ from agent_knots.storage.db import get_connection
 
 LIVE = "live"
 ENDED = "ended"
+# A lead whose process went away: not ended, just waiting to be resumed
+# (see session/lead.py). Leads are long-running conversations, not runs.
+DORMANT = "dormant"
 
 
 @dataclass
@@ -58,6 +61,12 @@ class _Snapshot:
     state: str
     started_at: float
     ended_at: float | None
+    data: str
+
+
+@dataclass
+class _Messages:
+    session_id: str
     data: str
 
 
@@ -130,6 +139,16 @@ class SessionRecorder:
         except Exception:
             pass
 
+    def record_messages(self, session_id: str, messages: list[Any]) -> None:
+        """Save the agent's conversation (replaces the previous copy)."""
+        if self._closed:
+            return
+        try:
+            self._queue.put_nowait(_Messages(session_id, json.dumps(messages, default=str)))
+            self._ensure_thread()
+        except Exception:
+            pass
+
     def flush(self, timeout: float = 5.0) -> bool:
         """Block until everything queued so far is written. Returns False
         on timeout (or if the recorder is closed)."""
@@ -195,6 +214,7 @@ class SessionRecorder:
     def _write(conn: sqlite3.Connection, batch: list[Any]) -> None:
         events = [b for b in batch if isinstance(b, _Event)]
         snaps = [b for b in batch if isinstance(b, _Snapshot)]
+        convs = [b for b in batch if isinstance(b, _Messages)]
         flushes = [b for b in batch if isinstance(b, _Flush)]
         try:
             with conn:
@@ -223,6 +243,16 @@ class SessionRecorder:
                         """,
                         (s.session_id, s.parent_id, s.task_id, s.project_id, s.state,
                          s.started_at, now, s.ended_at, s.data),
+                    )
+                for m in convs:
+                    conn.execute(
+                        """
+                        INSERT INTO session_messages (session_id, updated_at, data)
+                        VALUES (?, ?, ?)
+                        ON CONFLICT(session_id) DO UPDATE SET
+                            updated_at = excluded.updated_at, data = excluded.data
+                        """,
+                        (m.session_id, now, m.data),
                     )
         except Exception:
             # Never let a bad write kill the writer thread.
@@ -261,8 +291,51 @@ def get_session_row(db_path: Path, session_id: str) -> dict[str, Any] | None:
     return _row_to_dict(row) if row else None
 
 
+def get_messages(db_path: Path, session_id: str) -> list[Any] | None:
+    """The agent conversation saved for a session, or None."""
+    conn = get_connection(db_path)
+    row = conn.execute(
+        "SELECT data FROM session_messages WHERE session_id = ?", (session_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    try:
+        data = json.loads(row[0])
+    except Exception:
+        return None
+    return data if isinstance(data, list) else None
+
+
+def find_lead(db_path: Path, project_id: str | None) -> dict[str, Any] | None:
+    """The most recent resumable lead for a workspace (None = global)."""
+    conn = get_connection(db_path)
+    rows = conn.execute(
+        "SELECT id, parent_id, task_id, project_id, state, started_at, updated_at, ended_at, data "
+        "FROM sessions WHERE state = ? ORDER BY updated_at DESC",
+        (DORMANT,),
+    ).fetchall()
+    for row in rows:
+        rec = _row_to_dict(row)
+        same_scope = (rec.get("project_id") or None) == (project_id or None)
+        if rec["data"].get("role") == "lead" and same_scope:
+            return rec
+    return None
+
+
+def list_leads(db_path: Path) -> list[dict[str, Any]]:
+    """Every lead that isn't ended (live or dormant), newest first."""
+    conn = get_connection(db_path)
+    rows = conn.execute(
+        "SELECT id, parent_id, task_id, project_id, state, started_at, updated_at, ended_at, data "
+        "FROM sessions WHERE state IN (?, ?) ORDER BY updated_at DESC",
+        (LIVE, DORMANT),
+    ).fetchall()
+    return [r for r in (_row_to_dict(x) for x in rows) if r["data"].get("role") == "lead"]
+
+
 def delete_session(db_path: Path, session_id: str) -> None:
     conn = get_connection(db_path)
+    conn.execute("DELETE FROM session_messages WHERE session_id = ?", (session_id,))
     conn.execute("DELETE FROM session_events WHERE session_id = ?", (session_id,))
     conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
     conn.commit()
@@ -292,6 +365,30 @@ def _pid_alive(pid: int) -> bool:
 
 
 # ── startup recovery ─────────────────────────────────────────────────────
+
+
+def _make_dormant(conn: sqlite3.Connection, session_id: str) -> None:
+    """A lead outlives the process: note the restart in its transcript
+    and leave it to be resumed (no wastebin entry, nothing ended)."""
+    from agent_knots.events import Event, EventType, serialize_event
+
+    note = serialize_event(Event(
+        type=EventType.STATE_CHANGE, session_id=session_id,
+        message="agent-knots restarted. Picking up where we left off.",
+        data={"reason": "resumed"},
+    ))
+    try:
+        conn.execute(
+            "INSERT INTO session_events (session_id, ts, type, data) VALUES (?, ?, ?, ?)",
+            (session_id, note["timestamp"], "state_change", json.dumps(note, default=str)),
+        )
+        conn.execute(
+            "UPDATE sessions SET state = ?, updated_at = ? WHERE id = ?",
+            (DORMANT, time.time(), session_id),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
 
 
 def _left_uncommitted(working_dir: str, branch: str | None) -> bool:
@@ -337,6 +434,10 @@ def recover_interrupted(db_path: Path) -> list[str]:
             continue
 
         session_id = rec["id"]
+        if meta.get("role") == "lead":
+            _make_dormant(conn, session_id)
+            recovered.append(session_id)
+            continue
         last = conn.execute(
             "SELECT MAX(ts) FROM session_events WHERE session_id = ?", (session_id,),
         ).fetchone()

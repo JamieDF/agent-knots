@@ -23,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from agent_knots.cockpit.web.auth import Auth, COOKIE_NAME, verify_token
 from agent_knots.cockpit.web.htmltemplates import LOGIN_HTML, SPA_SHELL_HTML
 from agent_knots.cockpit.web.routes import (
-    agents, fs, mcp, playground, review, settings as settings_routes, tasks, tools,
+    agents, fs, lead, mcp, playground, review, settings as settings_routes, tasks, tools,
     vault as vault_routes, wastebin, workflows, workspaces,
 )
 from agent_knots.config import cockpit_token_file, vault_dir
@@ -133,6 +133,7 @@ def create_app(
     # ── REST API ─────────────────────────────────────────────────────────
 
     app.include_router(agents.create_router(session_manager, auth))
+    app.include_router(lead.create_router(session_manager))
     app.include_router(tasks.create_router(session_manager))
     app.include_router(workspaces.create_router())
     app.include_router(playground.create_router(session_manager))

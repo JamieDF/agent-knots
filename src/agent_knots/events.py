@@ -78,3 +78,29 @@ def serialize_event(event: Event) -> dict[str, Any]:
     d = asdict(event)
     d["type"] = event.type.value
     return d
+
+
+def event_from_dict(d: dict[str, Any]) -> Event:
+    """Inverse of serialize_event, for replaying a stored transcript into a
+    resumed session. Unknown event types fall back to MESSAGE."""
+    try:
+        etype = EventType(d.get("type", "message"))
+    except ValueError:
+        etype = EventType.MESSAGE
+    tc = d.get("tool_call")
+    tr = d.get("tool_result")
+    return Event(
+        type=etype,
+        session_id=d.get("session_id", ""),
+        timestamp=float(d.get("timestamp") or time.time()),
+        message=d.get("message") or "",
+        tool_call=ToolCall(id=tc.get("id", ""), name=tc.get("name", ""), args=tc.get("args") or {})
+        if isinstance(tc, dict) else None,
+        tool_result=ToolResult(
+            tool_call_id=tr.get("tool_call_id", ""), stdout=tr.get("stdout", ""),
+            stderr=tr.get("stderr", ""), exit_code=tr.get("exit_code", 0),
+            error=tr.get("error", ""),
+        ) if isinstance(tr, dict) else None,
+        error=d.get("error") or "",
+        data=d.get("data"),
+    )

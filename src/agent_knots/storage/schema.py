@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 DDL = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -89,4 +89,13 @@ CREATE TABLE IF NOT EXISTS session_events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_session_events_session ON session_events(session_id, id);
+
+-- The model-facing conversation (Strands agent.messages) as of the end
+-- of the session's last turn. What lets a session — the lead in
+-- particular — be resumed after a restart with its context intact.
+CREATE TABLE IF NOT EXISTS session_messages (
+    session_id  TEXT PRIMARY KEY,
+    updated_at  REAL NOT NULL,
+    data        TEXT NOT NULL
+);
 """

@@ -194,6 +194,7 @@ def make_subagent_tools(session_manager: Any, parent_id: str) -> list[Any]:
         acceptance_criteria: list[str] | None = None,
         wait: bool = False,
         wait_minutes: float = 10.0,
+        workspace: str = "",
     ) -> dict:
         """Start a subagent.
 
@@ -203,6 +204,8 @@ def make_subagent_tools(session_manager: Any, parent_id: str) -> list[Any]:
             acceptance_criteria: Verifiable conditions for "done".
             wait: Block until it finishes its first turn and return its result.
             wait_minutes: Upper bound on waiting when wait is true.
+            workspace: Which workspace (id) the work belongs to. Only for a
+                lead with no workspace of its own (the global lead).
 
         Returns:
             The new agent's id, name, task and branch (and its result if wait is true).
@@ -217,8 +220,19 @@ def make_subagent_tools(session_manager: Any, parent_id: str) -> list[Any]:
                 f"(max {MAX_LIVE_CHILDREN}); stop or wait for one first"
             )}
 
-        from agent_knots.storage import task_store
+        from agent_knots.storage import project_store, task_store
         from agent_knots.task.models import Task, TaskStatus, new_task_id
+
+        project_id = parent.project_id
+        if workspace and workspace != (parent.project_id or ""):
+            if parent.project_id:
+                return {"error": (
+                    f"you work in workspace {parent.project_id!r}; "
+                    "only the global lead picks a workspace"
+                )}
+            if project_store().get(workspace) is None:
+                return {"error": f"no workspace {workspace!r} (see list_workspaces)"}
+            project_id = workspace
 
         task = task_store().create(Task(
             id=new_task_id(),
@@ -226,7 +240,7 @@ def make_subagent_tools(session_manager: Any, parent_id: str) -> list[Any]:
             description=instructions,
             acceptance_criteria=list(acceptance_criteria or []),
             status=TaskStatus.IN_PROGRESS,
-            project=parent.project_id or "",
+            project=project_id or "",
             created_by=f"agent:{parent.name}",
         ))
 
@@ -235,10 +249,10 @@ def make_subagent_tools(session_manager: Any, parent_id: str) -> list[Any]:
                 mode="agent",
                 task_id=task.id,
                 task_description=instructions,
-                project_id=parent.project_id,
+                project_id=project_id,
                 # A workspace resolves to its repo (and a worktree per
                 # task); without one, share the parent's folder.
-                working_dir=None if parent.project_id else parent.working_dir,
+                working_dir=None if project_id else parent.working_dir,
                 parent_id=parent_id,
             ))
         except Exception as exc:
