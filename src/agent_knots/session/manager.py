@@ -196,6 +196,13 @@ class Session:
     # Called with every broadcast event so it can be persisted (see
     # session/persist.py). Set by SessionManager; None in bare tests.
     _on_event: Callable[[Event], None] | None = field(default=None, repr=False)
+    # Messages that arrived while a turn was running (a subagent's
+    # result, a parent's instructions). Delivered as the next turn when
+    # the current one ends, so a session never runs two turns at once.
+    _inbox: list[str] = field(default_factory=list, repr=False)
+    # A subagent posts its result to its parent at the end of each turn,
+    # unless the parent is blocking on it (spawn_agent wait=true).
+    _report_to_parent: bool = field(default=True, repr=False)
 
     @property
     def running(self) -> bool:
@@ -394,7 +401,9 @@ class SessionManager:
         # Custom (shell-command) tools are bound to resolved_working_dir here
         # since, unlike the built-in shell/editor tools below, they have no
         # separate sandboxed-swap step.
-        all_tools = self._build_tools(tools, resolved_working_dir, session_id, project_id)
+        all_tools = self._build_tools(
+            tools, resolved_working_dir, session_id, project_id, is_child=bool(parent_id),
+        )
         model_instance = self._build_model_instance(provider)
 
         # background_pids is created here (before the Session below exists)
@@ -710,10 +719,12 @@ class SessionManager:
         except Exception:
             pass
 
-    async def send(self, session_id: str, message: str) -> None:
+    async def send(self, session_id: str, message: str, *, source: str = "user") -> None:
         """Send a follow-up message to an agent session.
 
         Awaits completion of any in-progress turn before starting a new one.
+        source says who it's from ("user", "subagent", "parent", "inbox"),
+        so the UI can tell your messages from ones agents sent each other.
         """
         session = self._sessions.get(session_id)
         if session is None:
@@ -735,6 +746,7 @@ class SessionManager:
             type=EventType.USER,
             session_id=session_id,
             message=message,
+            data=None if source == "user" else {"source": source},
         ))
 
         # A new turn is a fresh start — drop any error from the previous
@@ -744,6 +756,57 @@ class SessionManager:
         session._task = asyncio.create_task(
             self._run_agent(session, session._agent, message)
         )
+
+    async def deliver(self, session_id: str, message: str, *, source: str) -> str:
+        """Hand a session a message from another agent: start a turn now
+        if it's idle, otherwise queue it for when its current turn ends.
+        Returns "sent", "queued" or "gone"."""
+        session = self._sessions.get(session_id)
+        if session is None:
+            return "gone"
+        if session.running:
+            session._inbox.append(message)
+            return "queued"
+        await self.send(session_id, message, source=source)
+        return "sent"
+
+    async def _report_to_parent(self, child: Session) -> None:
+        """Post a finished subagent turn's result into its parent's
+        conversation, so the parent never has to poll."""
+        parent = self._sessions.get(child.parent_id or "")
+        if parent is None:
+            return
+        from agent_knots.session.subagents import build_result, format_result
+
+        try:
+            result = await asyncio.to_thread(build_result, child)
+        except Exception:
+            return
+        parent._broadcast(Event(
+            type=EventType.DELEGATE,
+            session_id=parent.id,
+            message=f"{child.name}: {result.get('state')}",
+            data={"kind": "result", "sub_session_id": child.id, **{
+                k: result.get(k) for k in (
+                    "name", "state", "title", "task_status", "branch",
+                    "criteria_met", "criteria_total", "files_changed",
+                )
+            }},
+        ))
+        await self.deliver(parent.id, format_result(result), source="subagent")
+
+    def _after_turn(self, session: Session) -> None:
+        """Turn-end bookkeeping: report to the parent, then run anything
+        that queued up while the turn was running."""
+        if session.id not in self._sessions:
+            return
+        loop = asyncio.get_running_loop()
+        if session.parent_id and session._report_to_parent:
+            loop.create_task(self._report_to_parent(session))
+        if session._inbox:
+            text = "\n\n".join(session._inbox)
+            session._inbox.clear()
+            loop.create_task(self.send(session.id, text, source="inbox"))
 
     async def interrupt(self, session_id: str) -> None:
         """Cancel the agent's current turn only.
@@ -929,6 +992,10 @@ class SessionManager:
         finally:
             session._cancel_kind = CancelKind.NONE
             self._snapshot(session)
+            try:
+                self._after_turn(session)
+            except Exception:
+                pass
 
     @staticmethod
     def _chunk_to_event(
@@ -1500,10 +1567,11 @@ class SessionManager:
 
     def _build_tools(
         self, tools: list[Any] | None, resolved_working_dir: str | None, session_id: str,
-        project_id: str | None = None,
+        project_id: str | None = None, *, is_child: bool = False,
     ) -> list[Any]:
         """Default tools + enabled custom tools from the registry, plus
-        the delegate_task tool for multi-agent delegation. Must run
+        the subagent tools (spawn_agent and friends) for top-level
+        sessions — subagents don't spawn their own. Must run
         before the Agent is constructed — Strands reads the tools list
         at construction time, so appending afterward has no effect."""
         from agent_knots.tools.defaults import auto_approve_tools
@@ -1526,8 +1594,11 @@ class SessionManager:
         }
         all_tools = [session_aware.get(getattr(t, "__name__", ""), t) for t in all_tools]
 
-        from agent_knots.session.features import make_ask_user_tool, make_delegate_tool
-        all_tools.append(make_delegate_tool(self, session_id))
+        from agent_knots.session.features import make_ask_user_tool
+        from agent_knots.session.subagents import make_subagent_tools
+
+        if not is_child:
+            all_tools.extend(make_subagent_tools(self, session_id))
         all_tools.append(make_ask_user_tool(self, session_id))
         return all_tools
 

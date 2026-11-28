@@ -688,7 +688,7 @@ class TestSessionManagerStart:
         await mgr.stop(session.id)
 
     @pytest.mark.asyncio
-    async def test_delegate_task_reaches_the_agent(self, sessions_dir, agent_knots_home):
+    async def test_spawn_agent_reaches_the_agent(self, sessions_dir, agent_knots_home):
         """Regression test: make_delegate_tool() used to be appended to the
         tool list *after* Agent(...) was already constructed, so the tool
         never actually reached the agent. Assert on the constructed
@@ -698,7 +698,7 @@ class TestSessionManagerStart:
             model="fake/model", api_key="fake-key", base_url="http://fake",
             runtime_override="inprocess",
         )
-        assert "delegate_task" in session._agent.tool_names
+        assert "spawn_agent" in session._agent.tool_names
         await mgr.stop(session.id)
 
     @pytest.mark.asyncio

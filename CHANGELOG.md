@@ -5,6 +5,31 @@ All notable changes to agent-knots are documented here.
 ## [Unreleased]
 
 ### Added
+- **Agents can start and supervise other agents, and hear back from
+  them.** `delegate_task` was fire-and-forget: it started the subagent
+  with no workspace (so it worked in an empty folder, not the parent's
+  repo), recorded no link to the parent, and told the parent to poll
+  `read_task` with no signal that anything had finished.
+
+  It's replaced by five tools for top-level sessions: `spawn_agent`,
+  `list_agents`, `check_agent`, `message_agent` and `stop_agent`.
+  `spawn_agent` creates a sub-task in the parent's workspace and starts
+  an agent on it, which in a git workspace gets its own branch and
+  worktree (named after the sub-task). It returns straight away, or with
+  `wait=true` blocks until the subagent's first turn is done.
+
+  When a subagent finishes a turn, its result is posted into the
+  parent's conversation as a new turn: state, task progress, criteria
+  met, files changed, branch, and its reply. When a subagent asks a
+  question, the parent hears it first and can answer with
+  `message_agent` or ask you. Messages that arrive while a session is
+  mid-turn queue up and are delivered when the turn ends, so a session
+  never runs two turns at once. Messages between agents carry a
+  `source` (`subagent`, `parent`, `inbox`) on their event so the UI can
+  tell them from yours.
+
+  Subagents can't spawn their own (one level keeps fan-out bounded), and
+  a parent can run at most four at once.
 - **Each agent works in its own git worktree, on a readable branch.**
   Agents used to check their branch out in the workspace's repo itself:
   your own checkout moved under you, a second agent in the same repo

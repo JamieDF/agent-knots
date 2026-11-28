@@ -1,4 +1,4 @@
-"""Advanced session features — memory, multi-agent delegation, steering.
+"""Advanced session features — memory, ask_user, steering.
 
 All features are wired via hooks, interventions, and system prompt
 enhancements — no changes to the core session manager needed.
@@ -46,90 +46,8 @@ def inject_memory(task_id: str) -> str:
     return "\n".join(lines)
 
 
-# ── Multi-agent: sub-agent delegation ────────────────────────────────────────
-
-
-def make_delegate_tool(session_manager: Any, parent_session_id: str) -> Any:
-    """Create a tool that lets an agent delegate work to a sub-agent.
-
-    The sub-agent gets its own session and task. The parent can check
-    results via read_task. Delegation is task-mediated, not
-    session-parented — there's no session hierarchy or direct
-    session-to-session messaging, just a shared Task record. The
-    Atelier UI's delegation card expands by opening its own SSE
-    subscription to the sub-session, not by nesting the child's events
-    inside the parent's stream.
-    """
-    # Captured here, not inside delegate_task below: this factory runs
-    # on the main event loop (called synchronously from within the
-    # parent session's own async start()), but delegate_task itself
-    # gets called later by Strands via asyncio.to_thread — a worker
-    # thread with no running loop of its own. asyncio.create_task()
-    # from in there silently does nothing (confirmed live: "coroutine
-    # was never awaited", no sub-session ever created).
-    # run_coroutine_threadsafe(coro, loop) is what actually schedules
-    # onto the right loop regardless of which thread calls it from.
-    import asyncio
-    loop = asyncio.get_running_loop()
-
-    @_tool_dec(description="Delegate a sub-task to another agent. Creates a new session to work on it.")
-    def delegate_task(
-        title: str,
-        description: str = "",
-        acceptance_criteria: list[str] | None = None,
-    ) -> dict:
-        """Create a sub-task and start an agent on it.
-
-        Args:
-            title: Short title for the sub-task.
-            description: Details about what needs to be done.
-            acceptance_criteria: List of verifiable conditions.
-
-        Returns:
-            The created sub-task and session IDs.
-        """
-        from agent_knots.task.models import Task, TaskStatus, new_task_id
-
-        store = task_store()
-        task = store.create(Task(
-            id=new_task_id(),
-            title=title,
-            description=description,
-            acceptance_criteria=acceptance_criteria or [],
-            status=TaskStatus.IN_PROGRESS,
-        ))
-
-        # Start a session on this sub-task asynchronously.
-
-        async def _start_and_link() -> None:
-            sub_session = await session_manager.start(
-                mode="agent",
-                task_id=task.id,
-                task_description=description or title,
-            )
-            parent = session_manager.get(parent_session_id)
-            if parent is not None:
-                parent._broadcast(Event(
-                    type=EventType.DELEGATE,
-                    session_id=parent_session_id,
-                    message=title,
-                    data={
-                        "sub_session_id": sub_session.id,
-                        "sub_task_id": task.id,
-                        "title": title,
-                    },
-                ))
-
-        asyncio.run_coroutine_threadsafe(_start_and_link(), loop)
-
-        return {
-            "task_id": task.id,
-            "title": task.title,
-            "status": task.status.value,
-            "message": "Sub-agent started. Monitor progress via read_task.",
-        }
-
-    return delegate_task
+# ── Multi-agent ──────────────────────────────────────────────────────────────
+# Spawning and supervising other agents lives in session/subagents.py.
 
 
 # ── Ask User: blocking prompt for human decisions ──────────────────────────
@@ -149,7 +67,12 @@ def make_ask_user_tool(session_manager: Any, session_id: str) -> Any:
     blocks on the event, while the main event loop stays responsive.
     """
 
+    import asyncio
     import threading
+
+    # Captured now (start() is a coroutine): the tool itself runs in a
+    # worker thread with no loop of its own.
+    loop = asyncio.get_running_loop()
 
     @_tool_dec(description="Ask the user a question and wait for their answer. Use when you need a decision, clarification, or preference before continuing.")
     def ask_user(
@@ -176,6 +99,19 @@ def make_ask_user_tool(session_manager: Any, session_id: str) -> Any:
             message=question,
             data={"options": options} if options else None,
         ))
+
+        # A subagent's parent hears about the question first; it can
+        # answer it (message_agent) or put it to the user.
+        if parent.parent_id:
+            from agent_knots.session.subagents import format_question
+
+            asyncio.run_coroutine_threadsafe(
+                session_manager.deliver(
+                    parent.parent_id, format_question(parent, question, options),
+                    source="subagent",
+                ),
+                loop,
+            )
 
         # Block until the user answers.
         event = threading.Event()
