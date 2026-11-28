@@ -5,6 +5,29 @@ All notable changes to agent-knots are documented here.
 ## [Unreleased]
 
 ### Added
+- **Sessions and their transcripts now survive a restart.** Sessions
+  lived only in memory: a stopped session left a wastebin tombstone, but
+  one that was never stopped, or anything running when the server was
+  restarted or killed, vanished along with its whole transcript.
+
+  Every session now has a row in a new `sessions` table (written when it
+  starts, after each turn, and when it ends) and every event it
+  broadcasts goes to a new `session_events` table. Writes are batched on
+  a background thread with their own SQLite connection, so the event
+  loop never waits on disk; `stop()` flushes before returning so a
+  replay straight after stopping sees the final events.
+
+  On `agent-knots launch`, any session still marked live whose process
+  is gone becomes a history entry with `ended_reason: "interrupted"` and
+  its full transcript, reopenable like any stopped session. Its end
+  marker says whether it left uncommitted changes on its branch. New
+  `GET /api/agents/history` lists ended sessions (stopped or
+  interrupted), newest first.
+
+  The wastebin now reads transcripts from the database (falling back to
+  the old `<id>.history.json` files) and deleting an entry removes its
+  stored transcript. Schema version 4.
+
 - **Approved work can now reach the mainline.** Approve committed onto
   the task's branch and stopped there — `git merge` was never invoked
   anywhere in the codebase — so a task could read `done` while its
@@ -127,6 +150,16 @@ All notable changes to agent-knots are documented here.
   poll, instead of a bare "working…"/"idle" word with no content.
 
 ### Fixed
+- **A new session no longer picks up another session's unreviewed
+  files.** Agent work waits uncommitted on its branch until Review. After
+  a restart nothing owned the repo any more, so the next session ran
+  `git checkout -b` from base and git carried those files onto its new
+  branch. It now skips branching and says which earlier branch still has
+  uncommitted changes. Resuming the same task still lands on its own
+  branch as before. It still shares the working tree; per-session
+  worktrees are the full fix.
+- Tests no longer write into the real `~/.agent-knots`: every test gets
+  its own `AGENT_KNOTS_HOME` by default.
 - **Review hid the agent's actual work, then committed it unseen.**
   `_git_diff_stat` listed only tracked modifications (`git diff
   --numstat`), but approve stages with `git add -A`. So the single most

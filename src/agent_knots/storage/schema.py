@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 DDL = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -58,4 +58,35 @@ CREATE TABLE IF NOT EXISTS config (
     key   TEXT PRIMARY KEY,
     data  TEXT NOT NULL
 );
+
+-- One row per agent session, written when it starts and kept up to date
+-- while it runs. state is 'live' until stop() (or startup recovery) marks
+-- it 'ended'. data holds the metadata snapshot (name, model, branch, ...).
+CREATE TABLE IF NOT EXISTS sessions (
+    id          TEXT PRIMARY KEY,
+    parent_id   TEXT,
+    task_id     TEXT,
+    project_id  TEXT,
+    state       TEXT NOT NULL,
+    started_at  REAL NOT NULL,
+    updated_at  REAL NOT NULL,
+    ended_at    REAL,
+    data        TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_state ON sessions(state);
+CREATE INDEX IF NOT EXISTS idx_sessions_task ON sessions(task_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_id);
+
+-- Every event a session broadcasts, in order. The transcript that
+-- survives restarts; replayed for stopped and interrupted sessions.
+CREATE TABLE IF NOT EXISTS session_events (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id  TEXT NOT NULL,
+    ts          REAL NOT NULL,
+    type        TEXT NOT NULL,
+    data        TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_session_events_session ON session_events(session_id, id);
 """

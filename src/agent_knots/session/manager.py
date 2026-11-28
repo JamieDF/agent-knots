@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -23,6 +24,7 @@ from agent_knots.gitutil import (
     current_branch,
     delete_branch_if_empty_async,
     ensure_session_branch_async,
+    is_dirty,
     is_repo,
     session_branch_name,
 )
@@ -129,6 +131,8 @@ class Session:
     # Key of the Role (Workflows screen) that auto-fired this session,
     # if any — "" for a manually-started session. Display-only.
     role: str = ""
+    # The session that spawned this one (delegation), if any.
+    parent_id: str | None = None
 
     # Internal — not serialised. Multiple SSE subscribers (e.g. two browser
     # tabs open on the same agent) each get their own queue rather than
@@ -177,6 +181,9 @@ class Session:
     # (but still alive) session. Cleared at the start of the next turn — a
     # successful send() is a fresh start, not a continuation of the error.
     _last_error: str = field(default="", repr=False)
+    # Called with every broadcast event so it can be persisted (see
+    # session/persist.py). Set by SessionManager; None in bare tests.
+    _on_event: Callable[[Event], None] | None = field(default=None, repr=False)
 
     @property
     def running(self) -> bool:
@@ -202,6 +209,11 @@ class Session:
             self._history = self._history[-self._history_limit:]
         for q in self._subscribers:
             q.put_nowait(event)
+        if self._on_event is not None:
+            try:
+                self._on_event(event)
+            except Exception:
+                pass
 
     async def cancel(self, *, end_session: bool = True) -> None:
         """Cancel the running agent task.
@@ -230,10 +242,20 @@ class Session:
 class SessionManager:
     """Creates, tracks, and tears down Strands-powered agent sessions."""
 
-    def __init__(self, sessions_dir: Path, vault: VaultStore | None = None) -> None:
+    def __init__(
+        self,
+        sessions_dir: Path,
+        vault: VaultStore | None = None,
+        *,
+        persist: bool = True,
+    ) -> None:
         self.sessions_dir = Path(sessions_dir)
         self.vault = vault
         self._sessions: dict[str, Session] = {}
+        # Sessions and their transcripts are written to state.db as they
+        # run (session/persist.py) so they survive restarts. persist=False
+        # keeps a manager purely in memory.
+        self._persist = persist
         # repo path -> session id of the writer that owns HEAD there.
         # git checkout is process-global, so two writer sessions in one
         # repo would fight over the working tree; the second one skips
@@ -265,6 +287,7 @@ class SessionManager:
         advisory: bool = False,
         allowed_tools: list[str] | None = None,
         role: str = "",
+        parent_id: str | None = None,
     ) -> Session:
         """Start a new Strands-powered agent session.
 
@@ -399,6 +422,7 @@ class SessionManager:
             advisory=advisory,
             allowed_tools=set(allowed_tools) if allowed_tools is not None else None,
             role=role,
+            parent_id=parent_id,
             _agent=agent,
             _background_pids=background_pids,
             _base_prompt=system_prompt,
@@ -406,6 +430,7 @@ class SessionManager:
             _workspace_context=workspace_context,
         )
         self._sessions[session_id] = session
+        self._attach_recorder(session)
 
         if branch_result.name and resolved_working_dir and not advisory:
             self._repo_writers[resolved_working_dir] = session_id
@@ -474,6 +499,15 @@ class SessionManager:
                 cost_usd=session.cost_usd,
             ))
 
+        recorder = self._recorder()
+        if recorder is not None:
+            from agent_knots.session.persist import ENDED
+
+            recorder.record_snapshot(
+                session.id, self._session_meta(session), state=ENDED, ended_at=time.time(),
+            )
+            recorder.flush()
+
     def _record_wastebin(self, session: Session) -> None:
         """Leave a tombstone for this session — otherwise stop() is the
         last anyone ever hears of it: sessions aren't persisted, so
@@ -522,10 +556,78 @@ class SessionManager:
                     cost_usd=session.cost_usd,
                     started_at=session.started_at,
                 ),
-                history=[serialize_event(e) for e in session._history],
+                # With persistence on, the transcript is already in the
+                # session_events table; only fall back to the JSON file
+                # for a purely in-memory manager.
+                history=None if self._recorder() is not None
+                else [serialize_event(e) for e in session._history],
             )
         except Exception:
             pass
+
+    # ── persistence ──────────────────────────────────────────────────────
+
+    def _recorder(self) -> Any:
+        """The shared SessionRecorder, or None when persistence is off or
+        unavailable. Never raises."""
+        if not self._persist:
+            return None
+        try:
+            from agent_knots.storage import session_recorder
+
+            return session_recorder()
+        except Exception:
+            return None
+
+    @staticmethod
+    def _session_meta(session: Session) -> dict[str, Any]:
+        """Metadata snapshot stored in the sessions table: enough to
+        rebuild a wastebin entry if this process dies mid-session."""
+        import os
+
+        from agent_knots.config import session_workdir
+
+        return {
+            "id": session.id,
+            "name": session.name,
+            "parent_id": session.parent_id,
+            "task_id": session.task_id,
+            "project_id": session.project_id,
+            "mode": session.mode,
+            "model": session.model,
+            "role": session.role,
+            "advisory": session.advisory,
+            "branch": session.branch,
+            "branch_base": session.branch_base,
+            "working_dir": session.working_dir or "",
+            "is_auto_workdir": bool(
+                session.working_dir and session.working_dir == str(session_workdir(session.id)),
+            ),
+            "tokens_used": session.tokens_used,
+            "started_at": session.started_at,
+            "pid": os.getpid(),
+        }
+
+    def _attach_recorder(self, session: Session) -> None:
+        """Start persisting a session: snapshot now, then record every
+        event it broadcasts (including any already in its history)."""
+        recorder = self._recorder()
+        if recorder is None:
+            return
+        from agent_knots.events import serialize_event
+
+        recorder.record_snapshot(session.id, self._session_meta(session))
+        for event in session._history:
+            recorder.record_event(session.id, serialize_event(event))
+        session._on_event = lambda e, sid=session.id: recorder.record_event(sid, serialize_event(e))
+
+    def _snapshot(self, session: Session) -> None:
+        """Refresh a live session's stored metadata (tokens, branch...)."""
+        if session.id not in self._sessions:
+            return
+        recorder = self._recorder()
+        if recorder is not None:
+            recorder.record_snapshot(session.id, self._session_meta(session))
 
     async def _teardown_branch(self, session: Session) -> None:
         """Release the session's hold on the repo, deleting its branch
@@ -781,6 +883,7 @@ class SessionManager:
             ))
         finally:
             session._cancel_kind = CancelKind.NONE
+            self._snapshot(session)
 
     @staticmethod
     def _chunk_to_event(
@@ -1146,6 +1249,22 @@ class SessionManager:
                 task_title = task.title
 
         name = session_branch_name(task_id, task_title, session_id)
+
+        # An earlier session (stopped, or interrupted by a restart) can
+        # leave its unreviewed work uncommitted on its own knots/ branch.
+        # Branching from base now would carry those files onto this
+        # session's new branch (git checkout semantics), mixing two
+        # agents' work. Flag it instead. Resuming the same task is fine:
+        # that lands back on the same branch by design. Per-session
+        # worktrees will remove this case entirely.
+        leftover = current_branch(repo)
+        if leftover and leftover != name and leftover.startswith("knots/") and is_dirty(repo):
+            return BranchResult(
+                skipped_reason=(
+                    f"uncommitted changes from an earlier session are still on {leftover}; "
+                    "review or discard them first"
+                ),
+            )
         return await ensure_session_branch_async(repo, name, base)
 
     @staticmethod
@@ -1164,10 +1283,9 @@ class SessionManager:
         """Surface the branch outcome to the UI and, when there's a task,
         to its progress log.
 
-        The progress entry is the only durable record of the branch:
-        sessions live in memory and die with the process, but task YAML
-        persists, so this is what tells you later which branch a task's
-        work went to.
+        The progress entry keeps the branch on the task's own record, so
+        the task says where its work went even after its sessions are
+        cleaned out of history.
         """
         if result.name:
             message = f"Working on branch {result.name} (from {result.base})."

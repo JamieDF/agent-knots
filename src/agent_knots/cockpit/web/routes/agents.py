@@ -129,6 +129,8 @@ def _wastebin_entry_to_agent_response(entry) -> dict:
         "advisory": entry.advisory,
         "role": entry.role,
         "last_activity": "",
+        "ended_reason": entry.ended_reason,
+        "stopped_at": entry.stopped_at,
     }
 
 
@@ -142,6 +144,16 @@ def create_router(session_manager: SessionManager, auth: Auth) -> APIRouter:
         if project:
             sessions = [s for s in sessions if s.project_id == project]
         return {"agents": [_agent_to_response(s) for s in sessions]}
+
+    @router.get("/api/agents/history")
+    async def list_agent_history(project: str = Query(""), limit: int = Query(50, ge=1, le=500)):
+        """Ended sessions, newest first: stopped by someone, or
+        interrupted because agent-knots went down while they were live.
+        Each can be reopened via /api/agent/{id} and its events stream."""
+        entries = wastebin_store().list()
+        if project:
+            entries = [e for e in entries if e.project_id == project]
+        return {"agents": [_wastebin_entry_to_agent_response(e) for e in entries[:limit]]}
 
     @router.get("/api/agents/pending-questions")
     async def list_pending_questions():
