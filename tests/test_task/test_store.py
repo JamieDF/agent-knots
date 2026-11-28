@@ -14,7 +14,6 @@ from agent_knots.task.models import (
     TaskStatus,
     new_task_id,
 )
-from agent_knots.task.store import TaskStore
 
 
 @pytest.fixture

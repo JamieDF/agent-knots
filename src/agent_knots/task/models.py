@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import StrEnum
 
 
@@ -174,7 +174,7 @@ class Task:
 def new_task_id(project_id: str = "") -> str:
     """Generate a unique task ID. Format: T-YYYY-MM-DD-HHMMSS-xxxx[-project]."""
     import secrets
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     rand = secrets.token_hex(2)  # 4-char random hex
     base = f"T-{now.strftime('%Y-%m-%d-%H%M%S')}-{rand}"
     if project_id:

@@ -19,7 +19,6 @@ from pathlib import Path
 
 from fastapi.responses import RedirectResponse
 
-
 TOKEN_LENGTH = 64  # hex characters (32 raw bytes)
 COOKIE_NAME = "agent-knots-session"
 

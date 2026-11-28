@@ -434,8 +434,8 @@ async def _deferred_status_side_effects(
     since both steps run in this one task.
     """
     from agent_knots.task.lifecycle import (
-        maybe_pause_or_stop_finished_sessions,
         maybe_fire_role_triggers,
+        maybe_pause_or_stop_finished_sessions,
     )
 
     store = _store()

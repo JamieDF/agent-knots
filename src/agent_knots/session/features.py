@@ -12,9 +12,8 @@ from typing import Any
 from strands.hooks.events import AfterToolCallEvent
 from strands.tools import tool as _tool_dec
 
-from agent_knots.storage import task_store
 from agent_knots.events import Event, EventType
-
+from agent_knots.storage import task_store
 
 # ── Memory: cross-session context via progress injection ────────────────────
 

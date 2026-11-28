@@ -46,9 +46,11 @@ from agent_knots.gitutil import (
 )
 from agent_knots.project.models import resolve_finish
 from agent_knots.storage import project_store, task_store
-from agent_knots.task.lifecycle import maybe_fire_role_triggers, maybe_pause_or_stop_finished_sessions
+from agent_knots.task.lifecycle import (
+    maybe_fire_role_triggers,
+    maybe_pause_or_stop_finished_sessions,
+)
 from agent_knots.task.models import Task, TaskStatus
-from agent_knots.task.store import TaskStore
 
 
 def _task_or_404(task_id: str) -> Task:

@@ -20,8 +20,8 @@ import signal
 import subprocess
 import tempfile
 import uuid
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from strands.tools import tool as _tool_dec
 

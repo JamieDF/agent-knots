@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_knots.events import Event, EventType, ToolCall
+from agent_knots.events import Event, EventType
 from agent_knots.session.manager import Session, SessionManager
 
 
@@ -583,7 +583,8 @@ class TestProviderResolution:
         wins (most specific)."""
         monkeypatch.setenv("AGENT_KNOTS_HOME", str(tmp_path))
         # Set up settings with two provider profiles.
-        from agent_knots.settings import AgentSettings, ProviderProfile, Settings, save as save_settings
+        from agent_knots.settings import AgentSettings, ProviderProfile, Settings
+        from agent_knots.settings import save as save_settings
         save_settings(Settings(
             agent=AgentSettings(api_key="global-key"),
             providers=[
@@ -611,7 +612,8 @@ class TestProviderResolution:
     def test_workspace_provider_used_when_no_role_override(self, tmp_path, monkeypatch):
         """No role provider set → workspace provider is used."""
         monkeypatch.setenv("AGENT_KNOTS_HOME", str(tmp_path))
-        from agent_knots.settings import AgentSettings, ProviderProfile, Settings, save as save_settings
+        from agent_knots.settings import AgentSettings, ProviderProfile, Settings
+        from agent_knots.settings import save as save_settings
         save_settings(Settings(
             agent=AgentSettings(api_key="global-key"),
             providers=[
@@ -632,7 +634,8 @@ class TestProviderResolution:
     def test_role_model_overrides_profile_model(self, tmp_path, monkeypatch):
         """A role can pick a provider profile but swap just the model."""
         monkeypatch.setenv("AGENT_KNOTS_HOME", str(tmp_path))
-        from agent_knots.settings import AgentSettings, ProviderProfile, Settings, save as save_settings
+        from agent_knots.settings import AgentSettings, ProviderProfile, Settings
+        from agent_knots.settings import save as save_settings
         save_settings(Settings(
             agent=AgentSettings(api_key="global-key"),
             providers=[
@@ -796,7 +799,7 @@ class TestSessionManagerStart:
     async def test_custom_tool_bound_to_session_workspace(self, sessions_dir, agent_knots_home, tmp_path):
         """Regression test: custom tools used to run subprocess.run() with
         no cwd at all, ignoring the session's workspace entirely."""
-        from agent_knots.tools.registry import ToolRegistry, CustomTool
+        from agent_knots.tools.registry import CustomTool, ToolRegistry
 
         workspace = tmp_path / "workspace"
         workspace.mkdir()
@@ -837,8 +840,8 @@ class TestSessionManagerStart:
         prompt instead) used to sit idle forever — 'agent' mode looked
         broken until the user manually intervened. task_id alone must be
         enough to kick off the first turn."""
-        from agent_knots.task.models import Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import Task, new_task_id
 
         task = Task(id=new_task_id(), title="Do the thing")
         task_store().create(task)
@@ -922,8 +925,8 @@ class TestSessionBranches:
     ):
         """The task YAML is the only durable record of which branch a
         session's work went to — sessions themselves are in-memory."""
-        from agent_knots.task.models import Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import Task, new_task_id
 
         store = task_store()
         task = store.create(Task(id=new_task_id(), title="Branch me"))
@@ -949,8 +952,8 @@ class TestVaultCredentialInjection:
         self, sessions_dir, git_repo, agent_knots_home,
     ):
         from agent_knots.config import vault_dir
-        from agent_knots.task.models import Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import Task, new_task_id
         from agent_knots.vault.store import Credential, InjectionTemplate, VaultStore
 
         vault = VaultStore(vault_dir())
@@ -981,8 +984,8 @@ class TestVaultCredentialInjection:
         self, sessions_dir, git_repo, agent_knots_home,
     ):
         from agent_knots.config import vault_dir
-        from agent_knots.task.models import Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import Task, new_task_id
         from agent_knots.vault.store import VaultStore
 
         vault = VaultStore(vault_dir())  # never unlocked
@@ -1008,8 +1011,8 @@ class TestVaultCredentialInjection:
         """SessionManager(vault=None) is the default every existing test
         and CLI vault command relies on — required_credentials must not
         crash a session that has no vault to resolve them from."""
-        from agent_knots.task.models import Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import Task, new_task_id
 
         task = task_store().create(Task(
             id=new_task_id(), title="Needs a credential", required_credentials=["gh"],
@@ -1064,8 +1067,8 @@ class TestAgentToolTriggeredLifecycle:
     async def test_marking_own_task_done_via_tool_stops_the_session(
         self, sessions_dir, agent_knots_home,
     ):
-        from agent_knots.task.models import ReviewGate, Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import ReviewGate, Task, new_task_id
 
         task = task_store().create(Task(
             id=new_task_id(), title="Self-stop test", review_gate=ReviewGate.NONE,
@@ -1101,8 +1104,8 @@ class TestAgentToolTriggeredLifecycle:
         before this was found — so this one reproduces the same
         off-thread execution context Strands actually uses.
         """
-        from agent_knots.task.models import ReviewGate, Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import ReviewGate, Task, new_task_id
 
         task = task_store().create(Task(
             id=new_task_id(), title="Off-thread self-stop", review_gate=ReviewGate.NONE,
@@ -1125,8 +1128,8 @@ class TestAgentToolTriggeredLifecycle:
     async def test_log_progress_status_change_also_triggers_auto_stop(
         self, sessions_dir, agent_knots_home,
     ):
-        from agent_knots.task.models import ReviewGate, Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import ReviewGate, Task, new_task_id
 
         task = task_store().create(Task(
             id=new_task_id(), title="Log-progress self-stop", review_gate=ReviewGate.NONE,
@@ -1149,8 +1152,8 @@ class TestAgentToolTriggeredLifecycle:
     async def test_non_terminal_status_does_not_stop_the_session(
         self, sessions_dir, agent_knots_home,
     ):
-        from agent_knots.task.models import Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import Task, new_task_id
 
         task = task_store().create(Task(id=new_task_id(), title="Still going"))
         mgr = SessionManager(sessions_dir)
@@ -1176,8 +1179,8 @@ class TestAgentToolTriggeredLifecycle:
         """An error result (e.g. 'done' refused for unmet criteria) must
         not schedule side effects for a status change that never
         actually happened."""
-        from agent_knots.task.models import Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import Task, new_task_id
 
         task = task_store().create(Task(
             id=new_task_id(), title="Has unmet criteria",
@@ -1202,8 +1205,8 @@ class TestAgentToolTriggeredLifecycle:
     async def test_setting_the_same_status_does_not_schedule_anything(
         self, sessions_dir, agent_knots_home,
     ):
-        from agent_knots.task.models import Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import Task, new_task_id
 
         task = task_store().create(Task(id=new_task_id(), title="No-op status set"))
         mgr = SessionManager(sessions_dir)
@@ -1230,8 +1233,8 @@ class TestAgentToolTriggeredLifecycle:
         """The same tool call that stops the writer must also be able to
         fire a newly-enabled advisory role — matching the HTTP PATCH
         path's behavior exactly."""
-        from agent_knots.task.models import Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import Task, new_task_id
         from agent_knots.workflows.store import RolesStore
 
         # The role-fired session resolves its own provider config from
@@ -1270,8 +1273,8 @@ class TestAgentToolTriggeredLifecycle:
         going through a session (e.g. tests, or a disabled-tool
         fallback) — the refactor only added a session-aware wrapper
         around them, it didn't change their own behavior."""
-        from agent_knots.task.models import Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import Task, new_task_id
         from agent_knots.task.tools import _log_progress_impl, _update_task_status_impl
 
         task = task_store().create(Task(id=new_task_id(), title="Direct call"))

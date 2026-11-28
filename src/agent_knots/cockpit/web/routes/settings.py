@@ -8,19 +8,22 @@ with their own stores.
 
 from fastapi import APIRouter, HTTPException
 
-from agent_knots.cockpit.web.decorators import raises_as
-from agent_knots.cockpit.web.models import (
-    AddProviderRequest, SaveIntegrationsRequest, SaveSettingsRequest, UpdatePolicyRequest,
-)
-from agent_knots.config import workspaces_root
-from agent_knots.gitutil import gh_available
 from agent_knots import provider as provider_module
 from agent_knots import settings
 from agent_knots import usage as usage_module
+from agent_knots.cockpit.web.decorators import raises_as
+from agent_knots.cockpit.web.models import (
+    AddProviderRequest,
+    SaveIntegrationsRequest,
+    SaveSettingsRequest,
+    UpdatePolicyRequest,
+)
+from agent_knots.config import workspaces_root
+from agent_knots.gitutil import gh_available
 from agent_knots.policies.store import PolicyStore
 
 
-def _providers_to_response(s: "settings.Settings") -> list[dict]:
+def _providers_to_response(s: settings.Settings) -> list[dict]:
     """Saved provider profiles, plus (if none are saved yet but a legacy
     single-provider config already exists) a synthetic 'default' entry
     so existing installs don't see an empty list. Never returns a raw

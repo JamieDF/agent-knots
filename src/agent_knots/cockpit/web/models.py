@@ -6,7 +6,6 @@ used by both mcp.py and workflows.py) — module-level so FastAPI can
 resolve them at import time regardless of which router imports them.
 """
 
-from typing import Optional
 
 from pydantic import BaseModel
 
@@ -34,8 +33,8 @@ class SaveSettingsRequest(BaseModel):
 class CreateSessionRequest(BaseModel):
     prompt: str = ""
     mode: str = "agent"
-    task_id: Optional[str] = None
-    project_id: Optional[str] = None
+    task_id: str | None = None
+    project_id: str | None = None
 
 
 class CheckpointRequest(BaseModel):
@@ -59,16 +58,16 @@ class CreateTaskRequest(BaseModel):
 
 
 class UpdateTaskRequest(BaseModel):
-    title: Optional[str] = None
-    status: Optional[str] = None
-    priority: Optional[str] = None
-    assign: Optional[str] = None
-    description: Optional[str] = None
-    tags: Optional[list] = None
-    acceptance_criteria: Optional[list] = None
-    steps: Optional[list] = None  # list of step title strings
-    review_gate: Optional[str] = None
-    dependencies: Optional[list] = None
+    title: str | None = None
+    status: str | None = None
+    priority: str | None = None
+    assign: str | None = None
+    description: str | None = None
+    tags: list | None = None
+    acceptance_criteria: list | None = None
+    steps: list | None = None  # list of step title strings
+    review_gate: str | None = None
+    dependencies: list | None = None
 
 
 class ToggleCriterionRequest(BaseModel):
@@ -85,21 +84,21 @@ class ToggleRequest(BaseModel):
 
 
 class UpdateRoleRequest(BaseModel):
-    model: Optional[str] = None
-    provider: Optional[str] = None
-    trigger: Optional[str] = None
-    prompt: Optional[str] = None
-    enabled: Optional[bool] = None
+    model: str | None = None
+    provider: str | None = None
+    trigger: str | None = None
+    prompt: str | None = None
+    enabled: bool | None = None
 
 
 class ReviewApproveRequest(BaseModel):
     task_id: str
-    file: Optional[str] = None  # omitted = every file still pending for this task
+    file: str | None = None  # omitted = every file still pending for this task
 
 
 class ReviewRejectRequest(BaseModel):
     task_id: str
-    file: Optional[str] = None  # omitted = every file still pending for this task
+    file: str | None = None  # omitted = every file still pending for this task
     reason: str
     # Files already approved (and committed) earlier in this same
     # review pass — the frontend already knows this from its own prior
@@ -129,8 +128,8 @@ class AddProviderRequest(BaseModel):
 
 
 class UpdatePolicyRequest(BaseModel):
-    enabled: Optional[bool] = None
-    value: Optional[str] = None
+    enabled: bool | None = None
+    value: str | None = None
 
 
 class AddMcpServerRequest(BaseModel):
@@ -139,7 +138,7 @@ class AddMcpServerRequest(BaseModel):
 
 
 class SaveIntegrationsRequest(BaseModel):
-    phone_push: Optional[bool] = None
+    phone_push: bool | None = None
 
 
 class CreateToolRequest(BaseModel):
@@ -150,13 +149,13 @@ class CreateToolRequest(BaseModel):
 
 
 class UpdateToolRequest(BaseModel):
-    description: Optional[str] = None
-    command: Optional[str] = None
-    parameters: Optional[list] = None
+    description: str | None = None
+    command: str | None = None
+    parameters: list | None = None
 
 
 class CreateWorkspaceRequest(BaseModel):
-    id: Optional[str] = None  # omitted = slugify from name, deduped
+    id: str | None = None  # omitted = slugify from name, deduped
     name: str
     description: str = ""
     # A clone URL or a local path. With managed=True this is the clone
@@ -196,18 +195,18 @@ class PushBranchRequest(BaseModel):
 
 
 class UpdateWorkspaceRequest(BaseModel):
-    name: Optional[str] = None
-    description: Optional[str] = None
+    name: str | None = None
+    description: str | None = None
     # Rejected outright for a managed workspace — that path is ours.
     # `managed` and `source` are deliberately absent: a workspace can't
     # be converted between modes by a PATCH, since that would mean
     # moving or abandoning real code on disk.
-    repository: Optional[str] = None
-    runtime: Optional[str] = None
-    provider: Optional[str] = None
-    finish_action: Optional[str] = None
-    finish_when: Optional[str] = None
-    tags: Optional[list] = None
-    auto_assign: Optional[bool] = None
-    max_concurrent: Optional[int] = None
-    archived: Optional[bool] = None
+    repository: str | None = None
+    runtime: str | None = None
+    provider: str | None = None
+    finish_action: str | None = None
+    finish_when: str | None = None
+    tags: list | None = None
+    auto_assign: bool | None = None
+    max_concurrent: int | None = None
+    archived: bool | None = None

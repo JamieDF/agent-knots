@@ -10,23 +10,28 @@ from pathlib import Path
 from fastapi import APIRouter, Form, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 
 try:
-    import pty
     import fcntl
+    import pty
     import struct
     import termios
     HAS_PTY = True
 except ImportError:  # Windows has no pty module
     HAS_PTY = False
 
-from agent_knots.cockpit.web.auth import Auth, COOKIE_NAME, verify_token
-from agent_knots.cockpit.web.decorators import raises_as
-from agent_knots.cockpit.web.models import AutonomousRequest, CheckpointRequest, CreateSessionRequest
-from agent_knots.events import serialize_event
 from agent_knots import provider as provider_module
 from agent_knots import usage as usage_module
+from agent_knots.cockpit.web.auth import COOKIE_NAME, Auth, verify_token
+from agent_knots.cockpit.web.decorators import raises_as
+from agent_knots.cockpit.web.models import (
+    AutonomousRequest,
+    CheckpointRequest,
+    CreateSessionRequest,
+)
+from agent_knots.events import serialize_event
 from agent_knots.policies.store import PolicyStore
 from agent_knots.session.manager import SessionManager
-from agent_knots.storage import task_store as get_task_store, wastebin_store
+from agent_knots.storage import task_store as get_task_store
+from agent_knots.storage import wastebin_store
 
 
 def _summarize_last_activity(session) -> str:
@@ -243,7 +248,7 @@ def create_router(session_manager: SessionManager, auth: Auth) -> APIRouter:
 
                     try:
                         event = await asyncio.wait_for(q.get(), timeout=15.0)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         # Send keepalive.
                         yield ": keepalive\n\n"
                         continue

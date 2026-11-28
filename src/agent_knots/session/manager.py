@@ -771,7 +771,7 @@ class SessionManager:
         if session._task is not None and not session._task.done():
             try:
                 await asyncio.wait_for(session._task, timeout=30.0)
-            except (asyncio.TimeoutError, asyncio.CancelledError):
+            except (TimeoutError, asyncio.CancelledError):
                 pass
 
         # Yield to let the event loop process the task's final cleanup.

@@ -8,28 +8,42 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
 
+from agent_knots import provider as provider_module
 from agent_knots.cockpit.web.decorators import raises_as
 from agent_knots.cockpit.web.jsonutil import _extract_json_object
 from agent_knots.cockpit.web.models import (
-    CreateTaskRequest, DraftTaskRequest, ToggleCriterionRequest, UpdateTaskRequest,
+    CreateTaskRequest,
+    DraftTaskRequest,
+    ToggleCriterionRequest,
+    UpdateTaskRequest,
 )
-from agent_knots import provider as provider_module
 from agent_knots.gitutil import (
     ahead_of_remote,
     branch_exists,
     commits_ahead,
     delete_branch_force,
     merge_branch_async,
-    open_pull_request_async as open_pr_async,
     push_branch_async,
     task_branch,
 )
+from agent_knots.gitutil import (
+    open_pull_request_async as open_pr_async,
+)
 from agent_knots.project.models import resolve_finish
-from agent_knots.storage import project_store, task_store
 from agent_knots.session.manager import SessionManager
-from agent_knots.task.lifecycle import maybe_pause_or_stop_finished_sessions, maybe_fire_role_triggers
+from agent_knots.storage import project_store, task_store
+from agent_knots.task.lifecycle import (
+    maybe_fire_role_triggers,
+    maybe_pause_or_stop_finished_sessions,
+)
 from agent_knots.task.models import (
-    Priority, ProgressEntry, ReviewGate, Step, Task, TaskStatus, new_task_id,
+    Priority,
+    ProgressEntry,
+    ReviewGate,
+    Step,
+    Task,
+    TaskStatus,
+    new_task_id,
 )
 from agent_knots.task.store import TaskStore
 

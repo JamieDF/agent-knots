@@ -31,8 +31,8 @@ def auth_token(agent_knots_home):
     load_or_create_token is idempotent, so it doesn't matter whether this
     or create_app()'s own Auth(...) call creates the file first — both
     read/write the same path and agree on the same value."""
-    from agent_knots.config import cockpit_token_file
     from agent_knots.cockpit.web.auth import load_or_create_token
+    from agent_knots.config import cockpit_token_file
     return load_or_create_token(cockpit_token_file())
 
 
@@ -742,6 +742,7 @@ class TestTerminalWebSocket:
         working_dir, send a command over the websocket, and read its
         actual output back — not mocked."""
         from starlette.testclient import TestClient
+
         from agent_knots.session.manager import Session
 
         (tmp_path / "marker.txt").write_text("")
@@ -2303,8 +2304,8 @@ class TestVaultSharedInstance:
         app = create_app(mgr)
         transport = ASGITransport(app=app)
 
-        from agent_knots.config import cockpit_token_file
         from agent_knots.cockpit.web.auth import load_or_create_token
+        from agent_knots.config import cockpit_token_file
         token = load_or_create_token(cockpit_token_file())
 
         async with AsyncClient(
