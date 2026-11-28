@@ -201,7 +201,8 @@ test.describe('cockpit — real agent flow', () => {
     // The rebuilt Dashboard reports run state ("running"/"waiting") on
     // the card rather than the session's mode; Autonomous itself is a
     // thread-level control, asserted below where it actually lives.
-    await page.goto(BASE)
+    // The Dashboard is the Agents screen now; / is the lead chat.
+    await page.goto(`${BASE}/agents`)
     await page.waitForTimeout(3000) // wait for polling
 
     const card = page.locator('text=Remember Taylor').first()
@@ -256,7 +257,7 @@ test.describe('cockpit — real agent flow', () => {
     await expect(page.locator('text=⏸ PAUSED')).toBeVisible()
     await expect(page.locator('text=Taking over now.')).toBeVisible({ timeout: 5000 })
 
-    // 7. Navigate back to the Dashboard.
+    // 7. Navigate back to the Agents screen (the thread's ← goes there).
     await page.locator('button:has-text("←")').click()
     await page.waitForTimeout(1000)
 
@@ -269,6 +270,26 @@ test.describe('cockpit — real agent flow', () => {
 })
 
 // ── multi-turn via API ──────────────────────────────────────────────────────
+
+test.describe('lead chat (requires a real model)', () => {
+
+  test.beforeEach(async ({ page }) => {
+    await authPage(page)
+  })
+
+  test('the home screen is the lead, and it answers', async ({ page }) => {
+    await page.goto(BASE)
+    await expect(page.locator('section[aria-label="Lead conversation"]')).toBeVisible({ timeout: 10000 })
+    const lead = await (await page.request.post(`${BASE}/api/lead`, { data: {} })).json()
+    expect(lead.lead.role).toBe('lead')
+    expect(['running', 'resumed', 'started']).toContain(lead.status)
+
+    await page.fill('#lead-composer', 'Reply with exactly the word: knotted')
+    await page.keyboard.press('Enter')
+    await expect(page.locator('section[aria-label="Lead conversation"]').getByText(/knotted/i).last())
+      .toBeVisible({ timeout: 45000 })
+  })
+})
 
 test.describe('multi-turn API', () => {
 
@@ -647,10 +668,10 @@ test.describe('cockpit — agent task tools', () => {
     expect(sessionRes.status()).toBe(200)
     const session = await sessionRes.json()
 
-    // Navigate to cockpit and find the agent card. A task-attached card
-    // shows the task's title, not the raw session id (see the "create
-    // task-attached session" test above).
-    await page.goto(BASE)
+    // Navigate to the Agents screen and find the agent card. A
+    // task-attached card shows the task's title, not the raw session id
+    // (see the "create task-attached session" test above).
+    await page.goto(`${BASE}/agents`)
     await page.waitForTimeout(3000)
     const card = page.locator('text=Cockpit tool e2e test').first()
     await expect(card).toBeVisible({ timeout: 10000 })

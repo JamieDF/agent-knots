@@ -5,6 +5,16 @@ All notable changes to agent-knots are documented here.
 ## [Unreleased]
 
 ### Added
+- **The lead chat is the home screen.** `/` is now a conversation with
+  the lead for the current workspace scope; "All workspaces" talks to the
+  global lead. Reports and questions from agents the lead started show as
+  compact, expandable cards rather than as your own messages, and a rail
+  lists the lead's agents (state and branch) and anything waiting on you.
+  Messages sent while the lead is busy are queued and shown as such
+  (`POST /api/lead/{id}/message`), never run as a second turn on top.
+  "New conversation" ends the lead and starts a fresh one. The old
+  Dashboard is now the **Agents** screen at `/agents`, and an agent
+  thread's back arrow goes there. Agent responses include `parent_id`.
 - **A lead agent per workspace, plus a global one, that survives
   restarts.** The lead is the agent you talk to: it answers questions,
   plans, makes tasks, and hands real changes to subagents

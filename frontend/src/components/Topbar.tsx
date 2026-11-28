@@ -12,7 +12,8 @@ interface Props {
 }
 
 const NAV_ITEMS = [
-  { to: '/', label: 'Dashboard', end: true },
+  { to: '/', label: 'Chat', end: true },
+  { to: '/agents', label: 'Agents', end: false },
   { to: '/tasks', label: 'Tasks', end: false },
   { to: '/review', label: 'Review', end: false },
   { to: '/workflows', label: 'Workflows', end: false },

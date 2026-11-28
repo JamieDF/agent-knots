@@ -123,7 +123,7 @@ function AgentThread() {
   const handleDelete = useCallback(async () => {
     if (!id) return
     await deleteAgent(id)
-    navigate('/')
+    navigate('/agents')
   }, [id, navigate])
   // Cancels the current turn only — the session stays open (unlike
   // Delete). Only shown while the agent is actually running, since
@@ -242,7 +242,7 @@ function AgentThread() {
     }}>
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 16px', borderBottom: '1px solid var(--line)', background: 'var(--card)', flexShrink: 0 }}>
-        <button onClick={() => navigate('/')} style={{ fontSize: 16, color: 'var(--ink2)' }}>←</button>
+        <button onClick={() => navigate('/agents')} title="All agents" style={{ fontSize: 16, color: 'var(--ink2)' }}>←</button>
         <span style={{ width: 7, height: 7, borderRadius: '50%', background: agent?.running ? 'var(--ok)' : 'var(--mut2)' }} />
         <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>{task?.title || agent?.name || id}</span>
         <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--mut)' }}>{agent?.name || id}</span>

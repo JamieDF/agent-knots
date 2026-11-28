@@ -291,7 +291,7 @@ class TestReportingBack:
         mgr._after_turn(session)
         await asyncio.sleep(0.05)
 
-        assert sent == [("result one\n\nresult two", "inbox")]
+        assert sent == [("result one\n\nresult two", "subagent")]
         assert session._inbox == []
         await _stop_all(mgr)
 

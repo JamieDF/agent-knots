@@ -275,3 +275,53 @@ class TestLeadApi:
             peek = (await c.get("/api/lead?project=ws-b")).json()
             assert peek["lead"] is None
         await _stop_all(mgr)
+
+
+class TestLeadMessages:
+    @pytest.mark.asyncio
+    async def test_messages_to_a_busy_lead_queue_as_the_user(self, home, sessions_dir, workspaces):
+        from agent_knots.cockpit.web.auth import load_or_create_token
+        from agent_knots.cockpit.web.server import create_app
+        from agent_knots.config import cockpit_token_file
+
+        token = load_or_create_token(cockpit_token_file())
+        mgr = SessionManager(sessions_dir)
+        lead, _ = await get_or_start_lead(mgr, "ws-a")
+        busy = asyncio.get_running_loop().create_future()
+        lead._task = asyncio.ensure_future(busy)
+        app = create_app(mgr)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            c.cookies.set("agent-knots-session", token)
+            resp = await c.post(f"/api/lead/{lead.id}/message", json={"message": "also do X"})
+            assert resp.json() == {"status": "queued"}
+            blank = await c.post(f"/api/lead/{lead.id}/message", json={"message": " "})
+            assert blank.status_code == 400
+            missing = await c.post("/api/lead/nope/message", json={"message": "hi"})
+            assert missing.status_code == 404
+        assert lead._inbox == [("also do X", "user")]
+
+        sent = []
+
+        async def fake_send(session_id, message, *, source="user"):
+            sent.append((message, source))
+
+        mgr.send = fake_send
+        busy.set_result(None)
+        await asyncio.sleep(0)
+        mgr._after_turn(lead)
+        await asyncio.sleep(0.05)
+        assert sent == [("also do X", "user")]
+        await _stop_all(mgr)
+
+    @pytest.mark.asyncio
+    async def test_agent_response_carries_parent_id(self, home, sessions_dir, workspaces):
+        from agent_knots.cockpit.web.routes.agents import _agent_to_response
+        from agent_knots.session.subagents import make_subagent_tools
+
+        mgr = SessionManager(sessions_dir)
+        lead, _ = await get_or_start_lead(mgr, "ws-a")
+        spawn = {t.tool_name: _fn(t) for t in make_subagent_tools(mgr, lead.id)}["spawn_agent"]
+        info = await asyncio.to_thread(spawn, title="t", instructions="i")
+        assert _agent_to_response(mgr.get(info["agent_id"]))["parent_id"] == lead.id
+        assert _agent_to_response(lead)["parent_id"] is None
+        await _stop_all(mgr)

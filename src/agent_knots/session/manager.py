@@ -199,7 +199,7 @@ class Session:
     # Messages that arrived while a turn was running (a subagent's
     # result, a parent's instructions). Delivered as the next turn when
     # the current one ends, so a session never runs two turns at once.
-    _inbox: list[str] = field(default_factory=list, repr=False)
+    _inbox: list[tuple[str, str]] = field(default_factory=list, repr=False)  # (message, source)
     # A subagent posts its result to its parent at the end of each turn,
     # unless the parent is blocking on it (spawn_agent wait=true).
     _report_to_parent: bool = field(default=True, repr=False)
@@ -490,7 +490,8 @@ class SessionManager:
 
         if branch_result.name and resolved_working_dir and not advisory:
             self._repo_writers[resolved_working_dir] = session_id
-        self._announce_branch(session, branch_result)
+        if role != "lead":  # a lead never branches; nothing to announce
+            self._announce_branch(session, branch_result)
         self._announce_credential_problems(session, cred_problems)
 
         self._register_hooks(agent, session, task_id)
@@ -799,7 +800,7 @@ class SessionManager:
         if session is None:
             return "gone"
         if session.running:
-            session._inbox.append(message)
+            session._inbox.append((message, source))
             return "queued"
         await self.send(session_id, message, source=source)
         return "sent"
@@ -838,9 +839,11 @@ class SessionManager:
         if session.parent_id and session._report_to_parent:
             loop.create_task(self._report_to_parent(session))
         if session._inbox:
-            text = "\n\n".join(session._inbox)
+            text = "\n\n".join(m for m, _ in session._inbox)
+            sources = {src for _, src in session._inbox}
             session._inbox.clear()
-            loop.create_task(self.send(session.id, text, source="inbox"))
+            source = sources.pop() if len(sources) == 1 else "inbox"
+            loop.create_task(self.send(session.id, text, source=source))
 
     async def interrupt(self, session_id: str) -> None:
         """Cancel the agent's current turn only.

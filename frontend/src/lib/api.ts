@@ -36,6 +36,8 @@ export interface AgentInfo {
   pending_question: { question: string; options: string[] | null } | null
   branch: string | null; advisory: boolean; role: string
   last_activity: string
+  /** The session that spawned this one (a lead's subagent), if any. */
+  parent_id?: string | null
 }
 
 export interface ProviderInfo {
@@ -118,6 +120,18 @@ export interface TaskFinishState {
 
 export async function fetchAgents(): Promise<{ agents: AgentInfo[] }> {
   return apiFetch('/api/agents')
+}
+
+// ── lead ────────────────────────────────────────────────────────────────────
+
+/** The lead for a workspace ('' = the global lead): the running one, a
+ *  resumed one, or a new one. */
+export async function openLead(projectId: string): Promise<{ lead: AgentInfo; status: 'running' | 'resumed' | 'started' }> {
+  return apiFetch('/api/lead', jsonInit('POST', { project_id: projectId || null }))
+}
+/** Talk to a lead. Queued (not overlapped) if it's mid-turn. */
+export async function messageLead(id: string, message: string): Promise<{ status: 'sent' | 'queued' }> {
+  return apiFetch(`/api/lead/${id}/message`, jsonInit('POST', { message }))
 }
 export async function fetchAgent(id: string): Promise<AgentInfo> {
   return apiFetch(`/api/agent/${id}`)

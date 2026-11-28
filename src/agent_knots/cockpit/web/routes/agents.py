@@ -104,6 +104,7 @@ def _agent_to_response(session) -> dict:
         "advisory": session.advisory,
         "role": session.role,
         "last_activity": _summarize_last_activity(session),
+        "parent_id": session.parent_id,
     }
 
 

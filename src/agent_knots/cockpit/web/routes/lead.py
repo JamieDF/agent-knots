@@ -15,6 +15,10 @@ from agent_knots.cockpit.web.routes.agents import _agent_to_response
 from agent_knots.session.lead import get_or_start_lead, live_lead
 
 
+class LeadMessage(BaseModel):
+    message: str
+
+
 class LeadRequest(BaseModel):
     # None or "" = the global lead (all workspaces).
     project_id: str | None = None
@@ -39,6 +43,19 @@ def create_router(session_manager: Any) -> APIRouter:
             # e.g. no model configured yet
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"lead": _agent_to_response(session), "status": how}
+
+    @router.post("/api/lead/{lead_id}/message")
+    async def message_lead(lead_id: str, body: LeadMessage):
+        """Talk to a lead. Unlike /api/agent/{id}/send this never waits on
+        or overlaps a running turn: if the lead is busy (working, or
+        reading a subagent's report) the message is queued and delivered
+        when that turn ends."""
+        if not body.message.strip():
+            raise HTTPException(status_code=400, detail="Empty message")
+        status = await session_manager.deliver(lead_id, body.message, source="user")
+        if status == "gone":
+            raise HTTPException(status_code=404, detail="Lead not running")
+        return {"status": status}
 
     @router.get("/api/leads")
     async def list_leads_route():

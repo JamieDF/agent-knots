@@ -1,0 +1,436 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import {
+  deleteAgent, fetchAgents, fetchSettings, interruptAgent, messageLead, openLead,
+  type AgentInfo,
+} from '../../lib/api'
+import { subscribeToAgent, type SSEEvent } from '../../lib/sse'
+import { useWorkspaceScope } from '../../lib/workspaceContext'
+import Markdown from '../../components/Markdown'
+import SetupWizard from '../../components/SetupWizard'
+import ConfirmDialog from '../../components/ConfirmDialog'
+import { EventRow } from '../AgentThread/EventRow'
+import { reduceEvent, type EventItem } from '../AgentThread/types'
+
+const RAIL_BREAKPOINT = 1100
+const TURN_MARKERS = new Set(['Agent started.', 'Agent finished.'])
+
+const STARTERS_WORKSPACE = [
+  'What changed in this repo recently?',
+  'What tasks are open, and what should I look at first?',
+  'Plan how we would add …',
+]
+const STARTERS_GLOBAL = [
+  "What's running across my workspaces?",
+  'Which workspaces have work waiting for review?',
+]
+
+type Phase = 'loading' | 'ready' | 'setup' | 'error'
+
+interface Pending { id: number; text: string }
+
+/** Lead chat — the home screen. You talk to the lead for the current
+ * workspace scope (or the global lead under "All workspaces"); it plans,
+ * makes tasks and hands work to subagents, whose reports come back into
+ * this same conversation. See session/lead.py. */
+export default function LeadChat() {
+  const { workspace } = useWorkspaceScope()
+  const [phase, setPhase] = useState<Phase>('loading')
+  const [error, setError] = useState('')
+  const [lead, setLead] = useState<AgentInfo | null>(null)
+  const [resumed, setResumed] = useState(false)
+  const [events, setEvents] = useState<EventItem[]>([])
+  const [agents, setAgents] = useState<AgentInfo[]>([])
+  const [draft, setDraft] = useState('')
+  const [pending, setPending] = useState<Pending[]>([])
+  const [openDelegates, setOpenDelegates] = useState<Set<number>>(new Set())
+  const [collapsedThinks, setCollapsedThinks] = useState<Set<number>>(new Set())
+  const [confirmReset, setConfirmReset] = useState(false)
+  const [wide, setWide] = useState(() => window.innerWidth >= RAIL_BREAKPOINT)
+  const counterRef = useRef(0)
+  const pendingIdRef = useRef(0)
+  const endRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+
+  useEffect(() => {
+    const onResize = () => setWide(window.innerWidth >= RAIL_BREAKPOINT)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  // Open (or resume, or start) the lead for this scope.
+  const open = useCallback(async () => {
+    setPhase('loading')
+    setEvents([])
+    setPending([])
+    counterRef.current = 0
+    try {
+      const s = await fetchSettings()
+      if (!s.configured) { setPhase('setup'); return }
+      const res = await openLead(workspace)
+      setLead(res.lead)
+      setResumed(res.status === 'resumed')
+      setPhase('ready')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+      setPhase('error')
+    }
+  }, [workspace])
+
+  useEffect(() => { open() }, [open])
+
+  // Live events for the lead.
+  useEffect(() => {
+    if (!lead) return
+    const es = subscribeToAgent(lead.id, (evt: SSEEvent) => {
+      counterRef.current += 1
+      setEvents(prev => reduceEvent(prev, evt, counterRef.current))
+      if (evt.type === 'user' && !evt.data?.source) {
+        // A queued message of ours just reached the lead.
+        setPending(prev => {
+          const i = prev.findIndex(p => evt.message.includes(p.text))
+          return i === -1 ? prev : prev.filter((_, j) => j !== i)
+        })
+      }
+    })
+    return () => es.close()
+  }, [lead?.id])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Running state and subagents aren't on the SSE stream; poll them.
+  useEffect(() => {
+    if (!lead) return
+    let mounted = true
+    const poll = async () => {
+      try {
+        const data = await fetchAgents()
+        if (!mounted) return
+        setAgents(data.agents)
+        const me = data.agents.find(a => a.id === lead.id)
+        if (me) setLead(prev => (prev && prev.id === me.id ? { ...prev, running: me.running, pending_question: me.pending_question } : prev))
+      } catch { /* ignore */ }
+    }
+    poll()
+    const t = setInterval(poll, 2500)
+    return () => { mounted = false; clearInterval(t) }
+  }, [lead?.id])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [events, pending])
+
+  const visible = useMemo(() => events.filter(e => {
+    // Result *notices* duplicate the report message that follows them.
+    if (e.type === 'delegate' && e.data?.kind === 'result') return false
+    // The SUB-AGENT card that follows says the same thing, readably.
+    if (e.type === 'tool_call' && e.tool_call?.name === 'spawn_agent') return false
+    // Turn markers: the header already shows working / ready.
+    if (e.type === 'state_change' && TURN_MARKERS.has(e.message)) return false
+    if ((e.type === 'message' || e.type === 'thinking') && !e.message?.trim()) return false
+    return true
+  }), [events])
+  const children = useMemo(() => agents.filter(a => lead && a.parent_id === lead.id), [agents, lead])
+  const waiting = useMemo(
+    () => agents.filter(a => a.pending_question && (!workspace || a.project_id === workspace)),
+    [agents, workspace],
+  )
+  const empty = visible.filter(e => e.type === 'user' || e.type === 'message').length === 0
+
+  const send = useCallback(async (text?: string) => {
+    const message = (text ?? draft).trim()
+    if (!lead || !message) return
+    if (text === undefined) setDraft('')
+    try {
+      const res = await messageLead(lead.id, message)
+      if (res.status === 'queued') {
+        pendingIdRef.current += 1
+        setPending(prev => [...prev, { id: pendingIdRef.current, text: message }])
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+    inputRef.current?.focus()
+  }, [lead, draft])
+
+  const reset = useCallback(async () => {
+    setConfirmReset(false)
+    if (lead) await deleteAgent(lead.id).catch(() => {})
+    setLead(null)
+    await open()
+  }, [lead, open])
+
+  const scopeLabel = workspace || 'All workspaces'
+
+  if (phase === 'setup') {
+    return (
+      <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
+        <SetupWizard onComplete={() => open()} onSkip={() => setPhase('error')} />
+      </div>
+    )
+  }
+
+  return (
+    <div style={{
+      display: 'flex', flex: 1, minHeight: 0, margin: '0 10px 10px',
+      background: 'var(--card)', border: '1px solid var(--line)', borderRadius: 12,
+      boxShadow: 'var(--shadow)', overflow: 'hidden',
+    }}>
+      <section aria-label="Lead conversation" style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+        {/* Header */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 16px', borderBottom: '1px solid var(--line)', flexShrink: 0, flexWrap: 'wrap' }}>
+          <LeadMark />
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--ink)' }}>Lead</div>
+            <div style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--mut)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {scopeLabel}{lead ? ` · ${lead.model}` : ''}
+            </div>
+          </div>
+          {lead && <StatusPill running={lead.running} />}
+          <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
+            {!wide && children.length + waiting.length > 0 && (
+              <Link to="/agents" style={pillLink}>
+                {children.length} agent{children.length === 1 ? '' : 's'}{waiting.length ? ` · ${waiting.length} need${waiting.length === 1 ? 's' : ''} you` : ''}
+              </Link>
+            )}
+            {lead?.running && (
+              <button onClick={() => lead && interruptAgent(lead.id)} style={ghostBtn}>Stop</button>
+            )}
+            {lead && (
+              <button onClick={() => setConfirmReset(true)} style={ghostBtn} title="End this conversation and start a fresh one">
+                New conversation
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Thread */}
+        <div style={{ flex: 1, overflowY: 'auto' }}>
+          <div style={{ maxWidth: 780, margin: '0 auto', padding: '16px 20px 24px' }}>
+            {phase === 'loading' && <div style={muted}>Opening the lead…</div>}
+            {phase === 'error' && (
+              <div role="alert" style={{ ...muted, color: 'var(--err)' }}>
+                Couldn't open the lead: {error || 'unknown error'}.{' '}
+                <button onClick={() => open()} style={{ color: 'var(--acc)', fontWeight: 600 }}>Try again</button>
+                {' '}or check <Link to="/settings" style={{ color: 'var(--acc)' }}>Settings</Link>.
+              </div>
+            )}
+            {phase === 'ready' && resumed && events.length > 0 && (
+              <div style={{ ...muted, textAlign: 'center', marginBottom: 10 }}>Continuing your earlier conversation.</div>
+            )}
+            {phase === 'ready' && empty && (
+              <EmptyState
+                global={!workspace}
+                onPick={t => {
+                  // An unfinished starter goes into the composer for you to finish.
+                  if (t.endsWith('…')) { setDraft(t.slice(0, -1)); inputRef.current?.focus() }
+                  else send(t)
+                }}
+              />
+            )}
+            {visible.map(evt => {
+              const source = evt.type === 'user' ? (evt.data?.source as string | undefined) : undefined
+              if (source && source !== 'user') return <AgentReport key={evt.id} evt={evt} indent={wide} />
+              return (
+                <EventRow
+                  key={evt.id}
+                  evt={evt}
+                  collapsed={!collapsedThinks.has(evt.id)}
+                  onToggleCollapse={() => setCollapsedThinks(prev => toggle(prev, evt.id))}
+                  delegateOpen={openDelegates.has(evt.id)}
+                  onToggleDelegate={() => setOpenDelegates(prev => toggle(prev, evt.id))}
+                  onRevert={() => {}}
+                  onOpenPreview={url => window.open(url, '_blank', 'noopener')}
+                  agentId={lead?.id}
+                />
+              )
+            })}
+            {pending.map(p => (
+              <div key={p.id} style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', margin: '8px 0' }}>
+                <div style={{ maxWidth: '72%', background: 'var(--acc-soft)', border: '1px dashed var(--acc)', borderRadius: 12, padding: '8px 12px', fontSize: 13.5, color: 'var(--ink)' }}>{p.text}</div>
+                <div style={{ ...muted, fontSize: 11, marginTop: 3 }}>queued · sent when the lead finishes what it's doing</div>
+              </div>
+            ))}
+            <div ref={endRef} />
+          </div>
+        </div>
+
+        {/* Composer */}
+        <div style={{ borderTop: '1px solid var(--line)', padding: '10px 16px 12px', flexShrink: 0 }}>
+          <div style={{ maxWidth: 780, margin: '0 auto', display: 'flex', gap: 8, alignItems: 'flex-end' }}>
+            <label htmlFor="lead-composer" style={srOnly}>Message the lead</label>
+            <textarea
+              id="lead-composer"
+              ref={inputRef}
+              value={draft}
+              disabled={phase !== 'ready'}
+              onChange={e => setDraft(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
+              placeholder={workspace ? 'Ask, or describe a change…' : 'Ask about any workspace…'}
+              rows={Math.min(6, Math.max(1, draft.split('\n').length))}
+              style={{
+                flex: 1, resize: 'none', minHeight: 44, padding: '11px 12px', borderRadius: 10,
+                border: '1px solid var(--line2)', background: 'var(--card2)', color: 'var(--ink)',
+                fontSize: 14, fontFamily: 'inherit', lineHeight: 1.45,
+              }}
+            />
+            <button
+              onClick={() => send()}
+              disabled={!draft.trim() || phase !== 'ready'}
+              style={{
+                minHeight: 44, padding: '0 18px', borderRadius: 10, fontWeight: 600, fontSize: 14,
+                background: 'var(--acc)', color: 'var(--acc-ink)', opacity: draft.trim() ? 1 : 0.55,
+              }}
+            >
+              {lead?.running ? 'Queue' : 'Send'}
+            </button>
+          </div>
+          <div style={{ maxWidth: 780, margin: '6px auto 0', fontSize: 11, color: 'var(--mut)' }}>
+            Enter to send · Shift+Enter for a new line · the lead hands real changes to agents on their own branches
+          </div>
+        </div>
+      </section>
+
+      {wide && <Rail lead={lead} subagents={children} waiting={waiting} />}
+
+      {confirmReset && (
+        <ConfirmDialog
+          open={confirmReset}
+          title="Start a new conversation?"
+          message="This ends the current lead conversation. Its transcript stays in the agents history; agents it started keep running."
+          confirmLabel="New conversation"
+          onConfirm={reset}
+          onCancel={() => setConfirmReset(false)}
+        />
+      )}
+    </div>
+  )
+}
+
+function toggle(s: Set<number>, id: number): Set<number> {
+  const n = new Set(s)
+  if (n.has(id)) n.delete(id)
+  else n.add(id)
+  return n
+}
+
+/** A report or question from a subagent, posted into the lead's thread.
+ * Not your message, so not shown as one: a compact card, expandable. */
+function AgentReport({ evt, indent }: { evt: EventItem; indent: boolean }) {
+  const [open, setOpen] = useState(false)
+  const lines = (evt.message || '').split('\n')
+  const isQuestion = lines[0].startsWith('[subagent question]')
+  const headline = lines[0].replace(/^\[subagent (result|question)\]\s*/, '')
+  const facts = !isQuestion ? lines[1] : ''
+  const rest = lines.slice(isQuestion ? 1 : 2).join('\n')
+  return (
+    <div style={{ margin: indent ? '10px 0 10px 36px' : '10px 0', border: '1px solid var(--line)', borderRadius: 10, background: 'var(--card2)', overflow: 'hidden' }}>
+      <button
+        onClick={() => setOpen(o => !o)}
+        aria-expanded={open}
+        style={{ display: 'flex', width: '100%', gap: 8, alignItems: 'flex-start', padding: '9px 12px', textAlign: 'left', minHeight: 44 }}
+      >
+        <span style={{
+          fontSize: 9.5, fontWeight: 700, letterSpacing: '0.05em', padding: '2px 6px', borderRadius: 5, flexShrink: 0, marginTop: 1,
+          background: isQuestion ? 'var(--warn-soft)' : 'var(--ok-soft)', color: isQuestion ? 'var(--warn-ink)' : 'var(--ink)',
+        }}>{isQuestion ? 'QUESTION' : 'AGENT REPORT'}</span>
+        <span style={{ flex: 1, minWidth: 0 }}>
+          <span style={{ display: 'block', fontSize: 13, color: 'var(--ink)', fontWeight: 600 }}>{headline}</span>
+          {facts && <span style={{ display: 'block', fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--ink2)', marginTop: 2 }}>{facts}</span>}
+        </span>
+        <span aria-hidden="true" style={{ fontSize: 10, color: 'var(--mut)', marginTop: 3 }}>{open ? '▾' : '▸'}</span>
+      </button>
+      {open && (
+        <div style={{ padding: '4px 12px 10px', borderTop: '1px solid var(--line)', fontSize: 13 }}>
+          <Markdown>{rest}</Markdown>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Rail({ lead, subagents, waiting }: { lead: AgentInfo | null; subagents: AgentInfo[]; waiting: AgentInfo[] }) {
+  const running = subagents.filter(c => c.running || c.pending_question)
+  const done = subagents.filter(c => !c.running && !c.pending_question)
+  return (
+    <aside aria-label="Agents" style={{ width: 300, flexShrink: 0, borderLeft: '1px solid var(--line)', background: 'var(--card2)', overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <div>
+        <RailLabel>Agents the lead started{subagents.length ? ` · ${subagents.length}` : ''}</RailLabel>
+        {subagents.length === 0 && (
+          <div style={muted}>{lead ? 'None yet. When the lead hands work off, its agents show up here.' : ''}</div>
+        )}
+        {[...running, ...done].map(a => <AgentCard key={a.id} a={a} />)}
+      </div>
+      {waiting.length > 0 && (
+        <div>
+          <RailLabel>Waiting on you</RailLabel>
+          {waiting.map(a => (
+            <Link key={a.id} to={`/agent/${a.id}`} style={{ display: 'block', padding: '9px 10px', borderRadius: 8, background: 'var(--warn-soft)', marginBottom: 6, textDecoration: 'none', minHeight: 44 }}>
+              <div style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: 'var(--warn-ink)', fontWeight: 600 }}>{a.name}</div>
+              <div style={{ fontSize: 12.5, color: 'var(--ink)', marginTop: 2 }}>{a.pending_question?.question}</div>
+            </Link>
+          ))}
+        </div>
+      )}
+    </aside>
+  )
+}
+
+function AgentCard({ a }: { a: AgentInfo }) {
+  const state = a.pending_question ? 'needs an answer' : a.running ? 'working' : a.error ? 'error' : 'done for now'
+  const color = a.pending_question ? 'var(--warn-ink)' : a.running ? 'var(--acc)' : a.error ? 'var(--err)' : 'var(--ink2)'
+  return (
+    <Link to={`/agent/${a.id}`} style={{ display: 'block', padding: '9px 10px', borderRadius: 8, background: 'var(--card)', border: '1px solid var(--line)', marginBottom: 6, textDecoration: 'none', minHeight: 44 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+        <span style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: 'var(--ink)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</span>
+        <span style={{ fontSize: 11, color, fontWeight: 600, whiteSpace: 'nowrap' }}>{state}</span>
+      </div>
+      {a.branch && <div style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--ink2)', marginTop: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={a.branch}>⎇ {a.branch}</div>}
+    </Link>
+  )
+}
+
+function EmptyState({ global, onPick }: { global: boolean; onPick: (t: string) => void }) {
+  const starters = global ? STARTERS_GLOBAL : STARTERS_WORKSPACE
+  return (
+    <div style={{ padding: '40px 8px 16px', textAlign: 'center' }}>
+      <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--ink)' }}>{global ? 'Lead for all workspaces' : 'What are we working on?'}</div>
+      <div style={{ fontSize: 13.5, color: 'var(--ink2)', marginTop: 6, maxWidth: 520, marginInline: 'auto', lineHeight: 1.5 }}>
+        {global
+          ? 'This lead can see every workspace. It asks which one before starting anything that could belong to more than one.'
+          : 'Ask questions about the code or tasks, or describe a change. The lead plans it, checks with you, and hands the work to agents on their own branches.'}
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginTop: 18 }}>
+        {starters.map(s => (
+          <button key={s} onClick={() => onPick(s)}
+            style={{ minHeight: 44, padding: '0 14px', borderRadius: 10, border: '1px solid var(--line2)', background: 'var(--card)', color: 'var(--ink2)', fontSize: 13 }}>
+            {s}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function StatusPill({ running }: { running: boolean }) {
+  return (
+    <span style={{
+      fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 6,
+      background: running ? 'var(--acc-soft)' : 'var(--card2)', color: running ? 'var(--acc)' : 'var(--ink2)',
+    }}>{running ? '● working' : 'ready'}</span>
+  )
+}
+
+function LeadMark() {
+  return (
+    <span aria-hidden="true" style={{
+      width: 28, height: 28, borderRadius: 8, background: 'var(--acc)', color: 'var(--acc-ink)',
+      display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 13, flexShrink: 0,
+    }}>K</span>
+  )
+}
+
+function RailLabel({ children }: { children: React.ReactNode }) {
+  return <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--mut)', marginBottom: 8 }}>{children}</div>
+}
+
+const muted: React.CSSProperties = { fontSize: 12.5, color: 'var(--mut)', lineHeight: 1.5 }
+const ghostBtn: React.CSSProperties = { minHeight: 36, padding: '0 12px', borderRadius: 8, fontSize: 12.5, fontWeight: 600, color: 'var(--ink2)', border: '1px solid var(--line)', background: 'var(--card)' }
+const pillLink: React.CSSProperties = { fontSize: 12, fontWeight: 600, color: 'var(--acc)', textDecoration: 'none', padding: '6px 10px', borderRadius: 8, background: 'var(--acc-soft)' }
+const srOnly: React.CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }
