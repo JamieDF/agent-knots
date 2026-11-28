@@ -2,6 +2,9 @@
 
 ## Done
 
+- [x] CI — GitHub Actions on every PR and push to main: ruff (all rules but
+  long lines, which are still being cleaned up) + pytest, and the frontend
+  build + oxlint
 - [x] Git worktree integration — every writer session gets its own worktree
   under `~/.agent-knots/worktrees`, on a readable branch stored on the task.
   The user's checkout never moves; agents on different tasks never share files
@@ -167,4 +170,3 @@
 - [ ] Mobile-responsive layout — Full mobile support for the web cockpit
 - [ ] Zero-clone installer — `curl <url>/install.sh | bash` without a
   manual `git clone` first (the script would self-clone); Windows support
-- [ ] CI — GitHub Actions running pytest + ruff on every PR; there's none today

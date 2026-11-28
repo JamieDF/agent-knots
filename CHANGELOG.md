@@ -5,6 +5,10 @@ All notable changes to agent-knots are documented here.
 ## [Unreleased]
 
 ### Added
+- **CI.** GitHub Actions runs on every pull request and push to `main`:
+  ruff and pytest for the backend, and the type-checked build plus oxlint
+  for the frontend. Ruff enforces every configured rule except long lines
+  (E501), which still have ~150 offenders to clean up.
 - **The No sudo policy is enforced.** With it on, an agent's shell
   command that runs `sudo` is refused with a message telling it to do
   without or ask you. It's checked on every command, so switching it
