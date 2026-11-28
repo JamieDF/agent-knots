@@ -10,6 +10,9 @@ import '@xterm/xterm/css/xterm.css'
 // effects in a commit, and ThemeProvider is an ancestor, so this
 // component's effect could fire before the attribute (and the CSS
 // cascade depending on it) actually updated.
+const TERMINAL_FONT_FAMILY = '"DM Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+const TERMINAL_FONT_PROBE = '12px "DM Mono"'
+
 const TERMINAL_THEMES: Record<'light' | 'dark', { background: string; foreground: string; cursor: string; selectionBackground: string }> = {
   light: { background: '#ffffff', foreground: '#23262b', cursor: '#6c5ce7', selectionBackground: '#f7f5ff' },
   dark: { background: '#23262d', foreground: '#dfe2e8', cursor: '#8f7ff2', selectionBackground: '#2a2740' },
@@ -25,6 +28,10 @@ export function TerminalPanel({ agentId, active }: { agentId?: string; active: b
   const termRef = useRef<InstanceType<typeof import('@xterm/xterm').Terminal> | null>(null)
   const fitRef = useRef<InstanceType<typeof import('@xterm/addon-fit').FitAddon> | null>(null)
   const wsRef = useRef<WebSocket | null>(null)
+  // Read by the ResizeObserver below, which is created once: a plain
+  // `active` there would be frozen at its first-render value.
+  const activeRef = useRef(active)
+  activeRef.current = active
   const [status, setStatus] = useState<'connecting' | 'open' | 'closed'>('connecting')
   const { theme } = useTheme()
 
@@ -32,11 +39,18 @@ export function TerminalPanel({ agentId, active }: { agentId?: string; active: b
     if (!agentId || !containerRef.current) return
     let disposed = false
 
-    Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit')]).then(([{ Terminal }, { FitAddon }]) => {
+    // xterm measures one character to lay out its grid. If the web font
+    // hasn't loaded yet it measures a fallback and every glyph then sits
+    // in a too-wide cell (the old "r o o t @" spaced-out terminal).
+    const fontReady = document.fonts?.load(TERMINAL_FONT_PROBE).catch(() => undefined) ?? Promise.resolve()
+    Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit'), fontReady]).then(([{ Terminal }, { FitAddon }]) => {
       if (disposed || !containerRef.current) return
 
       const term = new Terminal({
-        fontFamily: '"DM Mono", var(--font-mono), monospace',
+        // A literal font list: CSS var() isn't valid in the canvas font
+        // string xterm measures with, and silently fell back to the
+        // browser default.
+        fontFamily: TERMINAL_FONT_FAMILY,
         fontSize: 12,
         cursorBlink: true,
         theme: TERMINAL_THEMES[theme],
@@ -70,7 +84,7 @@ export function TerminalPanel({ agentId, active }: { agentId?: string; active: b
       })
 
       const resizeObserver = new ResizeObserver(() => {
-        if (!active) return // avoid fitting a 0x0 hidden container
+        if (!activeRef.current) return // avoid fitting a 0x0 hidden container
         try { fit.fit() } catch { return }
         if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }))
       })

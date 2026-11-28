@@ -267,3 +267,15 @@ code {
 @media (hover: none) {
   .ak-queue-split { opacity: 1; }
 }
+
+/* Top bar on phones: the nav gets its own full-width row that scrolls
+   sideways instead of running off the screen, and the brand text, the
+   agents/tokens stat and the "New session" label make room. The bar's
+   own styles are inline, hence !important. */
+@media (max-width: 760px) {
+  .ak-topbar { flex-wrap: wrap !important; row-gap: 6px; margin: 6px !important; padding: 6px 10px !important; }
+  .ak-topbar-nav { order: 10; flex-basis: 100%; overflow-x: auto; scrollbar-width: none; }
+  .ak-topbar-nav::-webkit-scrollbar { display: none; }
+  .ak-topbar-nav a { min-height: 36px; display: inline-flex; align-items: center; }
+  .ak-topbar-hide-narrow { display: none !important; }
+}

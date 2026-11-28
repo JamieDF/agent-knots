@@ -184,8 +184,10 @@ function TaskCard({ task, dragging, onDragStart, onDragEnd, onOpen, onStart, onO
         {task.status === 'planned' && (
           <span style={{ fontSize: 9.5, fontWeight: 700, padding: '1px 6px', borderRadius: 6, background: 'var(--acc-soft)', color: 'var(--acc)' }}>PLANNED</span>
         )}
-        {/* Step progress pips — only if the task has steps. */}
-        {task.steps_count > 0 && (
+        {/* Step progress pips — only if the task has steps and is still
+            in flight. Steps aren't ticked off when a task finishes, so a
+            done task used to show "0/4", which read as unmet criteria. */}
+        {task.steps_count > 0 && task.status !== 'done' && task.status !== 'abandoned' && (
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
             {Array.from({ length: task.steps_count }, (_, i) => (
               <span key={i} style={{ width: 6, height: 6, borderRadius: '50%', background: i < task.steps_done ? 'var(--ok)' : 'var(--line2)' }} />

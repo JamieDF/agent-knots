@@ -3,7 +3,6 @@ import { useLocation } from 'react-router-dom'
 import DeskLayout from '../../components/DeskLayout'
 import { AccessibilityCard } from './AccessibilityCard'
 import { IntegrationsCard } from './IntegrationsCard'
-import { McpServersCard } from './McpServersCard'
 import { PlaygroundCard } from './PlaygroundCard'
 import { PoliciesCard } from './PoliciesCard'
 import { ProvidersCard } from './ProvidersCard'
@@ -19,7 +18,6 @@ const SECTIONS = [
   { id: 'providers', label: 'Model providers' },
   { id: 'tools', label: 'Tools' },
   { id: 'policies', label: 'Policies' },
-  { id: 'mcp', label: 'MCP servers' },
   { id: 'integrations', label: 'Integrations' },
   { id: 'vault', label: 'Vault' },
   { id: 'workspaces', label: 'Workspaces' },
@@ -109,7 +107,8 @@ function SettingsPage() {
           <Section id="providers"><ProvidersCard /></Section>
           <Section id="tools"><ToolsCard /></Section>
           <Section id="policies"><PoliciesCard /></Section>
-          <Section id="mcp"><McpServersCard /></Section>
+          {/* MCP servers are hidden until they're actually connected to
+              agents: the list was config only and nothing used it. */}
           <Section id="integrations"><IntegrationsCard /></Section>
           <Section id="vault"><VaultCard /></Section>
           <Section id="workspaces"><WorkspacesCard /></Section>

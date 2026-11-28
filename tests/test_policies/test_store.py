@@ -25,10 +25,10 @@ class TestPolicyStore:
         store = PolicyStore()
         assert all(not p.enabled for p in store.list())
 
-    def test_only_spend_cap_is_enforced(self):
+    def test_only_policies_with_a_real_hook_are_enforced(self):
         store = PolicyStore()
         enforced = [p.key for p in store.list() if p.enforced]
-        assert enforced == ["spend_cap"]
+        assert enforced == ["spend_cap", "no_sudo"]
 
     def test_update_persists(self):
         store = PolicyStore()

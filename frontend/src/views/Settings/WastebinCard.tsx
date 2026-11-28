@@ -84,7 +84,7 @@ export function WastebinCard() {
             </div>
           </div>
           <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--mut)' }}>
-            {e.tokens_used.toLocaleString()} tok · ${e.cost_usd.toFixed(3)}
+            {e.tokens_used.toLocaleString()} tok
           </span>
           <button
             onClick={() => handleDelete(e.session_id)}

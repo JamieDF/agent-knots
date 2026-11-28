@@ -235,7 +235,6 @@ export default function LeadChat() {
                   onToggleCollapse={() => setCollapsedThinks(prev => toggle(prev, evt.id))}
                   delegateOpen={openDelegates.has(evt.id)}
                   onToggleDelegate={() => setOpenDelegates(prev => toggle(prev, evt.id))}
-                  onRevert={() => {}}
                   onOpenPreview={url => window.open(url, '_blank', 'noopener')}
                   agentId={lead?.id}
                 />

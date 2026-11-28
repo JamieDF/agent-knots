@@ -5,6 +5,12 @@ All notable changes to agent-knots are documented here.
 ## [Unreleased]
 
 ### Added
+- **The No sudo policy is enforced.** With it on, an agent's shell
+  command that runs `sudo` is refused with a message telling it to do
+  without or ask you. It's checked on every command, so switching it
+  applies to agents already running. Whether a policy is enforced now
+  comes from the code rather than the saved policy list, so this reaches
+  existing installs.
 - **The lead chat is the home screen.** `/` is now a conversation with
   the lead for the current workspace scope; "All workspaces" talks to the
   global lead. Reports and questions from agents the lead started show as
@@ -237,6 +243,26 @@ All notable changes to agent-knots are documented here.
   poll, instead of a bare "working…"/"idle" word with no content.
 
 ### Fixed
+- **Nothing on screen pretends to work any more.** Removed or hidden:
+  the dashboard's auto-assign toggle (no scheduler read it), policies
+  that weren't enforced (shown with a "not enforced" chip), the spend cap
+  and every cost figure (cost was a flat placeholder estimate), the
+  "Phone push" integration (nothing was ever sent), the MCP servers
+  section (servers were stored but never connected to agents), and
+  checkpoint/revert (reverting restored nothing). Token counts stay.
+- **The agent terminal renders properly.** Its font string contained a
+  CSS `var()`, which isn't valid where xterm measures characters, so it
+  measured one font and drew another: every letter sat in a too-wide
+  cell. It also waits for the font to load before measuring, re-fits
+  correctly after being hidden, and the side panel opens wider (about 60
+  columns) by default.
+- **Paths are readable.** Workspace paths show as `~/code/agent-knots`
+  or `/srv/…/repo` with the full path on hover, instead of overflowing.
+- **The top bar works on phones.** The nav gets its own row that
+  scrolls sideways; the page no longer scrolls horizontally.
+- **Done tasks no longer show "0/4" on the board.** Those dots count
+  plan steps, which aren't ticked off when a task finishes; they're now
+  only shown for tasks still in flight.
 - **A new session no longer picks up another session's unreviewed
   files.** Agent work waits uncommitted on its branch until Review. After
   a restart nothing owned the repo any more, so the next session ran
