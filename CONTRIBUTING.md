@@ -47,9 +47,10 @@ See [`docs/architecture.md`](docs/architecture.md#package-layout) for the
 full layout. The short version:
 
 - `src/agent_knots/cli/` — Typer CLI entry point and subcommands
-- `src/agent_knots/session/` — `SessionManager`, runtimes, Strands features
+- `src/agent_knots/session/` — `SessionManager`, runtime, lead, subagents, persistence
 - `src/agent_knots/cockpit/` — FastAPI web server + Textual TUI
-- `src/agent_knots/{task,project,vault,tools}/` — models + YAML/crypto stores
+- `src/agent_knots/{task,project,vault,tools}/` — models + SQLite/crypto stores
+- `src/agent_knots/storage/` — `state.db` schema and store factories
 - `frontend/` — Vite + React web cockpit SPA
 - `tests/` — Python unit tests (mirrors `src/agent_knots/` package layout)
 - `frontend/tests/` — Playwright e2e tests
@@ -71,7 +72,7 @@ full layout. The short version:
   (`vault`, `task`, `project`).
 - Store classes are named `<Thing>Store` (`TaskStore`, `ProjectStore`,
   `VaultStore`). Runtime implementations are named by what they back
-  (`InProcessRuntime`, `SubprocessRuntime`).
+  (`InProcessRuntime`).
 - Tests live under `tests/`, mirroring the package they cover
   (`src/agent_knots/task/store.py` → `tests/test_task/test_store.py`).
 
@@ -122,16 +123,16 @@ docstring that just repeats its name.
 5. **Run the full check suite** before pushing:
    ```bash
    uv run pytest
-   uv run ruff check .
-   uv run ruff format --check .
+   uv run ruff check src tests --extend-ignore E501
+   cd frontend && npm run build && npm run lint
    uv run mypy src/agent_knots
    ```
 6. **One logical change per commit.** Squash fixup commits. Write commit
    messages in the imperative mood ("Add vault credential import", not
    "Added").
-7. **Open a PR** against `main`. There's no CI configured yet (tracked on
-   the [roadmap](roadmap.md)) — run the checks above locally before
-   requesting review.
+7. **Open a PR** against `main`. CI (`.github/workflows/ci.yml`) runs
+   ruff, pytest, and the frontend build and lint on every PR. Long lines
+   (E501) are ignored for now while the existing ones are cleaned up.
 
 ## Release process
 

@@ -32,8 +32,9 @@ cd frontend && npm run build   # writes dist/, served by the FastAPI app
 
 ```
 src/
-├── views/          # One component per route: Dashboard, Tasks (Board/List
-│                    # tabs), TaskDetail, AgentThread (Terminal/Files/
+├── views/          # One component per route: LeadChat (/), Dashboard
+│                    # (/agents), Tasks (Board/List tabs), TaskDetail,
+│                    # AgentThread (Terminal/Files/
 │                    # Commands/Browser right-rail tabs), Review, Workflows,
 │                    # Settings (Vault + Accessibility are sections within it), tasks/
 ├── components/      # Shared UI: Topbar, dialogs (TaskDialog,
@@ -103,7 +104,9 @@ A handful of tests need a real LLM provider configured and are expected
 to fail without one — see `cockpit.spec.ts` for which ones. With a
 provider configured the whole suite passes (74 passed, 2 skipped);
 without one, expect roughly ten extra failures, all in the tests that
-drive a live agent.
+drive a live agent. With a slow local model, raise the per-test timeout
+(`npx playwright test --timeout=900000`) and run one worker
+(`--workers=1`) so tests don't queue on the model.
 
 ### Isolating with HOME vs AGENT_KNOTS_HOME
 

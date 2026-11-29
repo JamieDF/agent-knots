@@ -16,8 +16,9 @@ serve at least one of these:
    clients under the Strands Agents SDK.
 3. **Local-first.** Everything lives on disk under `~/.agent-knots/`. No
    required cloud sync.
-4. **Multi-agent from day one.** Concurrent sessions, sub-agent delegation,
-   and advisory roles sharing a task are all first-class concepts.
+4. **Multi-agent from day one.** A lead you talk to, subagents it starts
+   and supervises, concurrent sessions, and advisory roles sharing a task
+   are all first-class concepts.
 5. **State is outside the agent.** Tasks, progress, credentials, projects —
    all persistent structured objects, never just chat scrollback.
 
@@ -35,7 +36,7 @@ serve at least one of these:
 │                     │                                      │
 │   ┌─────────────────▼─────────────────────────────────┐   │
 │   │     SessionManager                                  │   │
-│   │  InProcessRuntime · git branch per session            │   │
+│   │  Lead · subagents · worktree per writer · persistence │   │
 │   │  ┌──────────────────────────────────────────────┐  │   │
 │   │  │  Strands Agent (MiniMax/OpenAI/Anthropic/...)  │  │   │
 │   │  │  Tools: editor, shell, calculator, think,      │  │   │
@@ -52,8 +53,8 @@ serve at least one of these:
 agent-knots/
 ├── frontend/                     # Vite + React SPA (web cockpit, "Atelier")
 │   └── src/
-│       ├── views/                 # Dashboard, Tasks (Board+List tabs), TaskDetail,
-│       │                          # AgentThread, Review, Workflows, Settings (incl. Vault)
+│       ├── views/                 # LeadChat (/), Dashboard (/agents), Tasks (Board+List),
+│       │                          # TaskDetail, AgentThread, Review, Workflows, Settings
 │       ├── components/            # Topbar, TaskDialog, WorkspaceDialog/Switcher,
 │       │                          # NewSessionDialog, Markdown, primitives/, ...
 │       └── lib/                   # API client, SSE client, workspace context
@@ -66,7 +67,10 @@ agent-knots/
 │   ├── session/
 │   │   ├── manager.py             # SessionManager, Session, system prompt assembly
 │   │   ├── runtime.py             # SessionRuntime, InProcessRuntime
-│   │   └── features.py            # memory injection, multi-agent delegate, steering
+│   │   ├── lead.py                # Lead agent: prompt, tool allowlist, read-only tools
+│   │   ├── subagents.py           # spawn_agent / list / check / message / stop tools
+│   │   ├── persist.py             # SessionRecorder, transcripts, restart recovery
+│   │   └── features.py            # memory injection, steering
 │   ├── task/                      # Task model, SQLite store, Strands tools for agents
 │   ├── project/                   # Workspace model + SQLite store
 │   ├── storage/                   # state.db schema and store factories
@@ -82,10 +86,10 @@ agent-knots/
 │   ├── intervention.py            # Read-only tool gating for reviewer/security modes
 │   ├── hooks.py                   # Token tracking + auto progress logging
 │   ├── events.py                  # Event/EventType/ToolCall wire types
-│   ├── gitutil.py                 # Managed-workspace clone/push + per-session branches
+│   ├── gitutil.py                 # Clone/push, branch names, worktrees, diffs, merge
 │   ├── names.py                   # Human-readable session names ("sleepy-panda")
-│   ├── wastebin.py                # Stopped-session tombstones + history + retention
-│   ├── mcp_servers.py             # MCP server registry (config-only, no client wiring yet)
+│   ├── wastebin.py                # Ended-session records + retention (history in state.db)
+│   ├── mcp_servers.py             # MCP server registry (config-only, hidden in the UI)
 │   └── usage.py                   # Token/cost usage ledger (SQLite)
 ├── tests/                         # Python unit tests
 ├── docs/                          # Architecture, quickstart
@@ -150,6 +154,71 @@ integration — talks to sessions through this interface regardless of
 which runtime is backing them. Adding a new runtime (e.g. a container-based
 one, see [Roadmap](../roadmap.md)) means implementing `SessionRuntime`; nothing
 else changes.
+
+### Persistence and restart recovery
+
+Every session is recorded in `state.db` as it runs (`session/persist.py`,
+schema version 5):
+
+- `sessions`: one row per session (name, role, task, workspace, branch,
+  worktree, parent, state), updated on every state change;
+- `session_events`: the transcript, every broadcast event in order;
+- `session_messages`: the model-facing conversation (`agent.messages`),
+  saved after each turn. Bytes (image or document blocks) are stored
+  base64-encoded so they come back as bytes.
+
+Writes go through a `SessionRecorder`: a background thread with its own
+connection that batches inserts, so an agent streaming thousands of
+events never waits on SQLite.
+
+On startup (`cli/main.py::_recover_interrupted_sessions`), any row still
+marked live whose process is gone was cut off by a crash or restart. An
+ordinary session is ended with `ended_reason: interrupted` and gets a
+history entry, transcript included. A lead is made *dormant* instead,
+so the next request for that workspace's lead resumes it (see below).
+
+### Lead agent
+
+The lead (`session/lead.py`) is the agent the user talks to: one per
+workspace, plus a global one with no workspace. It is an ordinary
+session with `role="lead"`, `advisory=True` (it works in the workspace
+folder but never branches or edits there) and an allowlist
+(`LEAD_ALLOWED_TOOLS`): read-only looking around (`read_file`,
+`list_dir`, `git_log`, `list_workspaces`), task tools, the subagent
+tools, and `ask_user`. Anything that changes files goes to a subagent.
+
+`get_or_start_lead(project_id)` returns the running lead, resumes a
+dormant one (same id, its saved conversation and transcript, plus a
+"restarted" marker), or starts a fresh one. It backs `POST /api/lead`;
+`GET /api/leads` lists running and dormant leads. Messages go through
+`POST /api/lead/{id}/message`, which queues while the lead is busy
+rather than starting a second turn.
+
+### Subagents
+
+Top-level sessions get five tools (`session/subagents.py`):
+`spawn_agent`, `list_agents`, `check_agent`, `message_agent` and
+`stop_agent`. A child inherits the parent's workspace (or the one named
+by the global lead), gets its own worktree and branch, and records
+`parent_id`. Children can't spawn their own (one level deep), and a
+parent can have at most `MAX_LIVE_CHILDREN` (4) live at once.
+
+`spawn_agent` can wait for the child's first turn or return at once.
+Either way, when a child's turn ends its result (state, task status,
+criteria met, files and commits, branch, and its reply, or its last
+progress entry if it was paused before replying) is posted into the
+parent's conversation via `SessionManager.deliver()`. So is a question
+it asks with `ask_user`. Nothing polls.
+
+**Turns never overlap.** Each session has an inbox. `deliver()` starts
+a turn if the session is idle and otherwise queues the message.
+`_after_turn()` then sends the next run of queued messages from one
+source (your messages are never merged into an agent report, or the
+other way round). A `_starting` counter, reserved synchronously, and a
+per-session `_send_lock` close the gap between deciding to send and the
+turn actually starting. `send()` waits for a running turn but never
+cancels it; the web send route, the Autonomous resume and review
+feedback all go through `deliver()`.
 
 ### Vault
 
@@ -258,8 +327,10 @@ Those tasks travel inside the repo, as `.agent-knots/playground.yaml`.
 own `task_to_dict`/`task_from_dict`, so the manifest can't drift into a
 second serialisation of the same model.
 
-Task ids are preserved verbatim on import. That's load-bearing:
-`session_branch_name` hashes the task id, so a demo task only lines up
+Task ids are preserved verbatim on import. That's load-bearing: the
+demo's branches use the legacy name scheme (title plus a hash of the
+task id, `session_branch_name`), which `task_branch()` falls back to
+for a task with no recorded `Task.branch`. So a demo task only lines up
 with the branch pushed alongside it if id and title survive unchanged.
 `assigned_to` is dropped (it names a session on the machine that built
 the demo); `progress` is kept, because the real agent log is what makes
@@ -307,22 +378,37 @@ automatic path hooks `approve_review` *after*
 failure there is reported without un-doing the approval: the task is
 legitimately done whether or not its branch could be merged.
 
-### Session branches
+### Worktrees and branches
 
-A task-attached session gets its own git branch (`gitutil.py`), named from
-the task's title plus a short hash of its id for uniqueness
-(`knots/<slugified-title>-<hash>`). The branch is created on first start
-and reused on every later resume of the same task, so a second session
-picking up old work checks out exactly what the first session left behind
-rather than starting fresh off the base branch. A branch is only deleted
-automatically if it ends up with zero commits and a clean working tree
-(`gitutil.delete_branch_if_empty`) — an agent's uncommitted work is never
-silently discarded by session teardown.
+Every session that writes gets its own git worktree
+(`gitutil.ensure_worktree`) at
+`~/.agent-knots/worktrees/<repo>-<hash>/<branch-leaf>`, so the user's
+checkout never moves and agents on different tasks never share files.
+`git worktree prune` runs first, so a worktree folder someone deleted by
+hand is recreated rather than reused.
+
+Branch names are readable. A task's branch is `knots/<task-title>`,
+chosen once (with `-2`, `-3`... if taken, under a lock) and stored as
+`Task.branch`, so every later session on the task resumes the same
+branch and worktree. An ad hoc session gets `knots/<agent-name>-<prompt
+words>`. Tasks from before `Task.branch` existed keep resolving to their
+legacy `knots/<title>-<hash>` names (`gitutil.task_branch`).
+
+If a worktree can't be made, the session falls back to branching in
+place. If that fails too, a writer refuses to start rather than run in
+the user's checkout. Review, approve and finish all look the worktree up
+(`worktree_for_branch`) instead of assuming the main checkout.
+
+Teardown keeps work safe. A worktree is removed only if its branch has
+no commits and a clean tree (`remove_worktree_if_empty`,
+`delete_branch_if_empty`). Deleting a history entry never removes a
+worktree whose branch is protected or which another session still
+uses.
 
 ### Wastebin
 
 Every `SessionManager.stop()` call, automatic or manual, writes a
-tombstone record (`wastebin.py`): task, branch, tokens, cost, and
+history record (`wastebin.py`): task, branch, tokens, `ended_reason`, and
 whether the session's working directory was one of the app's own
 auto-provisioned ones (only those get cleaned up on delete — a real
 repo path never does). A session stops for real once its task reaches
@@ -332,18 +418,18 @@ and swept by a configurable retention setting; deleting an entry never
 force-deletes a branch a newer entry or a still-active session
 legitimately references.
 
-Metadata lives in `state.db` (indexed `session_id` / `task_id` /
-`stopped_at`); the session's full serialized event history is *not* in
-that row — it lives in `<id>.history.json` under `wastebin/`, written
-alongside the tombstone but read separately
-(`WastebinStore.get_history()`). Metadata reads (`list()`/`get()`,
-polled from Task Detail's Past Sessions, the Review task list, and the
-Settings Wastebin card) never touch it, so they stay cheap regardless
-of how large a transcript is — a real session can run to tens of
-thousands of events, and parsing that inline on every poll from three
-different screens was measured making the whole app noticeably slow
-(4.58s for one `list()` call against a 2.3MB history file; 0.014s
-after splitting it out).
+Metadata lives in the `wastebin` table (indexed `session_id` / `task_id` /
+`stopped_at`). The transcript is *not* in that row: it is the session's
+rows in `session_events`, recorded while it ran (see *Persistence*), and
+read separately (`WastebinStore.get_history()`, which still falls back
+to a legacy `<id>.history.json` file for sessions from before that).
+Metadata reads (`list()`/`get()`, polled from Task Detail's Past
+Sessions, the Review task list, and the Settings Wastebin card) never
+touch it, so they stay cheap however long a transcript is. A real
+session can run to tens of thousands of events; parsing that inline on
+every poll was once measured at 4.58s for one `list()` call, against
+0.014s once split out. `GET /api/agents/history` lists ended sessions,
+interrupted ones included.
 
 The persisted history is more than a cleanup record — `GET
 /api/agent/{id}` and the SSE events endpoint both fall back to the
@@ -362,7 +448,7 @@ current turn, switches to `assistant` mode) rather than stopping them.
 The session stays alive in `SessionManager._sessions` with its full
 thread intact. This is specifically what lets the Review screen's
 reject flow (`routes/review.py`) resume the *same* conversation with a
-reviewer's feedback — `set_mode(session_id, "agent")` + `send()` — 
+reviewer's feedback — `set_mode(session_id, "agent")` + `deliver()` — 
 instead of losing all context and starting a fresh session from
 scratch. `done`/`abandoned` still do a real `stop()`, same as always;
 Review's approve flow, once every file is committed, moves the task to
@@ -389,10 +475,9 @@ this, such a task could enter review and never leave: approve and
 reject both returned 400, and the UI disabled both buttons because
 there were no pending files.)
 
-### Multi-agent
+### Advisory roles
 
-Beyond `delegate_task` (an agent spawning its own sub-agent on a
-sub-task), a `Role` (`workflows/models.py`) can be marked `advisory`,
+Besides subagents (above), a `Role` (`workflows/models.py`) can be marked `advisory`,
 meaning it shares an existing task's session rather than starting its
 own: a read-only reviewer role, for instance, runs alongside the task's
 main writer session with a restricted tool allowlist
@@ -472,8 +557,7 @@ frontend rewrite; the frontend now owns all event rendering):
   - tool_call / tool_result events
   - auto_log events (auto-logged by hooks)
   - steer events (steering-hook nudges)
-  - delegate events (sub-agent started — carries the sub-session/task id)
-  - checkpoint events (marker only — no real revert, see roadmap)
+  - delegate events (subagent started or reported — carries its id and task)
   - blocker events (agent flagged something needing human input)
   - user / state_change / ended events (session lifecycle)
   - error events (agent-loop exceptions)
@@ -495,7 +579,7 @@ session, replacing the older separate Assume/Relinquish actions:
   below, this is *not* the same thing as the reviewer/security read-only
   gate.
 - **On** — sets `mode = "agent"` and, if the session has a `task_id`,
-  sends a "resume working on the task" nudge via `send()` so it actually
+  sends a "resume working on the task" nudge via `deliver()` so it actually
   picks the task back up rather than just flipping a label.
 
 `SessionManager.set_mode()` is the lower-level primitive underneath this
@@ -565,7 +649,10 @@ assistant. Threats:
    injected into.
 2. **Destructive actions:** `WorkspaceSandbox` confines the sandboxed
    shell/editor tools to the session's workspace directory and rejects path
-   traversal. Full container isolation is planned but not yet built.
+   traversal, and each writer works in its own worktree rather than the
+   user's checkout. With the "No sudo" policy on, any shell command using
+   `sudo` is refused (`sandbox_tools._policy_refusal`), checked on every
+   call. Full container isolation is planned but not yet built.
 3. **Cross-project contamination:** projects are separate records in
    `state.db` with their own task namespace; nothing shares state across
    them implicitly.
@@ -583,7 +670,10 @@ timestamp, credential, template, caller, and success.
 agent-knots is designed for concurrent agents:
 
 - **Multiple sessions run independently**, each owning its own
-  in-process `asyncio` task.
+  in-process `asyncio` task, and each writer in its own worktree.
+- **One turn at a time per session.** Messages that arrive while a
+  session is busy (yours, a subagent's report, a parent's instruction)
+  queue in its inbox and run as the next turn (see *Subagents*).
 - **The web server is async** (FastAPI + `asyncio`); each connected
   browser tab gets its own SSE subscriber queue via `Session.subscribe()`,
   fanned out from a shared per-session event history/broadcast

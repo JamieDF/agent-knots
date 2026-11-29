@@ -14,7 +14,8 @@ scripting and automation.
   if missing — the CLI/TUI still work, but the web cockpit falls back to
   a minimal shell with no setup wizard)
 - An **LLM API key** for any OpenAI-compatible provider (MiniMax,
-  DeepSeek, OpenAI, Ollama, etc.)
+  DeepSeek, OpenAI, Ollama, etc.), or the URL of a model server you run
+  yourself (llama.cpp, vLLM, LM Studio, ...)
 
 ## Install
 
@@ -55,13 +56,24 @@ export AGENT_KNOTS_BASE_URL=https://api.minimax.io/v1
 export AGENT_KNOTS_API_KEY=<your-minimax-key>
 ```
 
+A self-hosted OpenAI-compatible server works the same way. Use the model
+id its `/v1/models` endpoint lists:
+
+```bash
+export AGENT_KNOTS_BASE_URL=http://my-model-box:8080/v1
+export AGENT_KNOTS_MODEL=<model id from /v1/models>
+export AGENT_KNOTS_API_KEY=<its key, or any placeholder if it has none>
+```
+
 Persistent settings (provider profiles, finish behaviour, etc.) are
 edited in the Settings screen after first launch; they live as a JSON
 blob inside `state.db`, not a hand-edited YAML file.
 
 All persistent state lives under `~/.agent-knots/` (override with
-`AGENT_KNOTS_HOME=/some/path`). Subdirectories (`sessions/`, `vault/`,
-`wastebin/`) and `state.db` are created on first use.
+`AGENT_KNOTS_HOME=/some/path`). `state.db` (tasks, workspaces, settings,
+and every session's transcript and conversation) and subdirectories such
+as `vault/` and `worktrees/` (one git worktree per agent that writes) are
+created on first use.
 
 ## Initialize the vault
 
@@ -169,6 +181,19 @@ agent-knots launch --port 8080
 agent-knots launch --tui
 # → j/k navigate, Enter focus, a assume, r relinquish, t tools, d delete, q quit
 ```
+
+The web cockpit opens on the **lead chat**: a conversation with the lead
+agent for the selected workspace, or with the global lead when "All
+workspaces" is selected. Ask it anything about the repo, or ask for a
+change. It plans the work, starts an agent on its own branch
+(`knots/<task-title>`, in a worktree under `~/.agent-knots/worktrees/`),
+and reports back in the chat when the agent is done. Your own checkout
+is never touched. The agents themselves are listed on the **Agents**
+screen (`/agents`), where you can open any one to watch or take over.
+
+If agent-knots restarts, the lead picks the conversation back up, and
+agents that were running show up in history as interrupted, with their
+transcripts.
 
 The web cockpit is the primary surface and gets active development. The
 TUI shows live agent status and lets you start sessions, but lags behind

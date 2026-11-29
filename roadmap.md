@@ -2,6 +2,21 @@
 
 ## Done
 
+- [x] Conversation-first: a lead agent per workspace (plus a global one)
+  is the home screen. It reads, plans and makes tasks, and hands changes
+  to subagents; their reports come back into the chat. Survives restarts
+- [x] Subagents — `spawn_agent` / `list_agents` / `check_agent` /
+  `message_agent` / `stop_agent`, results posted back to the parent, a
+  per-session inbox so turns never overlap, up to 4 live children
+- [x] Session persistence — sessions, transcripts and model conversations
+  in `state.db`; interrupted sessions listed with their transcripts after
+  a restart; leads resume
+- [x] Tested against a real local model (OpenAI-compatible endpoint): the
+  e2e script, the Playwright suite, lead chat, restart/resume,
+  concurrency, policies
+- [x] No sudo policy enforced; policies, cost display, spend cap,
+  checkpoint/revert, phone push and the MCP section that didn't actually
+  do anything were removed or hidden
 - [x] CI — GitHub Actions on every PR and push to main: ruff (all rules but
   long lines, which are still being cleaned up) + pytest, and the frontend
   build + oxlint
@@ -11,8 +26,9 @@
 - [x] Python rebuild — Replaced Go codebase with Python + Strands Agents SDK
 - [x] Vault — AES-256-GCM encrypted credential store with injection templates
 - [x] Sessions — Start/stop agents from GUI, TUI, CLI. Multi-turn chat with context
-- [x] Web cockpit ("Atelier" redesign) — Vite + React SPA: Dashboard, Tasks
-  (Board/List tabs), Task Detail, Agent Thread, Review, Workflows, Settings
+- [x] Web cockpit ("Atelier" redesign) — Vite + React SPA: Lead chat,
+  Agents, Tasks (Board/List tabs), Task Detail, Agent Thread, Review,
+  Workflows, Settings
 - [x] TUI cockpit — Textual: agent list, focus view, tools manager, keyboard shortcuts
 - [x] Task system — YAML-backed with progress logs, steps, acceptance criteria
 - [x] Kanban board — configurable stages (Workflows screen), all task
@@ -40,7 +56,7 @@
 - [x] Vault UI — Full web management (unlock, credentials, audit log)
   folded into Settings; previously 100% CLI-only
 - [x] Settings — Sticky section nav across usage, providers, tools,
-  policies, MCP servers, integrations, vault, workspaces, and playground
+  policies, integrations, vault, workspaces, playground and wastebin
 - [x] Finishing a task — approved work reaches the mainline instead of
   stopping on its branch. "Merge into main" or "Open pull request" (via
   the `gh` CLI) on a done task, chosen per workspace, optionally
@@ -56,8 +72,8 @@
 - [x] Agent Thread chat UI — Left/right chat bubbles, markdown rendering
   of agent responses, replay scrubber over the session's event history
 - [x] Install script — `./install.sh`: installs uv, syncs deps, builds frontend, installs the `agent-knots` command globally
-- [x] Playwright e2e tests — 76 browser tests covering full UI flows (74 passing, 2 skipped; needs a provider configured for the live-agent ones)
-- [x] Python unit tests — 660 tests across vault, session, task, web, sandbox, auth, git
+- [x] Playwright e2e tests — 76 browser tests covering full UI flows (74 passing, 2 skipped on a configured server; the live-agent ones need a model)
+- [x] Python unit tests — 766 tests across vault, session, task, web, sandbox, auth, git
 - [x] Task dependencies — Tasks can depend on other tasks; blocked from
   starting (in the UI and via a `POST /api/sessions` pre-flight check)
   until every dependency is done
@@ -92,9 +108,8 @@
   into shell env vars for the agent's tool calls; the raw value never
   enters the agent's own context
 - [x] Multi-agent basics — an advisory role (e.g. a read-only reviewer)
-  can share a task alongside the main agent, and an agent can delegate a
-  sub-task to its own sub-agent via `delegate_task` (a separate task and
-  session, not shared editing of the same one)
+  can share a task alongside the main agent. (`delegate_task`, the first
+  sub-agent tool, was replaced by `spawn_agent`, above)
 - [x] Workspace-scoped agent tasks — a workspace-attached session's
   system prompt tells it which workspace it's in, and `create_task`,
   `read_task`, and `list_tasks` are all confined to that workspace; an
@@ -141,14 +156,30 @@
   `storage.task_store()` / `storage.project_store()`.
 - [x] Structured state storage (Phase 2) — Wastebin metadata and the
   usage ledger live in `state.db` too (`storage.wastebin_store()`;
-  `usage.record` / `summary` / `cost_since`). Session event transcripts
-  stay as `<id>.history.json` under `wastebin/`.
+  `usage.record` / `summary` / `cost_since`). Session transcripts moved
+  into `state.db` too (`session_events`), with legacy
+  `<id>.history.json` files still readable.
 - [x] Structured state storage (Phase 3) — Settings, stages, roles,
   policies, and MCP server registry live as JSON config blobs in
   `state.db` (`storage.blobs`). Vault stays encrypted on disk.
 
 ## Next
 
+- [ ] Scheduler + routines — user-configurable routines (a news digest, a
+  repo check) on cron, one-shot or git-poll triggers, with an optional
+  agent step and results sent to a lead or to memory
+- [ ] Memory module — a pluggable `MemoryBackend` (none by default,
+  Hindsight optional), a background curator, and recalled memories
+  injected into agents' prompts
+- [ ] Screen redesign — Settings → Appearance (every theme, palette and
+  font selectable; light/dark/system), Settings split into pages, task
+  pages (list, view, new, edit), several workflow configs applied per
+  workspace, plan-approval card in the lead chat, Agents screen with
+  history
+- [ ] Lead context compaction — long lead conversations use Strands'
+  sliding window today (old turns drop off); summarise them instead
+- [ ] Worktree cleanup after merge — worktrees stay until a task's work
+  is merged or its history entry deleted
 - [ ] Container runtime — Podman/Docker isolation with full filesystem +
   network sandboxing. Managed workspaces are the enabling step: agent-knots
   owns the directory, so mounting it into a container is a bind-mount of our
@@ -159,13 +190,12 @@
 - [ ] Concurrent multi-writer collaboration — more than one agent actively
   editing the same task/branch at once, with conflict/result merging.
   Today only one writer session per task is active at a time (see
-  "Duplicate-agent prevention" above); a second writer on the same repo
-  also just skips branching rather than fighting over the checked-out
-  working tree (`SessionManager._repo_writers`)
+  "Duplicate-agent prevention" above); writers on different tasks each
+  have their own worktree
 - [ ] Syntax-highlighted diffs — Review screen colors added/removed lines
   today but doesn't syntax-highlight by language
-- [ ] Per-provider cost accuracy — Token counts are real; cost is still a
-  flat estimate ($0.30/1M tokens) regardless of actual provider/model pricing
+- [ ] MCP servers — the registry exists but isn't wired into sessions;
+  hidden in Settings until it is
 - [ ] Provider expansion — More direct LLM provider integrations
 - [ ] Mobile-responsive layout — Full mobile support for the web cockpit
 - [ ] Zero-clone installer — `curl <url>/install.sh | bash` without a
