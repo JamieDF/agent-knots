@@ -52,7 +52,7 @@ function ReviewTaskList() {
   return (
     <DeskLayout scale="narrow">
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
-        <div style={{ fontSize: 18, fontWeight: 700 }}>Review</div>
+        <div style={{ fontSize: 18, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)' }}>Review</div>
         <Chip color="var(--warn-ink)" soft>{tasks.length} waiting</Chip>
       </div>
 
@@ -71,7 +71,7 @@ function ReviewTaskList() {
             key={t.id}
             className="ak-review-card"
             style={{
-              background: 'var(--card)', border: '1px solid var(--line)', borderRadius: 14,
+              background: 'var(--card)', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r)',
               boxShadow: 'var(--shadow)', marginBottom: 10, overflow: 'hidden',
               borderLeft: `3px solid ${priorityColor(t.priority)}`,
               transition: 'box-shadow 0.12s ease',
@@ -102,7 +102,7 @@ function ReviewTaskList() {
                 </span>
                 <span style={{ color: 'var(--mut2)' }}>·</span>
                 {st ? (
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, padding: '2px 7px', borderRadius: 6, background: st.soft }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, padding: '2px 7px', borderRadius: 'var(--r-sm)', background: st.soft }}>
                     <span className={agentState === 'running' ? 'ak-pulse' : undefined} style={{ width: 6, height: 6, borderRadius: '50%', background: st.color, color: st.color, flexShrink: 0, position: 'relative' }} />
                     <span style={{ fontWeight: 600, color: st.color }}>{t.session_name}</span>
                     <span style={{ color: 'var(--mut)' }}>· {st.label}</span>
@@ -116,14 +116,14 @@ function ReviewTaskList() {
                 <button
                   onClick={e => { e.stopPropagation(); navigate(`/review/${t.id}`) }}
                   title={t.has_repo ? 'Open full per-file review' : 'Open the review for this task'}
-                  style={{ fontSize: 11.5, fontWeight: 600, padding: '4px 12px', borderRadius: 7, border: 'none', cursor: 'pointer', background: 'var(--acc)', color: 'var(--acc-ink)' }}
+                  style={{ fontSize: 11.5, fontWeight: 600, padding: '4px 12px', borderRadius: 'var(--r-sm)', border: 'none', cursor: 'pointer', background: 'var(--acc)', color: 'var(--acc-ink)' }}
                 >{t.has_repo ? 'Review files →' : 'Review task →'}</button>
               </div>
             </div>
 
             {/* Accordion body — inline diff preview, expanded on click */}
             {isOpen && (
-              <div style={{ borderTop: '1px solid var(--line)', padding: '12px 16px' }}>
+              <div style={{ borderTop: 'var(--bw) solid var(--line)', padding: '12px 16px' }}>
                 {diffs.length === 0 && (
                   <div style={{ fontSize: 12.5, color: 'var(--mut)' }}>
                     {t.has_repo
@@ -132,7 +132,7 @@ function ReviewTaskList() {
                   </div>
                 )}
                 {diffs.map(d => (
-                  <div key={d.file} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '5px 0', borderBottom: '1px solid var(--line)' }}>
+                  <div key={d.file} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '5px 0', borderBottom: 'var(--bw) solid var(--line)' }}>
                     <span style={{ flex: 1, fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--ink)' }}>{d.file}</span>
                     <span style={{ fontSize: 11, color: 'var(--ok)', fontFamily: 'var(--font-mono)' }}>+{d.added}</span>
                     <span style={{ fontSize: 11, color: 'var(--err)', fontFamily: 'var(--font-mono)' }}>−{d.deleted}</span>
@@ -268,7 +268,7 @@ function ReviewTaskDetail({ taskId }: { taskId: string }) {
       <button onClick={() => navigate('/review')} style={{ color: 'var(--ink2)', fontSize: 13, marginBottom: 14 }}>← Review</button>
 
       {doneMessage && (
-        <Card style={{ marginBottom: 16, border: '1px solid var(--ok)', background: 'var(--ok-soft)' }}>
+        <Card style={{ marginBottom: 16, border: 'var(--bw) solid var(--ok)', background: 'var(--ok-soft)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <span style={{ color: 'var(--ok)', fontSize: 13, fontWeight: 600, flex: 1 }}>✓ {doneMessage}</span>
             {/* Offered here as well as on Task Detail: you've just
@@ -281,7 +281,7 @@ function ReviewTaskDetail({ taskId }: { taskId: string }) {
                 onClick={handleFinish}
                 disabled={finishing}
                 style={{
-                  padding: '5px 12px', borderRadius: 8, fontSize: 12.5, fontWeight: 600,
+                  padding: '5px 12px', borderRadius: 'var(--r-sm)', fontSize: 12.5, fontWeight: 600,
                   background: 'var(--acc)', color: 'var(--acc-ink)', opacity: finishing ? 0.6 : 1,
                 }}
               >
@@ -296,7 +296,7 @@ function ReviewTaskDetail({ taskId }: { taskId: string }) {
         </Card>
       )}
       {error && (
-        <Card style={{ marginBottom: 16, border: '1px solid var(--err)' }}>
+        <Card style={{ marginBottom: 16, border: 'var(--bw) solid var(--err)' }}>
           <span style={{ color: 'var(--err)', fontSize: 13 }}>{error}</span>
         </Card>
       )}
@@ -343,13 +343,13 @@ function ReviewTaskDetail({ taskId }: { taskId: string }) {
               <div style={{ display: 'flex', gap: 8 }}>
                 <button
                   onClick={() => { setRejectTarget('all'); setReason('') }}
-                  style={{ padding: '6px 14px', borderRadius: 8, fontSize: 12.5, fontWeight: 600, color: 'var(--err)', background: 'var(--card2)' }}
+                  style={{ padding: '6px 14px', borderRadius: 'var(--r-sm)', fontSize: 12.5, fontWeight: 600, color: 'var(--err)', background: 'var(--card2)' }}
                 >
                   {perFile ? 'Reject all' : 'Reject'}
                 </button>
                 <button
                   onClick={() => handleApprove()}
-                  style={{ padding: '6px 14px', borderRadius: 8, fontSize: 12.5, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)' }}
+                  style={{ padding: '6px 14px', borderRadius: 'var(--r-sm)', fontSize: 12.5, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)' }}
                 >
                   {perFile ? 'Approve all' : 'Approve'}
                 </button>
@@ -368,7 +368,7 @@ function ReviewTaskDetail({ taskId }: { taskId: string }) {
               const committed = statuses[d.file] === 'committed'
               const isOpen = expanded === d.file
               return (
-                <div key={d.file} style={{ borderBottom: '1px solid var(--line)' }}>
+                <div key={d.file} style={{ borderBottom: 'var(--bw) solid var(--line)' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0' }}>
                     <span
                       onClick={() => handleExpand(d.file)}
@@ -386,17 +386,17 @@ function ReviewTaskDetail({ taskId }: { taskId: string }) {
                       <Chip color="var(--ok)" soft>approved</Chip>
                     ) : (
                       <>
-                        <button onClick={() => { setRejectTarget(d.file); setReason('') }} style={{ fontSize: 11, fontWeight: 600, padding: '3px 10px', borderRadius: 6, background: 'var(--warn-soft)', color: 'var(--warn-ink)' }}>
+                        <button onClick={() => { setRejectTarget(d.file); setReason('') }} style={{ fontSize: 11, fontWeight: 600, padding: '3px 10px', borderRadius: 'var(--r-sm)', background: 'var(--warn-soft)', color: 'var(--warn-ink)' }}>
                           Reject
                         </button>
-                        <button onClick={() => handleApprove(d.file)} style={{ fontSize: 11, fontWeight: 600, padding: '3px 10px', borderRadius: 6, background: 'var(--ok-soft)', color: 'var(--ok)' }}>
+                        <button onClick={() => handleApprove(d.file)} style={{ fontSize: 11, fontWeight: 600, padding: '3px 10px', borderRadius: 'var(--r-sm)', background: 'var(--ok-soft)', color: 'var(--ok)' }}>
                           Approve
                         </button>
                       </>
                     )}
                   </div>
                   {isOpen && (
-                    <pre style={{ marginBottom: 10, padding: 10, background: 'var(--mono-bg)', borderRadius: 8, fontSize: 11.5, fontFamily: 'var(--font-mono)', overflowX: 'auto', lineHeight: 1.5 }}>
+                    <pre style={{ marginBottom: 10, padding: 10, background: 'var(--mono-bg)', borderRadius: 'var(--r-sm)', fontSize: 11.5, fontFamily: 'var(--font-mono)', overflowX: 'auto', lineHeight: 1.5 }}>
                       {(diffText[d.file] || '').split('\n').map((line, i) => (
                         <div key={i} style={{ color: line.startsWith('+') ? 'var(--ok)' : line.startsWith('-') ? 'var(--err)' : 'var(--ink2)' }}>{line}</div>
                       ))}
@@ -410,7 +410,7 @@ function ReviewTaskDetail({ taskId }: { taskId: string }) {
       </div>
 
       <Dialog open={rejectTarget !== null} onClose={() => setRejectTarget(null)} width={440}>
-        <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 4, color: 'var(--ink)' }}>
+        <div style={{ fontSize: 15, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', marginBottom: 4, color: 'var(--ink)' }}>
           Reject {rejectTarget === 'all' ? (perFile ? 'all remaining files' : 'this task') : rejectTarget}?
         </div>
         <div style={{ fontSize: 12.5, color: 'var(--mut)', marginBottom: 14 }}>
@@ -427,13 +427,13 @@ function ReviewTaskDetail({ taskId }: { taskId: string }) {
           />
         </Field>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
-          <button onClick={() => setRejectTarget(null)} style={{ padding: '7px 14px', borderRadius: 8, fontSize: 13, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)' }}>
+          <button onClick={() => setRejectTarget(null)} style={{ padding: '7px 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)' }}>
             Cancel
           </button>
           <button
             onClick={submitReject}
             disabled={!reason.trim() || sending}
-            style={{ padding: '7px 14px', borderRadius: 8, fontSize: 13, fontWeight: 600, background: 'var(--err)', color: '#fff', opacity: reason.trim() && !sending ? 1 : 0.5 }}
+            style={{ padding: '7px 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600, background: 'var(--err)', color: '#fff', opacity: reason.trim() && !sending ? 1 : 0.5 }}
           >
             Reject &amp; send back
           </button>

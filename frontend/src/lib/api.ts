@@ -1,4 +1,5 @@
 /** API client for the agent-knots backend. */
+import type { Appearance } from '../theme/appearance'
 
 // ── fetch helpers ─────────────────────────────────────────────────────────────
 // Every route below used to hand-roll its own error handling, and had
@@ -162,6 +163,12 @@ export interface PendingQuestion {
 }
 export async function fetchPendingQuestions(): Promise<{ questions: PendingQuestion[] }> {
   return apiFetch('/api/agents/pending-questions')
+}
+export async function fetchAppearance(): Promise<Appearance> {
+  return apiFetch('/api/settings/appearance')
+}
+export async function saveAppearance(change: Partial<Appearance>): Promise<Appearance> {
+  return apiFetch('/api/settings/appearance', jsonInit('PUT', change))
 }
 export async function fetchSettings(): Promise<SettingsResponse> {
   return apiFetch('/api/settings')

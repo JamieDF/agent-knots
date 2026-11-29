@@ -11,6 +11,14 @@ import Review from './views/Review'
 import Workflows from './views/Workflows'
 import SettingsPage from './views/Settings'
 import './index.css'
+import { applyAppearance, cachedAppearance, resolveMode } from './theme/appearance'
+
+// Paint with the last-seen appearance before React mounts, so there's no
+// flash of the default theme on load.
+{
+  const a = cachedAppearance()
+  applyAppearance(a, resolveMode(a.mode, window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false))
+}
 
 // AgentThread keeps events/agent/task/etc. as local state fetched per
 // session id — navigating from one thread straight to another (e.g.
@@ -44,13 +52,14 @@ createRoot(document.getElementById('root')!).render(
           <Route path="workflows" element={<Workflows />} />
           {/* Vault folded into a Settings section (jump-to via the side
               nav's #vault anchor) instead of its own top-nav screen. */}
-          <Route path="vault" element={<Navigate to="/settings#vault" replace />} />
+          <Route path="vault" element={<Navigate to="/settings/vault" replace />} />
           {/* ToolManager.tsx was a confirmed exact duplicate of Settings'
               own Tools section (same API, same functionality, never
               linked from the topbar nav) — deleted rather than kept as
               a second implementation of the same screen. */}
-          <Route path="tools" element={<Navigate to="/settings#tools" replace />} />
+          <Route path="tools" element={<Navigate to="/settings/tools" replace />} />
           <Route path="settings" element={<SettingsPage />} />
+          <Route path="settings/:page" element={<SettingsPage />} />
         </Route>
       </Routes>
     </BrowserRouter>

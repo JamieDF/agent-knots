@@ -233,11 +233,11 @@ function AgentThread() {
   return (
     <div style={{
       display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, margin: '0 10px 10px',
-      background: 'var(--card)', border: '1px solid var(--line)', borderRadius: 12,
+      background: 'var(--card)', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r)',
       boxShadow: 'var(--shadow)', overflow: 'hidden',
     }}>
       {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 16px', borderBottom: '1px solid var(--line)', background: 'var(--card)', flexShrink: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 16px', borderBottom: 'var(--bw) solid var(--line)', background: 'var(--card)', flexShrink: 0 }}>
         <button onClick={() => navigate('/agents')} title="All agents" style={{ fontSize: 16, color: 'var(--ink2)' }}>←</button>
         <span style={{ width: 7, height: 7, borderRadius: '50%', background: agent?.running ? 'var(--ok)' : 'var(--mut2)' }} />
         <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>{task?.title || agent?.name || id}</span>
@@ -283,7 +283,7 @@ function AgentThread() {
             entirely rather than rendering an empty "no task" column; the
             center thread gets the full width instead. */}
         {task && !railCollapsed && (
-          <div style={{ width: 260, flexShrink: 0, background: 'var(--card2)', borderRight: '1px solid var(--line)', padding: 16, overflowY: 'auto' }}>
+          <div style={{ width: 260, flexShrink: 0, background: 'var(--card2)', borderRight: 'var(--bw) solid var(--line)', padding: 16, overflowY: 'auto' }}>
             <SectionHeading>Goal</SectionHeading>
             <Link to={`/tasks/${task.id}`} style={{ fontSize: 13, fontWeight: 600, color: 'var(--acc)', display: 'block', marginBottom: 6 }}>{task.title}</Link>
             {task.description && <div style={{ fontSize: 12, color: 'var(--ink2)', lineHeight: 1.5, marginBottom: 16 }}>{task.description}</div>}
@@ -344,7 +344,7 @@ function AgentThread() {
 
           {/* Composer */}
           {ended ? (
-            <div style={{ padding: '12px 20px', borderTop: '1px solid var(--line)', background: 'var(--card)' }}>
+            <div style={{ padding: '12px 20px', borderTop: 'var(--bw) solid var(--line)', background: 'var(--card)' }}>
               <input
                 type="range" min={0} max={events.length} value={replayPos ?? events.length}
                 onChange={e => setReplayPos(Number(e.target.value))}
@@ -353,14 +353,14 @@ function AgentThread() {
               <div style={{ fontSize: 11.5, color: 'var(--mut)', textAlign: 'center' }}>session ended{replayPos !== null && replayPos < events.length ? ` — replaying ${replayPos}/${events.length}` : ''}</div>
             </div>
           ) : (
-            <div style={{ borderTop: '1px solid var(--line)', background: 'var(--card)' }}>
+            <div style={{ borderTop: 'var(--bw) solid var(--line)', background: 'var(--card)' }}>
               {/* A banner, not a locked composer — typing below and
                   hitting Send is itself the "hold up" that pauses
                   Autonomous, so there's no separate toggle-off step
                   required. Only shown while actually autonomous —
                   paused/no-task sessions are just a normal chat. */}
               {isAutonomous && (
-                <div style={{ padding: '6px 20px', fontSize: 12, color: 'var(--mut)', background: 'var(--card2)', borderBottom: '1px solid var(--line)' }}>
+                <div style={{ padding: '6px 20px', fontSize: 12, color: 'var(--mut)', background: 'var(--card2)', borderBottom: 'var(--bw) solid var(--line)' }}>
                   ▶ Working autonomously on the task. Type a message anytime to step in.
                 </div>
               )}
@@ -369,9 +369,9 @@ function AgentThread() {
                   value={draft} onChange={e => setDraft(e.target.value)}
                   onKeyDown={e => { if (e.key === 'Enter') handleSend() }}
                   placeholder={isAutonomous ? 'Type to step in…' : 'Message the agent…'}
-                  style={{ flex: 1, padding: '8px 12px', borderRadius: 8, border: '1px solid var(--line2)', background: 'var(--card2)', color: 'var(--ink)', fontSize: 13, outline: 'none' }}
+                  style={{ flex: 1, padding: '8px 12px', borderRadius: 'var(--r-sm)', border: 'var(--bw) solid var(--line2)', background: 'var(--card2)', color: 'var(--ink)', fontSize: 13, outline: 'none' }}
                 />
-                <button onClick={handleSend} style={{ padding: '8px 16px', borderRadius: 8, fontSize: 13, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)' }}>Send</button>
+                <button onClick={handleSend} style={{ padding: '8px 16px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)' }}>Send</button>
                 {/* Only shown while the agent is actually running — cancels
                     the current turn only, session stays open (type + Send
                     to continue), unlike Delete in the header. */}
@@ -401,8 +401,8 @@ function AgentThread() {
         </div>
 
         {/* Right rail */}
-        <div style={{ width: railWidth, flexShrink: 0, display: 'flex', flexDirection: 'column', borderLeft: '1px solid var(--line)', background: 'var(--card)' }}>
-          <div style={{ display: 'flex', borderBottom: '1px solid var(--line)' }}>
+        <div style={{ width: railWidth, flexShrink: 0, display: 'flex', flexDirection: 'column', borderLeft: 'var(--bw) solid var(--line)', background: 'var(--card)' }}>
+          <div style={{ display: 'flex', borderBottom: 'var(--bw) solid var(--line)' }}>
             {(['terminal', 'files', 'commands', 'browser'] as Tab[]).map(t => (
               <button key={t} onClick={() => setTab(t)} style={{
                 flex: 1, padding: '8px 4px', fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em',
@@ -444,7 +444,7 @@ function AgentThread() {
 }
 
 function pillBtn(bg: string, color: string): React.CSSProperties {
-  return { padding: '5px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, background: bg, color }
+  return { padding: '5px 12px', borderRadius: 'var(--r-sm)', fontSize: 12, fontWeight: 600, background: bg, color }
 }
 
 function SectionHeading({ children }: { children: React.ReactNode }) {

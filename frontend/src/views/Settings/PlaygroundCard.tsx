@@ -108,7 +108,7 @@ export function PlaygroundCard() {
       )}
 
       {error && (
-        <div style={{ fontSize: 12, color: 'var(--err)', border: '1px solid var(--err)', padding: '8px 10px', borderRadius: 8, marginTop: 12, wordBreak: 'break-word' }}>
+        <div style={{ fontSize: 12, color: 'var(--err)', border: 'var(--bw) solid var(--err)', padding: '8px 10px', borderRadius: 'var(--r-sm)', marginTop: 12, wordBreak: 'break-word' }}>
           {error}
         </div>
       )}

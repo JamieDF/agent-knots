@@ -71,13 +71,13 @@ function SetupWizard({ onComplete, onSkip }: Props) {
       <Card style={{ width: 520, maxWidth: '100%' }}>
         <div style={{ textAlign: 'center', marginBottom: 20 }}>
           <div style={{
-            width: 48, height: 48, borderRadius: 12, background: 'var(--card2)',
+            width: 48, height: 48, borderRadius: 'var(--r)', background: 'var(--card2)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             margin: '0 auto 12px',
           }}>
             <img src={theme === 'dark' ? '/logoDark.svg' : '/logo.svg'} alt="agent-knots" style={{ width: 28, height: 'auto' }} />
           </div>
-          <div style={{ fontSize: 18, fontWeight: 700 }}>Welcome to agent-knots</div>
+          <div style={{ fontSize: 18, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)' }}>Welcome to agent-knots</div>
           <div style={{ fontSize: 12.5, color: 'var(--mut)', marginTop: 4 }}>
             Configure a model provider to get started.
           </div>
@@ -119,14 +119,14 @@ function SetupWizard({ onComplete, onSkip }: Props) {
           </div>
 
           <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-            <button onClick={onSkip} style={{ flex: 1, padding: '9px 14px', borderRadius: 8, fontSize: 13, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)' }}>
+            <button onClick={onSkip} style={{ flex: 1, padding: '9px 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)' }}>
               Skip
             </button>
             <button
               onClick={handleSave}
               disabled={saving || !model}
               style={{
-                flex: 2, padding: '9px 14px', borderRadius: 8, fontSize: 13, fontWeight: 700,
+                flex: 2, padding: '9px 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 700,
                 background: 'var(--acc)', color: 'var(--acc-ink)', opacity: saving || !model ? 0.6 : 1,
               }}
             >

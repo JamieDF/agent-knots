@@ -69,18 +69,18 @@ function Board({ reloadSignal }: { reloadSignal?: number } = {}) {
 	            }}
 	            style={{
 	              flex: '1 1 0', minWidth: 260, maxWidth: 290, display: 'flex', flexDirection: 'column',
-	              borderRadius: 12, transition: 'background 0.1s',
+	              borderRadius: 'var(--r)', transition: 'background 0.1s',
 	              background: dragOverStage === stage.key ? 'var(--acc-soft)' : undefined,
 	            }}
 	          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px', marginBottom: 8, borderRadius: 10, background: 'var(--card2)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px', marginBottom: 8, borderRadius: 'var(--r)', background: 'var(--card2)' }}>
               <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--mut)', flexShrink: 0 }} />
               <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink)' }}>{stage.label}</span>
               <span style={{ fontSize: 11, color: 'var(--mut)', fontFamily: 'var(--font-mono)' }}>{items.length}</span>
               <button
                 onClick={() => setDialogStatus(stage.statuses[0])}
                 title="Add task"
-                style={{ marginLeft: 'auto', width: 20, height: 20, borderRadius: 6, color: 'var(--mut)', fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                style={{ marginLeft: 'auto', width: 20, height: 20, borderRadius: 'var(--r-sm)', color: 'var(--mut)', fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
               >+</button>
             </div>
 
@@ -117,7 +117,7 @@ function Board({ reloadSignal }: { reloadSignal?: number } = {}) {
       {moveError && (
         <div style={{
           position: 'fixed', bottom: 16, left: '50%', transform: 'translateX(-50%)', zIndex: 200,
-          padding: '8px 16px', borderRadius: 10, background: 'var(--err)', color: '#fff',
+          padding: '8px 16px', borderRadius: 'var(--r)', background: 'var(--err)', color: '#fff',
           fontSize: 13, fontWeight: 600, boxShadow: 'var(--shadow-lg)', cursor: 'pointer',
         }} onClick={() => setMoveError(null)}>
           {moveError}
@@ -161,7 +161,7 @@ function TaskCard({ task, dragging, onDragStart, onDragEnd, onOpen, onStart, onO
       title="Open task"
       style={{
         position: 'relative',
-        background: 'var(--card)', border: '1px solid var(--line)', borderRadius: 10,
+        background: 'var(--card)', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r)',
         borderLeft: `3px solid ${priorityColor(task.priority)}`,
         padding: '11px 12px', cursor: 'pointer', boxShadow: 'var(--shadow)',
         opacity: dragging ? 0.4 : 1,
@@ -172,17 +172,17 @@ function TaskCard({ task, dragging, onDragStart, onDragEnd, onOpen, onStart, onO
 
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
         {task.project && (
-          <span style={{ fontSize: 10, fontFamily: 'var(--font-mono)', color: 'var(--ink2)', background: 'var(--card2)', padding: '1.5px 6px', borderRadius: 6 }}>{task.project}</span>
+          <span style={{ fontSize: 10, fontFamily: 'var(--font-mono)', color: 'var(--ink2)', background: 'var(--card2)', padding: '1.5px 6px', borderRadius: 'var(--r-sm)' }}>{task.project}</span>
         )}
         {/* Status badges — only the ones the column doesn't already imply. */}
         {task.status === 'blocked' && (
-          <span style={{ fontSize: 9.5, fontWeight: 700, padding: '1px 6px', borderRadius: 6, background: 'var(--warn-soft)', color: 'var(--warn-ink)' }}>⚠ BLOCKED</span>
+          <span style={{ fontSize: 9.5, fontWeight: 700, padding: '1px 6px', borderRadius: 'var(--r-sm)', background: 'var(--warn-soft)', color: 'var(--warn-ink)' }}>⚠ BLOCKED</span>
         )}
         {task.blocked_by_deps && (
-          <span title="Waiting on an unfinished dependency" style={{ fontSize: 9.5, fontWeight: 700, padding: '1px 6px', borderRadius: 6, background: 'var(--warn-soft)', color: 'var(--warn-ink)' }}>🔗 DEP</span>
+          <span title="Waiting on an unfinished dependency" style={{ fontSize: 9.5, fontWeight: 700, padding: '1px 6px', borderRadius: 'var(--r-sm)', background: 'var(--warn-soft)', color: 'var(--warn-ink)' }}>🔗 DEP</span>
         )}
         {task.status === 'planned' && (
-          <span style={{ fontSize: 9.5, fontWeight: 700, padding: '1px 6px', borderRadius: 6, background: 'var(--acc-soft)', color: 'var(--acc)' }}>PLANNED</span>
+          <span style={{ fontSize: 9.5, fontWeight: 700, padding: '1px 6px', borderRadius: 'var(--r-sm)', background: 'var(--acc-soft)', color: 'var(--acc)' }}>PLANNED</span>
         )}
         {/* Step progress pips — only if the task has steps and is still
             in flight. Steps aren't ticked off when a task finishes, so a
@@ -210,7 +210,7 @@ function TaskCard({ task, dragging, onDragStart, onDragEnd, onOpen, onStart, onO
             padding: '7px 12px',
             background: st.soft,
             borderBottomLeftRadius: 10, borderBottomRightRadius: 10,
-            borderTop: '1px solid var(--line)',
+            borderTop: 'var(--bw) solid var(--line)',
           }}
         >
           <span
@@ -233,7 +233,7 @@ function TaskCard({ task, dragging, onDragStart, onDragEnd, onOpen, onStart, onO
           title="Open thread"
           style={{
             position: 'absolute', right: 8, top: 9,
-            width: 24, height: 24, borderRadius: 6, padding: 0,
+            width: 24, height: 24, borderRadius: 'var(--r-sm)', padding: 0,
             background: st.color, color: 'var(--acc-ink)',
             fontSize: 10, fontWeight: 700,
             display: 'flex', alignItems: 'center', justifyContent: 'center',

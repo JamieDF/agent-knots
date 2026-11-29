@@ -250,6 +250,31 @@ class TestSettingsAPI:
         assert resp.json()["wastebin"]["retention_days"] == 14
 
     @pytest.mark.asyncio
+    async def test_appearance_defaults_to_atelier_following_the_system(self, authed_client):
+        resp = await authed_client.get("/api/settings/appearance")
+        assert resp.json() == {"theme": "atelier", "palette": "violet", "font": "theme",
+                               "mode": "system", "text_size": 1.0, "content_width": "comfortable"}
+
+    @pytest.mark.asyncio
+    async def test_appearance_partial_update_round_trips(self, authed_client):
+        await authed_client.put("/api/settings/appearance", json={"theme": "console", "palette": "tide"})
+        await authed_client.put("/api/settings/appearance", json={"mode": "dark"})
+        got = (await authed_client.get("/api/settings/appearance")).json()
+        assert (got["theme"], got["palette"], got["mode"]) == ("console", "tide", "dark")
+
+    @pytest.mark.asyncio
+    async def test_appearance_refuses_unknown_values(self, authed_client):
+        resp = await authed_client.put("/api/settings/appearance", json={"theme": "neon", "mode": "dark"})
+        assert resp.status_code == 422 and "theme" in resp.json()["detail"]
+        assert (await authed_client.get("/api/settings/appearance")).json()["mode"] == "system"
+
+    @pytest.mark.asyncio
+    async def test_appearance_survives_other_settings_saves(self, authed_client):
+        await authed_client.put("/api/settings/appearance", json={"palette": "paper"})
+        await authed_client.put("/api/settings", json={"default_model": "gpt-4o"})
+        assert (await authed_client.get("/api/settings/appearance")).json()["palette"] == "paper"
+
+    @pytest.mark.asyncio
     async def test_configured_via_env_var_without_settings_file(self, authed_client, monkeypatch):
         """Regression: this used to only check the settings file, so an
         env-var-only setup (common for containers/CI) left the GUI

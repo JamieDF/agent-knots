@@ -80,13 +80,13 @@ function NewSessionDialog({ open, onClose, defaultWorkspace }: Props) {
   }
 
   const cardStyle = (selected: boolean): React.CSSProperties => ({
-    padding: '16px 14px', borderRadius: 12, cursor: 'pointer', textAlign: 'left',
+    padding: '16px 14px', borderRadius: 'var(--r)', cursor: 'pointer', textAlign: 'left',
     fontFamily: 'inherit', border: selected ? '2px solid var(--acc)' : '2px solid var(--line)',
     background: selected ? '#f8f6ff' : 'var(--card2)',
   })
 
   const iconBox = (selected: boolean): React.CSSProperties => ({
-    width: 36, height: 36, borderRadius: 10, display: 'flex', alignItems: 'center',
+    width: 36, height: 36, borderRadius: 'var(--r)', display: 'flex', alignItems: 'center',
     justifyContent: 'center', fontSize: 16, marginBottom: 8,
     background: selected ? '#f0ecff' : '#f0f2f5',
     color: selected ? 'var(--acc)' : 'var(--ink2)',
@@ -94,7 +94,7 @@ function NewSessionDialog({ open, onClose, defaultWorkspace }: Props) {
 
   return (
     <Dialog open={open} onClose={onClose} width={500}>
-      <div style={{ fontSize: 17, fontWeight: 700, marginBottom: 14 }}>New session</div>
+      <div style={{ fontSize: 17, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', marginBottom: 14 }}>New session</div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
 
         <Field label="Workspace">
@@ -106,7 +106,7 @@ function NewSessionDialog({ open, onClose, defaultWorkspace }: Props) {
 
         {location && (
           <Field label="Location">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 8, background: 'var(--card2)', border: '1px solid var(--line2)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 'var(--r-sm)', background: 'var(--card2)', border: 'var(--bw) solid var(--line2)' }}>
               <span style={{ color: 'var(--mut)', fontSize: 12, flexShrink: 0 }}>📁</span>
               <span style={{ fontSize: 13, color: 'var(--ink)', fontFamily: 'var(--font-mono)' }}>{location}</span>
             </div>
@@ -143,11 +143,11 @@ function NewSessionDialog({ open, onClose, defaultWorkspace }: Props) {
         {error && <div style={{ color: 'var(--err)', fontSize: 13 }}>{error}</div>}
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
-          <button onClick={onClose} style={{ padding: '7px 14px', borderRadius: 8, fontSize: 13, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)' }}>Cancel</button>
+          <button onClick={onClose} style={{ padding: '7px 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)' }}>Cancel</button>
           <button
             onClick={handleCreate}
             disabled={starting}
-            style={{ padding: '7px 14px', borderRadius: 8, fontSize: 13, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)', opacity: starting ? 0.6 : 1 }}
+            style={{ padding: '7px 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)', opacity: starting ? 0.6 : 1 }}
           >
             {starting ? 'Creating…' : 'Create'}
           </button>

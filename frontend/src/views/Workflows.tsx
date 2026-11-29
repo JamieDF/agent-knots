@@ -69,7 +69,7 @@ function Workflows() {
                   <button
                     key={r.key}
                     onClick={() => setConfiguring(r)}
-                    style={{ fontSize: 10, padding: '2px 8px', borderRadius: 8, border: '1px dashed var(--acc)', color: 'var(--acc)', background: 'transparent' }}
+                    style={{ fontSize: 10, padding: '2px 8px', borderRadius: 'var(--r-sm)', border: 'var(--bw) dashed var(--acc)', color: 'var(--acc)', background: 'transparent' }}
                   >
                     {r.icon} {r.name}
                   </button>
@@ -88,7 +88,7 @@ function Workflows() {
       <Card style={{ marginBottom: 16 }}>
         <div style={{ marginBottom: 10 }}><SectionLabel>Board stages</SectionLabel></div>
         {stages.map(s => (
-          <div key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderBottom: '1px solid var(--line)' }}>
+          <div key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderBottom: 'var(--bw) solid var(--line)' }}>
             <span style={{ color: 'var(--mut)' }}>⠿</span>
             <span style={{ fontSize: 13, color: 'var(--ink)', flex: 1 }}>{s.label}</span>
             <span style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--mut)' }}>{s.statuses.join(', ')}</span>
@@ -102,8 +102,8 @@ function Workflows() {
       <Card style={{ marginBottom: 16 }}>
         <div style={{ marginBottom: 10 }}><SectionLabel>Default agents</SectionLabel></div>
         {roles.map(r => (
-          <div key={r.key} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 0', borderBottom: '1px solid var(--line)' }}>
-            <div style={{ width: 30, height: 30, borderRadius: 8, background: 'var(--card2)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 15, flexShrink: 0 }}>{r.icon}</div>
+          <div key={r.key} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 0', borderBottom: 'var(--bw) solid var(--line)' }}>
+            <div style={{ width: 30, height: 30, borderRadius: 'var(--r-sm)', background: 'var(--card2)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 15, flexShrink: 0 }}>{r.icon}</div>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>{r.name}</div>
               <div style={{ fontSize: 11.5, color: 'var(--mut)' }}>{r.description}</div>
@@ -119,7 +119,7 @@ function Workflows() {
       <Card>
         <div style={{ marginBottom: 10 }}><SectionLabel>Start a pipeline</SectionLabel></div>
         {PIPELINE_TEMPLATES.map(t => (
-          <div key={t.name} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderBottom: '1px solid var(--line)' }}>
+          <div key={t.name} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderBottom: 'var(--bw) solid var(--line)' }}>
             <div style={{ flex: 1 }}>
               <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink)' }}>{t.name}</div>
               <div style={{ fontSize: 11, color: 'var(--mut)' }}>{t.description}</div>
@@ -166,7 +166,7 @@ function RoleConfigDialog({ role, onClose, onSaved }: { role: RoleInfo; onClose:
 
   return (
     <Dialog open onClose={onClose} width={460}>
-      <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 14 }}>{role.icon} Configure {role.name}</div>
+      <div style={{ fontSize: 16, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', marginBottom: 14 }}>{role.icon} Configure {role.name}</div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <Field label="Provider">
           <select aria-label="Provider" value={provider} onChange={e => setProvider(e.target.value)} style={inputStyle}>
@@ -191,8 +191,8 @@ function RoleConfigDialog({ role, onClose, onSaved }: { role: RoleInfo; onClose:
           </div>
         </Field>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
-          <button onClick={onClose} style={{ padding: '7px 14px', borderRadius: 8, fontSize: 13, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)' }}>Cancel</button>
-          <button onClick={handleSave} disabled={saving} style={{ padding: '7px 14px', borderRadius: 8, fontSize: 13, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)' }}>
+          <button onClick={onClose} style={{ padding: '7px 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)' }}>Cancel</button>
+          <button onClick={handleSave} disabled={saving} style={{ padding: '7px 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)' }}>
             {saving ? 'Saving…' : 'Save'}
           </button>
         </div>

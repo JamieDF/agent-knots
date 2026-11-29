@@ -5,6 +5,23 @@ All notable changes to agent-knots are documented here.
 ## [Unreleased]
 
 ### Added
+- **Settings → Appearance: pick a theme, colours, font and light/dark.**
+  Four themes (Atelier, Console, Workshop, Editorial) set shape and type:
+  corners, border weight, shadows, heading font. Four palettes (Violet,
+  Terminal, Paper, Tide) set colour. Any theme goes with any palette, and
+  four quick picks pair them up. Also: a font override, light / dark /
+  match system, text size and content width. Text colours are computed
+  against the surface they sit on, so every combination passes contrast
+  (checked for all 32 theme × palette × mode combinations). The choice is
+  saved in your settings (`GET`/`PUT /api/settings/appearance`), so it
+  follows you to other devices, and cached locally so pages open in it
+  without a flash. The default is still Atelier · Violet, now following
+  the system's light or dark setting. This replaces the Accessibility
+  section and the light/dark-only toggle's local setting.
+- **Settings is split into pages**: Appearance, Models, Workspaces, Tools
+  (tools, policies, integrations), Vault and System (usage, wastebin), at
+  `/settings/<page>`, instead of one long scrolling page. Old links
+  (`/settings#vault`, `/vault`, `/tools`) land on the right page.
 - **CI.** GitHub Actions runs on every pull request and push to `main`:
   ruff and pytest for the backend, and the type-checked build plus oxlint
   for the frontend. Ruff enforces every configured rule except long lines

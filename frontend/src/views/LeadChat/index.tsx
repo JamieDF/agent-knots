@@ -176,12 +176,12 @@ export default function LeadChat() {
   return (
     <div style={{
       display: 'flex', flex: 1, minHeight: 0, margin: '0 10px 10px',
-      background: 'var(--card)', border: '1px solid var(--line)', borderRadius: 12,
+      background: 'var(--card)', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r)',
       boxShadow: 'var(--shadow)', overflow: 'hidden',
     }}>
       <section aria-label="Lead conversation" style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
         {/* Header */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 16px', borderBottom: '1px solid var(--line)', flexShrink: 0, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 16px', borderBottom: 'var(--bw) solid var(--line)', flexShrink: 0, flexWrap: 'wrap' }}>
           <LeadMark />
           <div style={{ minWidth: 0 }}>
             <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--ink)' }}>Lead</div>
@@ -249,7 +249,7 @@ export default function LeadChat() {
             })}
             {pending.map(p => (
               <div key={p.id} style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', margin: '8px 0' }}>
-                <div style={{ maxWidth: '72%', background: 'var(--acc-soft)', border: '1px dashed var(--acc)', borderRadius: 12, padding: '8px 12px', fontSize: 13.5, color: 'var(--ink)' }}>{p.text}</div>
+                <div style={{ maxWidth: '72%', background: 'var(--acc-soft)', border: 'var(--bw) dashed var(--acc)', borderRadius: 'var(--r)', padding: '8px 12px', fontSize: 13.5, color: 'var(--ink)' }}>{p.text}</div>
                 <div style={{ ...muted, fontSize: 11, marginTop: 3 }}>queued · sent when the lead finishes what it's doing</div>
               </div>
             ))}
@@ -258,7 +258,7 @@ export default function LeadChat() {
         </div>
 
         {/* Composer */}
-        <div style={{ borderTop: '1px solid var(--line)', padding: '10px 16px 12px', flexShrink: 0 }}>
+        <div style={{ borderTop: 'var(--bw) solid var(--line)', padding: '10px 16px 12px', flexShrink: 0 }}>
           <div style={{ maxWidth: 780, margin: '0 auto', display: 'flex', gap: 8, alignItems: 'flex-end' }}>
             <label htmlFor="lead-composer" style={srOnly}>Message the lead</label>
             <textarea
@@ -271,8 +271,8 @@ export default function LeadChat() {
               placeholder={workspace ? 'Ask, or describe a change…' : 'Ask about any workspace…'}
               rows={Math.min(6, Math.max(1, draft.split('\n').length))}
               style={{
-                flex: 1, resize: 'none', minHeight: 44, padding: '11px 12px', borderRadius: 10,
-                border: '1px solid var(--line2)', background: 'var(--card2)', color: 'var(--ink)',
+                flex: 1, resize: 'none', minHeight: 44, padding: '11px 12px', borderRadius: 'var(--r)',
+                border: 'var(--bw) solid var(--line2)', background: 'var(--card2)', color: 'var(--ink)',
                 fontSize: 14, fontFamily: 'inherit', lineHeight: 1.45,
               }}
             />
@@ -280,7 +280,7 @@ export default function LeadChat() {
               onClick={() => send()}
               disabled={!draft.trim() || phase !== 'ready'}
               style={{
-                minHeight: 44, padding: '0 18px', borderRadius: 10, fontWeight: 600, fontSize: 14,
+                minHeight: 44, padding: '0 18px', borderRadius: 'var(--r)', fontWeight: 600, fontSize: 14,
                 background: 'var(--acc)', color: 'var(--acc-ink)', opacity: draft.trim() ? 1 : 0.55,
               }}
             >
@@ -326,14 +326,14 @@ function AgentReport({ evt, indent }: { evt: EventItem; indent: boolean }) {
   const facts = !isQuestion ? lines[1] : ''
   const rest = lines.slice(isQuestion ? 1 : 2).join('\n')
   return (
-    <div style={{ margin: indent ? '10px 0 10px 36px' : '10px 0', border: '1px solid var(--line)', borderRadius: 10, background: 'var(--card2)', overflow: 'hidden' }}>
+    <div style={{ margin: indent ? '10px 0 10px 36px' : '10px 0', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r)', background: 'var(--card2)', overflow: 'hidden' }}>
       <button
         onClick={() => setOpen(o => !o)}
         aria-expanded={open}
         style={{ display: 'flex', width: '100%', gap: 8, alignItems: 'flex-start', padding: '9px 12px', textAlign: 'left', minHeight: 44 }}
       >
         <span style={{
-          fontSize: 9.5, fontWeight: 700, letterSpacing: '0.05em', padding: '2px 6px', borderRadius: 5, flexShrink: 0, marginTop: 1,
+          fontSize: 9.5, fontWeight: 700, letterSpacing: '0.05em', padding: '2px 6px', borderRadius: 'var(--r-xs)', flexShrink: 0, marginTop: 1,
           background: isQuestion ? 'var(--warn-soft)' : 'var(--ok-soft)', color: isQuestion ? 'var(--warn-ink)' : 'var(--ink)',
         }}>{isQuestion ? 'QUESTION' : 'AGENT REPORT'}</span>
         <span style={{ flex: 1, minWidth: 0 }}>
@@ -343,7 +343,7 @@ function AgentReport({ evt, indent }: { evt: EventItem; indent: boolean }) {
         <span aria-hidden="true" style={{ fontSize: 10, color: 'var(--mut)', marginTop: 3 }}>{open ? '▾' : '▸'}</span>
       </button>
       {open && (
-        <div style={{ padding: '4px 12px 10px', borderTop: '1px solid var(--line)', fontSize: 13 }}>
+        <div style={{ padding: '4px 12px 10px', borderTop: 'var(--bw) solid var(--line)', fontSize: 13 }}>
           <Markdown>{rest}</Markdown>
         </div>
       )}
@@ -355,7 +355,7 @@ function Rail({ lead, subagents, waiting }: { lead: AgentInfo | null; subagents:
   const running = subagents.filter(c => c.running || c.pending_question)
   const done = subagents.filter(c => !c.running && !c.pending_question)
   return (
-    <aside aria-label="Agents" style={{ width: 300, flexShrink: 0, borderLeft: '1px solid var(--line)', background: 'var(--card2)', overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 18 }}>
+    <aside aria-label="Agents" style={{ width: 300, flexShrink: 0, borderLeft: 'var(--bw) solid var(--line)', background: 'var(--card2)', overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 18 }}>
       <div>
         <RailLabel>Agents the lead started{subagents.length ? ` · ${subagents.length}` : ''}</RailLabel>
         {subagents.length === 0 && (
@@ -367,7 +367,7 @@ function Rail({ lead, subagents, waiting }: { lead: AgentInfo | null; subagents:
         <div>
           <RailLabel>Waiting on you</RailLabel>
           {waiting.map(a => (
-            <Link key={a.id} to={`/agent/${a.id}`} style={{ display: 'block', padding: '9px 10px', borderRadius: 8, background: 'var(--warn-soft)', marginBottom: 6, textDecoration: 'none', minHeight: 44 }}>
+            <Link key={a.id} to={`/agent/${a.id}`} style={{ display: 'block', padding: '9px 10px', borderRadius: 'var(--r-sm)', background: 'var(--warn-soft)', marginBottom: 6, textDecoration: 'none', minHeight: 44 }}>
               <div style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: 'var(--warn-ink)', fontWeight: 600 }}>{a.name}</div>
               <div style={{ fontSize: 12.5, color: 'var(--ink)', marginTop: 2 }}>{a.pending_question?.question}</div>
             </Link>
@@ -382,7 +382,7 @@ function AgentCard({ a }: { a: AgentInfo }) {
   const state = a.pending_question ? 'needs an answer' : a.running ? 'working' : a.error ? 'error' : 'done for now'
   const color = a.pending_question ? 'var(--warn-ink)' : a.running ? 'var(--acc)' : a.error ? 'var(--err)' : 'var(--ink2)'
   return (
-    <Link to={`/agent/${a.id}`} style={{ display: 'block', padding: '9px 10px', borderRadius: 8, background: 'var(--card)', border: '1px solid var(--line)', marginBottom: 6, textDecoration: 'none', minHeight: 44 }}>
+    <Link to={`/agent/${a.id}`} style={{ display: 'block', padding: '9px 10px', borderRadius: 'var(--r-sm)', background: 'var(--card)', border: 'var(--bw) solid var(--line)', marginBottom: 6, textDecoration: 'none', minHeight: 44 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
         <span style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: 'var(--ink)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</span>
         <span style={{ fontSize: 11, color, fontWeight: 600, whiteSpace: 'nowrap' }}>{state}</span>
@@ -396,7 +396,7 @@ function EmptyState({ global, onPick }: { global: boolean; onPick: (t: string) =
   const starters = global ? STARTERS_GLOBAL : STARTERS_WORKSPACE
   return (
     <div style={{ padding: '40px 8px 16px', textAlign: 'center' }}>
-      <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--ink)' }}>{global ? 'Lead for all workspaces' : 'What are we working on?'}</div>
+      <div style={{ fontSize: 18, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', color: 'var(--ink)' }}>{global ? 'Lead for all workspaces' : 'What are we working on?'}</div>
       <div style={{ fontSize: 13.5, color: 'var(--ink2)', marginTop: 6, maxWidth: 520, marginInline: 'auto', lineHeight: 1.5 }}>
         {global
           ? 'This lead can see every workspace. It asks which one before starting anything that could belong to more than one.'
@@ -405,7 +405,7 @@ function EmptyState({ global, onPick }: { global: boolean; onPick: (t: string) =
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginTop: 18 }}>
         {starters.map(s => (
           <button key={s} onClick={() => onPick(s)}
-            style={{ minHeight: 44, padding: '0 14px', borderRadius: 10, border: '1px solid var(--line2)', background: 'var(--card)', color: 'var(--ink2)', fontSize: 13 }}>
+            style={{ minHeight: 44, padding: '0 14px', borderRadius: 'var(--r)', border: 'var(--bw) solid var(--line2)', background: 'var(--card)', color: 'var(--ink2)', fontSize: 13 }}>
             {s}
           </button>
         ))}
@@ -417,7 +417,7 @@ function EmptyState({ global, onPick }: { global: boolean; onPick: (t: string) =
 function StatusPill({ running }: { running: boolean }) {
   return (
     <span style={{
-      fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 6,
+      fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 'var(--r-sm)',
       background: running ? 'var(--acc-soft)' : 'var(--card2)', color: running ? 'var(--acc)' : 'var(--ink2)',
     }}>{running ? '● working' : 'ready'}</span>
   )
@@ -426,7 +426,7 @@ function StatusPill({ running }: { running: boolean }) {
 function LeadMark() {
   return (
     <span aria-hidden="true" style={{
-      width: 28, height: 28, borderRadius: 8, background: 'var(--acc)', color: 'var(--acc-ink)',
+      width: 28, height: 28, borderRadius: 'var(--r-sm)', background: 'var(--acc)', color: 'var(--acc-ink)',
       display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 13, flexShrink: 0,
     }}>K</span>
   )
@@ -437,6 +437,6 @@ function RailLabel({ children }: { children: React.ReactNode }) {
 }
 
 const muted: React.CSSProperties = { fontSize: 12.5, color: 'var(--mut)', lineHeight: 1.5 }
-const ghostBtn: React.CSSProperties = { minHeight: 36, padding: '0 12px', borderRadius: 8, fontSize: 12.5, fontWeight: 600, color: 'var(--ink2)', border: '1px solid var(--line)', background: 'var(--card)' }
-const pillLink: React.CSSProperties = { fontSize: 12, fontWeight: 600, color: 'var(--acc)', textDecoration: 'none', padding: '6px 10px', borderRadius: 8, background: 'var(--acc-soft)' }
+const ghostBtn: React.CSSProperties = { minHeight: 36, padding: '0 12px', borderRadius: 'var(--r-sm)', fontSize: 12.5, fontWeight: 600, color: 'var(--ink2)', border: 'var(--bw) solid var(--line)', background: 'var(--card)' }
+const pillLink: React.CSSProperties = { fontSize: 12, fontWeight: 600, color: 'var(--acc)', textDecoration: 'none', padding: '6px 10px', borderRadius: 'var(--r-sm)', background: 'var(--acc-soft)' }
 const srOnly: React.CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }

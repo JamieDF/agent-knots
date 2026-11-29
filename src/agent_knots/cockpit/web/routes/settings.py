@@ -6,6 +6,8 @@ Settings screen, unlike task/agent/vault which are separate domains
 with their own stores.
 """
 
+from dataclasses import asdict
+
 from fastapi import APIRouter, HTTPException
 
 from agent_knots import provider as provider_module
@@ -99,6 +101,24 @@ def create_router() -> APIRouter:
                 "resolved_root": str(workspaces_root()),
             },
         }
+
+    @router.get("/api/settings/appearance")
+    async def get_appearance():
+        return asdict(settings.load().appearance)
+
+    @router.put("/api/settings/appearance")
+    async def save_appearance(body: dict):
+        """Change any of theme, palette, font, mode, text_size,
+        content_width. Unknown values are refused, not silently dropped."""
+        s = settings.load()
+        merged = {**asdict(s.appearance), **body}
+        checked = asdict(settings._appearance_from(merged))
+        bad = sorted(k for k in body if k not in checked or checked[k] != body[k])
+        if bad:
+            raise HTTPException(status_code=422, detail=f"Invalid appearance value(s): {', '.join(bad)}")
+        s.appearance = settings.AppearanceSettings(**checked)
+        settings.save(s)
+        return checked
 
     @router.put("/api/settings")
     async def save_settings(body: SaveSettingsRequest):

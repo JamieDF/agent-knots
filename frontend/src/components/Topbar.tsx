@@ -40,9 +40,9 @@ function Topbar({ agents }: Props) {
         gap: 10,
         padding: '8px 16px',
         margin: 10,
-        borderRadius: 12,
+        borderRadius: 'var(--r)',
         background: 'var(--card)',
-        border: '1px solid var(--line)',
+        border: 'var(--bw) solid var(--line)',
         boxShadow: 'var(--shadow)',
         flexShrink: 0,
       }}
@@ -61,7 +61,7 @@ function Topbar({ agents }: Props) {
             style={({ isActive }) => ({
               padding: '5px 12px',
               whiteSpace: 'nowrap',
-              borderRadius: 8,
+              borderRadius: 'var(--r-sm)',
               fontSize: 13,
               fontWeight: 500,
               textDecoration: 'none',
@@ -79,7 +79,7 @@ function Topbar({ agents }: Props) {
       <div
         className="ak-topbar-hide-narrow"
         style={{
-          marginLeft: 8, padding: '4px 10px', borderRadius: 8,
+          marginLeft: 8, padding: '4px 10px', borderRadius: 'var(--r-sm)',
           background: 'var(--card2)', fontSize: 11.5, fontFamily: 'var(--font-mono)',
           color: 'var(--ink2)', whiteSpace: 'nowrap',
         }}
@@ -92,7 +92,7 @@ function Topbar({ agents }: Props) {
         <button
           onClick={toggleTheme}
           title="Toggle theme"
-          style={{ fontSize: 15, padding: '4px 6px', borderRadius: 8, color: 'var(--ink2)' }}
+          style={{ fontSize: 15, padding: '4px 6px', borderRadius: 'var(--r-sm)', color: 'var(--ink2)' }}
         >
           {theme === 'dark' ? '☀' : '☾'}
         </button>
@@ -101,7 +101,7 @@ function Topbar({ agents }: Props) {
           title="New session"
           aria-label="New session"
           style={{
-            padding: '6px 14px', borderRadius: 8, fontSize: 12.5, fontWeight: 600,
+            padding: '6px 14px', borderRadius: 'var(--r-sm)', fontSize: 12.5, fontWeight: 600,
             background: 'var(--acc)', color: 'var(--acc-ink)',
           }}
         >

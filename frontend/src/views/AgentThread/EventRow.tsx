@@ -38,9 +38,9 @@ export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onTog
   if (evt.type === 'tool_call' && evt.tool_call) {
     const args = Object.entries(evt.tool_call.args).map(([k, v]) => `${k}=${truncate(String(v), 60)}`).join(', ')
     return (
-      <div data-testid="tool-card" style={{ margin: '6px 0 6px 36px', background: 'var(--card2)', border: '1px solid var(--line)', borderRadius: 8, padding: '8px 10px' }}>
+      <div data-testid="tool-card" style={{ margin: '6px 0 6px 36px', background: 'var(--card2)', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r-sm)', padding: '8px 10px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: args ? 4 : 0 }}>
-          <span style={{ width: 16, height: 16, borderRadius: 4, background: 'var(--card)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 9, fontWeight: 700, color: 'var(--acc)' }}>$</span>
+          <span style={{ width: 16, height: 16, borderRadius: 'var(--r-xs)', background: 'var(--card)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 9, fontWeight: 700, color: 'var(--acc)' }}>$</span>
           <span style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--ink2)' }}>{evt.tool_call.name}</span>
         </div>
         {args && <div style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--mut)', whiteSpace: 'pre-wrap' }}>{args}</div>}
@@ -59,7 +59,7 @@ export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onTog
 
   if (evt.type === 'steer') {
     return (
-      <div style={{ fontSize: 12, fontStyle: 'italic', color: 'var(--acc)', background: 'var(--acc-soft)', padding: '6px 10px', margin: '4px 0 4px 36px', borderRadius: 8 }}>
+      <div style={{ fontSize: 12, fontStyle: 'italic', color: 'var(--acc)', background: 'var(--acc-soft)', padding: '6px 10px', margin: '4px 0 4px 36px', borderRadius: 'var(--r-sm)' }}>
         ⌁ {evt.message}
       </div>
     )
@@ -69,7 +69,7 @@ export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onTog
     const subId = evt.data?.sub_session_id as string | undefined
     const subTitle = evt.data?.title as string | undefined
     return (
-      <div style={{ margin: '8px 0', border: '1px solid var(--line)', borderRadius: 10, overflow: 'hidden' }}>
+      <div style={{ margin: '8px 0', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r)', overflow: 'hidden' }}>
         <div onClick={onToggleDelegate} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', cursor: 'pointer', background: 'var(--card2)' }}>
           <span style={{ fontSize: 10 }}>{delegateOpen ? '▾' : '▸'}</span>
           <span style={{ fontSize: 9.5, fontWeight: 700, letterSpacing: '0.04em', color: 'var(--acc)' }}>SUB-AGENT</span>
@@ -83,7 +83,7 @@ export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onTog
 
   if (evt.type === 'checkpoint') {
     return (
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '10px 0', paddingTop: 10, borderTop: '1px dashed var(--line2)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '10px 0', paddingTop: 10, borderTop: 'var(--bw) dashed var(--line2)' }}>
         {/* Reverting never restored anything (no snapshot exists), so
             there's no "revert to here" button; old checkpoints just show. */}
         <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--mut)' }}>⚑ checkpoint · {evt.message}</span>
@@ -114,7 +114,7 @@ export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onTog
   }
 
   if (evt.type === 'ended') {
-    return <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--mut)', padding: '12px 0', borderTop: '1px solid var(--line)', margin: '8px 0' }}>session ended</div>
+    return <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--mut)', padding: '12px 0', borderTop: 'var(--bw) solid var(--line)', margin: '8px 0' }}>session ended</div>
   }
 
   // state_change / default — subtle info line.
@@ -157,12 +157,12 @@ function BlockerCard({ evt, agentId, options, live, tsStr, onOpenPreview }: {
     return (
       <div style={{ alignSelf: 'flex-start', maxWidth: '88%', display: 'flex', flexDirection: 'column' }}>
         <div style={{
-          padding: '10px 14px', borderRadius: 12,
-          background: 'var(--card2)', border: '1px solid var(--line)',
+          padding: '10px 14px', borderRadius: 'var(--r)',
+          background: 'var(--card2)', border: 'var(--bw) solid var(--line)',
           borderLeft: '3px solid var(--acc)',
         }}>
           <Markdown onLinkClick={onOpenPreview}>{evt.message}</Markdown>
-          <div style={{ marginTop: 8, padding: '6px 10px', borderRadius: 8, background: 'var(--ok-soft)', fontSize: 12, color: 'var(--ok)', fontWeight: 600 }}>
+          <div style={{ marginTop: 8, padding: '6px 10px', borderRadius: 'var(--r-sm)', background: 'var(--ok-soft)', fontSize: 12, color: 'var(--ok)', fontWeight: 600 }}>
             ✓ Answered — {answer}
           </div>
         </div>
@@ -177,7 +177,7 @@ function BlockerCard({ evt, agentId, options, live, tsStr, onOpenPreview }: {
       <div style={{
         padding: '12px 16px',
         borderRadius: live ? '12px 12px 0 0' : 12,
-        background: 'var(--card2)', border: '1px solid var(--line)',
+        background: 'var(--card2)', border: 'var(--bw) solid var(--line)',
         borderLeft: '3px solid var(--acc)',
         borderBottom: live ? 'none' : undefined,
       }}>
@@ -189,9 +189,9 @@ function BlockerCard({ evt, agentId, options, live, tsStr, onOpenPreview }: {
         <div style={{
           padding: '10px 14px 12px',
           borderRadius: '0 0 12px 12px',
-          border: '1px solid var(--line)',
+          border: 'var(--bw) solid var(--line)',
           borderLeft: '3px solid var(--acc)',
-          borderTop: '1px solid var(--line)',
+          borderTop: 'var(--bw) solid var(--line)',
           background: 'var(--card)',
         }}>
           {options && options.length > 0 && (
@@ -202,8 +202,8 @@ function BlockerCard({ evt, agentId, options, live, tsStr, onOpenPreview }: {
                   onClick={() => handleChip(opt)}
                   disabled={sending}
                   style={{
-                    padding: '5px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600,
-                    border: '1px solid var(--line2)', background: 'var(--card2)',
+                    padding: '5px 12px', borderRadius: 'var(--r-sm)', fontSize: 12, fontWeight: 600,
+                    border: 'var(--bw) solid var(--line2)', background: 'var(--card2)',
                     color: 'var(--ink2)', cursor: 'pointer', fontFamily: 'inherit',
                     opacity: sending ? 0.6 : 1,
                   }}
@@ -221,8 +221,8 @@ function BlockerCard({ evt, agentId, options, live, tsStr, onOpenPreview }: {
               placeholder="Type your answer…"
               disabled={sending}
               style={{
-                flex: 1, padding: '7px 10px', borderRadius: 8,
-                border: '1px solid var(--line2)', background: 'var(--card2)',
+                flex: 1, padding: '7px 10px', borderRadius: 'var(--r-sm)',
+                border: 'var(--bw) solid var(--line2)', background: 'var(--card2)',
                 color: 'var(--ink)', fontSize: 12.5, outline: 'none',
                 fontFamily: 'inherit', opacity: sending ? 0.6 : 1,
               }}
@@ -231,7 +231,7 @@ function BlockerCard({ evt, agentId, options, live, tsStr, onOpenPreview }: {
               onClick={() => handleAnswer(answer)}
               disabled={sending || !answer.trim()}
               style={{
-                padding: '7px 16px', borderRadius: 8, fontSize: 12, fontWeight: 700,
+                padding: '7px 16px', borderRadius: 'var(--r-sm)', fontSize: 12, fontWeight: 700,
                 background: 'var(--acc)', color: 'var(--acc-ink)', border: 'none',
                 cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap',
                 opacity: sending || !answer.trim() ? 0.6 : 1,
@@ -255,7 +255,7 @@ function BlockerCard({ evt, agentId, options, live, tsStr, onOpenPreview }: {
 function Bubble({ align, bg, ts, children }: { align: 'left' | 'right'; bg?: string; ts: string; children: React.ReactNode }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: align === 'right' ? 'flex-end' : 'flex-start', padding: '4px 0' }}>
-      <div style={{ maxWidth: '78%', padding: bg ? '8px 12px' : 0, borderRadius: 12, background: bg }}>
+      <div style={{ maxWidth: '78%', padding: bg ? '8px 12px' : 0, borderRadius: 'var(--r)', background: bg }}>
         {children}
       </div>
       <div style={{ fontSize: 10, fontFamily: 'var(--font-mono)', color: 'var(--mut2)', marginTop: 3, padding: bg ? '0 3px' : 0 }}>{ts}</div>
@@ -283,7 +283,7 @@ function DelegateSubThread({ sessionId }: { sessionId: string }) {
   }, [sessionId])
 
   return (
-    <div style={{ padding: '8px 12px 8px 24px', borderTop: '1px solid var(--line)' }}>
+    <div style={{ padding: '8px 12px 8px 24px', borderTop: 'var(--bw) solid var(--line)' }}>
       {events.length === 0 && <div style={{ fontSize: 11.5, color: 'var(--mut)' }}>Waiting for sub-agent events…</div>}
       {events.map(evt => (
         <div key={evt.id} style={{ fontSize: 11.5, color: 'var(--ink2)', padding: '3px 0' }}>

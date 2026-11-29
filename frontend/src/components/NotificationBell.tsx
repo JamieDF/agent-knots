@@ -30,7 +30,7 @@ function NotificationBell() {
       <button
         onClick={() => setOpen(o => !o)}
         title="Notifications"
-        style={{ position: 'relative', fontSize: 15, padding: '4px 6px', borderRadius: 8, color: 'var(--ink2)' }}
+        style={{ position: 'relative', fontSize: 15, padding: '4px 6px', borderRadius: 'var(--r-sm)', color: 'var(--ink2)' }}
       >
         ◷
         {blockerCount > 0 && (
@@ -47,7 +47,7 @@ function NotificationBell() {
       {open && (
         <div style={{
           position: 'absolute', top: '100%', right: 0, marginTop: 8, width: 340,
-          background: 'var(--card)', border: '1px solid var(--line)', borderRadius: 12,
+          background: 'var(--card)', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r)',
           boxShadow: 'var(--shadow-lg)', overflow: 'hidden', zIndex: 200,
         }}>
           <div style={{ maxHeight: 320, overflowY: 'auto' }}>
@@ -62,7 +62,7 @@ function NotificationBell() {
                   else navigate(`/tasks/${i.taskId}`)
                   setOpen(false)
                 }}
-                style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '10px 14px', borderBottom: '1px solid var(--line)', cursor: 'pointer' }}
+                style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '10px 14px', borderBottom: 'var(--bw) solid var(--line)', cursor: 'pointer' }}
               >
                 <span style={{ fontSize: 13, color: i.kind === 'blocker' ? 'var(--warn-ink)' : i.kind === 'question' ? 'var(--acc)' : 'var(--ok)', marginTop: 1 }}>
                   {i.kind === 'blocker' ? '⚠' : i.kind === 'question' ? '❓' : '✓'}
@@ -78,7 +78,7 @@ function NotificationBell() {
               </div>
             ))}
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderTop: '1px solid var(--line)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderTop: 'var(--bw) solid var(--line)' }}>
             <span style={{ fontSize: 11.5, color: 'var(--ink2)', flex: 1 }}>Push blockers to phone</span>
             <Toggle checked={phonePush} onChange={handleTogglePush} small />
           </div>

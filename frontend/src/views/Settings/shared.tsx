@@ -34,14 +34,14 @@ export function FormDialog({
 }) {
   return (
     <Dialog open={open} onClose={onClose} width={width}>
-      <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 14 }}>{title}</div>
+      <div style={{ fontSize: 16, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', marginBottom: 14 }}>{title}</div>
       {headerExtra}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {children}
         {error && <div style={{ fontSize: 11.5, color: 'var(--err)' }}>{error}</div>}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
-          <button onClick={onClose} style={{ padding: '7px 14px', borderRadius: 8, fontSize: 13, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)' }}>Cancel</button>
-          <button onClick={onSave} disabled={saving || saveDisabled} style={{ padding: '7px 14px', borderRadius: 8, fontSize: 13, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)', opacity: saving || saveDisabled ? 0.6 : 1 }}>
+          <button onClick={onClose} style={{ padding: '7px 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)' }}>Cancel</button>
+          <button onClick={onSave} disabled={saving || saveDisabled} style={{ padding: '7px 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)', opacity: saving || saveDisabled ? 0.6 : 1 }}>
             {saving ? savingLabel : saveLabel}
           </button>
         </div>

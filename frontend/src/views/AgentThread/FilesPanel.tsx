@@ -37,12 +37,12 @@ export function FilesPanel({ files, agentId }: { files: FileChange[]; agentId?: 
         const isOpen = expanded === f.path
         const entry = cache[f.path]
         return (
-          <div key={i} style={{ borderBottom: '1px solid var(--line)' }}>
+          <div key={i} style={{ borderBottom: 'var(--bw) solid var(--line)' }}>
             <div
               onClick={() => toggle(f.path)}
               style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', fontSize: 11, cursor: 'pointer' }}
             >
-              <span style={{ width: 16, height: 16, borderRadius: 3, display: 'grid', placeItems: 'center', fontSize: 9, fontWeight: 700, fontFamily: 'var(--font-mono)', color: colors[f.action] || 'var(--mut)', background: 'var(--card2)' }}>{letters[f.action] || '·'}</span>
+              <span style={{ width: 16, height: 16, borderRadius: 'var(--r-xs)', display: 'grid', placeItems: 'center', fontSize: 9, fontWeight: 700, fontFamily: 'var(--font-mono)', color: colors[f.action] || 'var(--mut)', background: 'var(--card2)' }}>{letters[f.action] || '·'}</span>
               <span style={{ flex: 1, fontFamily: 'var(--font-mono)', color: 'var(--ink2)', wordBreak: 'break-all' }}>{f.path}</span>
               <span style={{ fontSize: 9, color: 'var(--mut)' }}>{isOpen ? '▾' : '▸'}</span>
             </div>
@@ -51,8 +51,8 @@ export function FilesPanel({ files, agentId }: { files: FileChange[]; agentId?: 
                 {(!entry || entry.status === 'loading') && <div style={{ fontSize: 11, color: 'var(--mut)', padding: '8px 0' }}>Loading…</div>}
                 {entry?.status === 'error' && <div style={{ fontSize: 11, color: 'var(--err)', padding: '8px 0' }}>{entry.error}</div>}
                 {entry?.status === 'ready' && (
-                  <div style={{ maxHeight: 320, overflowY: 'auto', border: '1px solid var(--line)', borderRadius: 6, background: 'var(--card)', padding: MARKDOWN_EXT.test(f.path) ? '8px 10px' : 0 }}>
-                    {entry.truncated && <div style={{ fontSize: 10, color: 'var(--warn-ink)', padding: '4px 8px', borderBottom: '1px solid var(--line)' }}>Truncated — showing the first part of a large file.</div>}
+                  <div style={{ maxHeight: 320, overflowY: 'auto', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r-sm)', background: 'var(--card)', padding: MARKDOWN_EXT.test(f.path) ? '8px 10px' : 0 }}>
+                    {entry.truncated && <div style={{ fontSize: 10, color: 'var(--warn-ink)', padding: '4px 8px', borderBottom: 'var(--bw) solid var(--line)' }}>Truncated — showing the first part of a large file.</div>}
                     {MARKDOWN_EXT.test(f.path) ? (
                       <Markdown fontSize={11.5}>{entry.content || ''}</Markdown>
                     ) : (

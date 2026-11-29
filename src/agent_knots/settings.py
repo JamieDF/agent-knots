@@ -62,6 +62,41 @@ class WastebinSettings:
     retention_days: int = 30
 
 
+# Appearance (Settings → Appearance). A theme is shape and type, a
+# palette is colour; any theme goes with any palette. The frontend holds
+# the actual values (theme/appearance.ts); these are just the names.
+THEMES = ("atelier", "console", "workshop", "editorial")
+PALETTES = ("violet", "terminal", "paper", "tide")
+FONTS = ("theme", "inter", "plex", "atkinson", "system")
+MODES = ("system", "light", "dark")
+TEXT_SIZES = (0.875, 1.0, 1.125, 1.25, 1.375)
+CONTENT_WIDTHS = ("compact", "comfortable", "wide")
+
+
+@dataclass
+class AppearanceSettings:
+    """Saved server-side so a look follows you to every device; "system"
+    mode still resolves per device."""
+    theme: str = "atelier"
+    palette: str = "violet"
+    font: str = "theme"
+    mode: str = "system"
+    text_size: float = 1.0
+    content_width: str = "comfortable"
+
+
+def _appearance_from(data: object) -> AppearanceSettings:
+    """Unknown or missing values fall back to the default, field by field."""
+    d = data if isinstance(data, dict) else {}
+    a = AppearanceSettings()
+    for name, allowed in (("theme", THEMES), ("palette", PALETTES), ("font", FONTS),
+                          ("mode", MODES), ("text_size", TEXT_SIZES),
+                          ("content_width", CONTENT_WIDTHS)):
+        if d.get(name) in allowed:
+            setattr(a, name, d[name])
+    return a
+
+
 @dataclass
 class Settings:
     agent: AgentSettings = field(default_factory=AgentSettings)
@@ -82,6 +117,7 @@ class Settings:
     # protected branch just fails on push.
     finish_action: str = "merge"
     finish_when: str = "manual"
+    appearance: AppearanceSettings = field(default_factory=AppearanceSettings)
 
 
 def load() -> Settings:
@@ -130,6 +166,7 @@ def load() -> Settings:
         playground_repo=data.get("playground_repo", ""),
         finish_action=data.get("finish_action", "merge"),
         finish_when=data.get("finish_when", "manual"),
+        appearance=_appearance_from(data.get("appearance")),
     )
 
 
@@ -145,6 +182,7 @@ def save(settings: Settings) -> None:
         "playground_repo": settings.playground_repo,
         "finish_action": settings.finish_action,
         "finish_when": settings.finish_when,
+        "appearance": asdict(settings.appearance),
     }
     set_blob(KEY_SETTINGS, data)
 

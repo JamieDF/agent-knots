@@ -59,9 +59,9 @@ export function WorkspacesCard() {
           onBlur={saveRoot}
           placeholder={resolvedRoot}
           style={{
-            flex: 1, minWidth: 0, padding: '5px 8px', borderRadius: 7, fontSize: 11.5,
+            flex: 1, minWidth: 0, padding: '5px 8px', borderRadius: 'var(--r-sm)', fontSize: 11.5,
             fontFamily: 'var(--font-mono)', background: 'var(--card2)', color: 'var(--ink)',
-            border: '1px solid var(--line)',
+            border: 'var(--bw) solid var(--line)',
           }}
         />
       </div>
@@ -75,7 +75,7 @@ export function WorkspacesCard() {
         <div style={{ textAlign: 'center', padding: 12, color: 'var(--mut)', fontSize: 13 }}>No workspaces yet.</div>
       )}
       {active.map(w => (
-        <div key={w.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderBottom: '1px solid var(--line)' }}>
+        <div key={w.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderBottom: 'var(--bw) solid var(--line)' }}>
           <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--mut)', minWidth: 80 }}>{w.id}</span>
           <span style={{ fontSize: 13, color: 'var(--ink)', flex: 1 }}>{w.name}</span>
           <span title={w.repository || undefined} style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--mut)', maxWidth: 220, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{w.repository ? shortPath(w.repository) : '—'}</span>
@@ -93,7 +93,7 @@ export function WorkspacesCard() {
         <>
           <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--mut)', margin: '14px 0 4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Archived</div>
           {archived.map(w => (
-            <div key={w.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderBottom: '1px solid var(--line)', opacity: 0.6 }}>
+            <div key={w.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderBottom: 'var(--bw) solid var(--line)', opacity: 0.6 }}>
               <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--mut)', minWidth: 80 }}>{w.id}</span>
               <span style={{ fontSize: 13, color: 'var(--ink)', flex: 1 }}>{w.name}</span>
               <span title={w.repository || undefined} style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--mut)', maxWidth: 220, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{w.repository ? shortPath(w.repository) : '—'}</span>

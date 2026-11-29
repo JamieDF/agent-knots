@@ -21,13 +21,13 @@ interface Props {
 function ConfirmDialog({ open, title, message, children, confirmLabel = 'Confirm', danger, onConfirm, onCancel }: Props) {
   return (
     <Dialog open={open} onClose={onCancel} width={400}>
-      <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 8, color: 'var(--ink)' }}>{title}</div>
+      <div style={{ fontSize: 16, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', marginBottom: 8, color: 'var(--ink)' }}>{title}</div>
       <div style={{ fontSize: 13, color: 'var(--ink2)', lineHeight: 1.5 }}>{message}</div>
       <div style={{ marginBottom: 20 }}>{children}</div>
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
         <button
           onClick={onCancel}
-          style={{ padding: '7px 14px', borderRadius: 8, fontSize: 13, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)' }}
+          style={{ padding: '7px 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)' }}
         >
           Cancel
         </button>
@@ -35,7 +35,7 @@ function ConfirmDialog({ open, title, message, children, confirmLabel = 'Confirm
           onClick={onConfirm}
           autoFocus
           style={{
-            padding: '7px 14px', borderRadius: 8, fontSize: 13, fontWeight: 600,
+            padding: '7px 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600,
             background: danger ? 'var(--err)' : 'var(--acc)', color: '#fff',
           }}
         >

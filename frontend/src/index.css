@@ -1,7 +1,8 @@
-/* agent-knots cockpit design system — "Atelier" tokens. Light is the
-   default theme; dark applies under body[data-theme="dark"] (see
-   theme/ThemeContext). */
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=DM+Mono:wght@400;500&family=Atkinson+Hyperlegible:wght@400;700&display=swap');
+/* agent-knots cockpit design tokens. The values below are the Atelier ·
+   Violet · light defaults for the very first paint; the real values are
+   computed from the chosen theme, palette, font and mode and set on
+   <html> by theme/appearance.ts. */
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=DM+Mono:wght@400;500&family=Atkinson+Hyperlegible:wght@400;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&display=swap');
 
 :root {
   --bg: #eceef2;
@@ -27,7 +28,15 @@
   --shadow: 0 6px 20px rgba(30, 35, 50, .12);
   --shadow-lg: 0 16px 44px rgba(30, 35, 50, .22);
   --font: 'DM Sans', system-ui, sans-serif;
+  --font-head: 'DM Sans', system-ui, sans-serif;
   --font-mono: 'DM Mono', monospace;
+  --head-weight: 600;
+  --fs: 14px;
+  /* Shape, from the theme: corner radii and border width. */
+  --r: 14px;
+  --r-sm: 8px;
+  --r-xs: 4px;
+  --bw: 1px;
 
   /* Content width — the base width for every DeskLayout-wrapped view.
      Responsive by default (never wider than the viewport minus padding),
@@ -57,30 +66,6 @@
   --blocked-bd: var(--warn);
 }
 
-body[data-theme="dark"] {
-  --bg: #191b20;
-  --dot: #2c3038;
-  --card: #23262d;
-  --card2: #1e2126;
-  --line: #2e323a;
-  --line2: #3a3f48;
-  --ink: #dfe2e8;
-  --ink2: #aab0ba;
-  --mut: #767c87;
-  --mut2: #5c6270;
-  --acc: #8f7ff2;
-  --acc-soft: #2a2740;
-  --acc-ink: #191b20;
-  --ok: #3fd08e;
-  --ok-soft: #173226;
-  --warn: #e8b04a;
-  --warn-ink: #e8b04a;
-  --warn-soft: #332a17;
-  --err: #e06a6a;
-  --mono-bg: #1a1c22;
-  --shadow: 0 6px 20px rgba(0, 0, 0, .35);
-  --shadow-lg: 0 16px 44px rgba(0, 0, 0, .5);
-}
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -114,7 +99,9 @@ html, body {
 }
 
 body {
-  font: 14px/1.5 var(--font);
+  font-family: var(--font);
+  font-size: var(--fs);
+  line-height: 1.5;
   background: var(--bg);
   color: var(--ink);
   overflow: hidden;
@@ -278,4 +265,13 @@ code {
   .ak-topbar-nav::-webkit-scrollbar { display: none; }
   .ak-topbar-nav a { min-height: 36px; display: inline-flex; align-items: center; }
   .ak-topbar-hide-narrow { display: none !important; }
+}
+
+/* Settings: side nav beside the page on wide screens, a scrolling row
+   of tabs above it on narrow ones. */
+.settings-layout { display: flex; gap: 24px; align-items: flex-start; }
+.settings-nav { position: sticky; top: 0; width: 170px; flex: none; display: flex; flex-direction: column; gap: 2px; }
+@media (max-width: 760px) {
+  .settings-layout { flex-direction: column; gap: 14px; }
+  .settings-nav { position: static; width: 100%; flex-direction: row; overflow-x: auto; padding-bottom: 4px; }
 }

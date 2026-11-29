@@ -98,7 +98,7 @@ function Dashboard() {
       {!showWizard && (
         <>
           {error && (
-            <Card style={{ marginBottom: 16, border: '1px solid var(--err)' }}>
+            <Card style={{ marginBottom: 16, border: 'var(--bw) solid var(--err)' }}>
               <span style={{ color: 'var(--err)', fontSize: 13 }}>{error} — retrying…</span>
             </Card>
           )}
@@ -188,18 +188,18 @@ function WorkspaceCluster({ workspace, agents, tasks, onChanged, onNewSession, a
 
   return (
     <div className="ak-ws-box" style={{
-      background: 'var(--card)', border: '1px solid var(--line)', borderRadius: 16,
+      background: 'var(--card)', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r)',
       boxShadow: 'var(--shadow)', marginBottom: 24, overflow: 'hidden',
     }}>
       {/* Header — icon avatar, name + repo, colored stat dots */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '14px 20px', borderBottom: '1px solid var(--line)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '14px 20px', borderBottom: 'var(--bw) solid var(--line)' }}>
         <div style={{
-          width: 32, height: 32, borderRadius: 8, flexShrink: 0,
+          width: 32, height: 32, borderRadius: 'var(--r-sm)', flexShrink: 0,
           display: 'flex', alignItems: 'center', justifyContent: 'center',
-          background: 'var(--acc-soft)', color: 'var(--acc)', fontSize: 16, fontWeight: 700,
+          background: 'var(--acc-soft)', color: 'var(--acc)', fontSize: 16, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)',
         }}>{wsInitial}</div>
         <div style={{ minWidth: 0 }}>
-          <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink)', lineHeight: 1.2 }}>{wsName}</div>
+          <div style={{ fontSize: 15, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', color: 'var(--ink)', lineHeight: 1.2 }}>{wsName}</div>
           <div title={workspace?.repository || undefined} style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--mut)', lineHeight: 1.3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {workspace?.repository ? shortPath(workspace.repository) : ''}
             {workspace?.repository && workspace?.runtime ? ' · ' : ''}
@@ -248,7 +248,7 @@ function WorkspaceCluster({ workspace, agents, tasks, onChanged, onNewSession, a
       )}
 
       {/* Footer: queue + pipeline */}
-      <div style={{ display: 'flex', borderTop: '1px solid var(--line)' }}>
+      <div style={{ display: 'flex', borderTop: 'var(--bw) solid var(--line)' }}>
         {/* Queue */}
         <div style={{ flex: 1, padding: '14px 20px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
@@ -262,21 +262,21 @@ function WorkspaceCluster({ workspace, agents, tasks, onChanged, onNewSession, a
           {upNext.map(t => (
             <div key={t.id} className="ak-queue-item" style={{
               display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', margin: '0 -8px',
-              borderRadius: 8, cursor: 'default', transition: 'background 0.1s',
+              borderRadius: 'var(--r-sm)', cursor: 'default', transition: 'background 0.1s',
             }}>
               <span style={{ width: 6, height: 6, borderRadius: '50%', background: priorityColor(t.priority), flexShrink: 0 }} />
               <span onClick={() => navigate(`/tasks/${t.id}`)} style={{ flex: 1, fontSize: 12, color: 'var(--ink2)', cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.title}</span>
               {/* Hover-revealed split: ▶ watch + 🤖 headless, same as board */}
               <div className="ak-queue-split" style={{ display: 'flex', gap: 0, opacity: 0, transition: 'opacity 0.12s' }}>
                 <button onClick={() => handleStart(t.id, false)} title="Start and open the thread" style={{ width: 22, height: 22, padding: 0, border: 'none', background: 'var(--acc)', color: 'var(--acc-ink)', fontSize: 9, fontWeight: 700, cursor: 'pointer', borderRadius: '5px 0 0 5px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>▶</button>
-                <button onClick={() => handleStart(t.id, true)} title="Start in the background (headless)" style={{ width: 24, height: 22, padding: 0, border: '1px solid var(--line2)', borderLeft: 'none', background: 'var(--card)', color: 'var(--ink2)', fontSize: 10, fontWeight: 700, cursor: 'pointer', borderRadius: '0 5px 5px 0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>🤖</button>
+                <button onClick={() => handleStart(t.id, true)} title="Start in the background (headless)" style={{ width: 24, height: 22, padding: 0, border: 'var(--bw) solid var(--line2)', borderLeft: 'none', background: 'var(--card)', color: 'var(--ink2)', fontSize: 10, fontWeight: 700, cursor: 'pointer', borderRadius: '0 5px 5px 0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>🤖</button>
               </div>
             </div>
           ))}
         </div>
 
         {/* Pipeline */}
-        <div style={{ width: 190, padding: '14px 20px', borderLeft: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 5 }}>
+        <div style={{ width: 190, padding: '14px 20px', borderLeft: 'var(--bw) solid var(--line)', display: 'flex', flexDirection: 'column', gap: 5 }}>
           {enabledStages(allStages).map(s => {
             const count = tasks.filter(t => stageForStatus(allStages, t.status)?.key === s.key).length
             const isReview = s.key === 'review' && count > 0
@@ -300,7 +300,7 @@ function WorkspaceCluster({ workspace, agents, tasks, onChanged, onNewSession, a
           })}
           <div style={{ height: 1, background: 'var(--line)', margin: '6px 0' }} />
           <button onClick={onNewSession} style={{
-            fontSize: 11.5, fontWeight: 600, padding: '6px 0', borderRadius: 7, border: 'none', cursor: 'pointer',
+            fontSize: 11.5, fontWeight: 600, padding: '6px 0', borderRadius: 'var(--r-sm)', border: 'none', cursor: 'pointer',
             fontFamily: 'inherit', background: 'var(--acc)', color: 'var(--acc-ink)', textAlign: 'center', width: '100%',
             display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
           }}>+ New session</button>
@@ -342,25 +342,25 @@ function BlockerHero({ task, onChanged }: { task: TaskSummary; onChanged: () => 
     <div style={{ padding: '14px 20px 0' }}>
       <div style={{
         display: 'flex', alignItems: 'flex-start', gap: 12, padding: '12px 16px',
-        borderRadius: 10, background: 'var(--warn-soft)',
-        border: '1px solid color-mix(in srgb, var(--warn) 30%, transparent)',
+        borderRadius: 'var(--r)', background: 'var(--warn-soft)',
+        border: 'var(--bw) solid color-mix(in srgb, var(--warn) 30%, transparent)',
       }}>
         <div style={{
-          width: 28, height: 28, borderRadius: 8, flexShrink: 0,
+          width: 28, height: 28, borderRadius: 'var(--r-sm)', flexShrink: 0,
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           background: 'var(--warn)', color: '#fff', fontSize: 14, fontWeight: 700,
         }}>!</div>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2 }}>
             <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>{task.title}</span>
-            <span style={{ fontSize: 9, fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: 'var(--warn)', color: '#fff' }}>NEEDS YOU</span>
+            <span style={{ fontSize: 9, fontWeight: 700, padding: '1px 6px', borderRadius: 'var(--r-xs)', background: 'var(--warn)', color: '#fff' }}>NEEDS YOU</span>
           </div>
           {detail?.question && <div style={{ fontSize: 12, color: 'var(--ink2)', fontStyle: 'italic', marginBottom: 8, lineHeight: 1.4 }}>{detail.question}</div>}
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
             {detail?.options.map(o => (
               <button key={o} disabled={sending} onClick={() => answer(o)} style={{
-                fontSize: 11, padding: '4px 11px', borderRadius: 6,
-                border: '1px solid var(--line2)', background: 'var(--card)', color: 'var(--ink2)',
+                fontSize: 11, padding: '4px 11px', borderRadius: 'var(--r-sm)',
+                border: 'var(--bw) solid var(--line2)', background: 'var(--card)', color: 'var(--ink2)',
                 fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', opacity: sending ? 0.6 : 1,
               }}>{o}</button>
             ))}
@@ -369,7 +369,7 @@ function BlockerHero({ task, onChanged }: { task: TaskSummary; onChanged: () => 
               onChange={e => setReply(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter') { answer(reply); setReply('') } }}
               placeholder="Reply…"
-              style={{ flex: 1, minWidth: 100, padding: '4px 10px', borderRadius: 6, border: '1px solid var(--line2)', background: 'var(--card)', color: 'var(--ink)', fontSize: 11.5, outline: 'none', fontFamily: 'inherit' }}
+              style={{ flex: 1, minWidth: 100, padding: '4px 10px', borderRadius: 'var(--r-sm)', border: 'var(--bw) solid var(--line2)', background: 'var(--card)', color: 'var(--ink)', fontSize: 11.5, outline: 'none', fontFamily: 'inherit' }}
             />
             <button onClick={() => navigate(`/tasks/${task.id}`)} style={{ fontSize: 11, color: 'var(--mut)', background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit', marginLeft: 'auto' }}>Open task →</button>
           </div>
@@ -426,7 +426,7 @@ function RunningAgentCard({ agent, task, onDeleted }: { agent: AgentInfo; task?:
             <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 6 }}>
               {pq.options.map((o, i) => (
                 <button key={i} disabled={sending} onClick={() => handleAnswer(o)}
-                  style={{ fontSize: 11, padding: '3px 8px', borderRadius: 6, background: 'var(--acc-soft)', color: 'var(--acc)', fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', border: 'none', opacity: sending ? 0.6 : 1 }}
+                  style={{ fontSize: 11, padding: '3px 8px', borderRadius: 'var(--r-sm)', background: 'var(--acc-soft)', color: 'var(--acc)', fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', border: 'none', opacity: sending ? 0.6 : 1 }}
                 >{o}</button>
               ))}
             </div>
@@ -438,10 +438,10 @@ function RunningAgentCard({ agent, task, onDeleted }: { agent: AgentInfo; task?:
               onKeyDown={e => { if (e.key === 'Enter') handleAnswer(answer) }}
               placeholder="Answer…"
               disabled={sending}
-              style={{ flex: 1, padding: '4px 8px', borderRadius: 6, border: '1px solid var(--line2)', background: 'var(--card2)', color: 'var(--ink)', fontSize: 11.5, outline: 'none', fontFamily: 'inherit', opacity: sending ? 0.6 : 1 }}
+              style={{ flex: 1, padding: '4px 8px', borderRadius: 'var(--r-sm)', border: 'var(--bw) solid var(--line2)', background: 'var(--card2)', color: 'var(--ink)', fontSize: 11.5, outline: 'none', fontFamily: 'inherit', opacity: sending ? 0.6 : 1 }}
             />
             <button onClick={() => handleAnswer(answer)} disabled={sending || !answer.trim()}
-              style={{ padding: '4px 10px', borderRadius: 6, fontSize: 11, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)', border: 'none', cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap', opacity: sending || !answer.trim() ? 0.6 : 1 }}
+              style={{ padding: '4px 10px', borderRadius: 'var(--r-sm)', fontSize: 11, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)', border: 'none', cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap', opacity: sending || !answer.trim() ? 0.6 : 1 }}
             >Answer</button>
           </div>
         </div>
@@ -449,7 +449,7 @@ function RunningAgentCard({ agent, task, onDeleted }: { agent: AgentInfo; task?:
         /* Activity strip — bordered, rounded, mono */
         <div style={{
           display: 'flex', alignItems: 'center', gap: 6,
-          background: 'var(--card2)', border: '1px solid var(--line)', borderRadius: 8,
+          background: 'var(--card2)', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r-sm)',
           padding: '6px 10px', marginBottom: 8,
           fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--mut)',
           overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',

@@ -90,7 +90,7 @@ function ProviderRow({ provider: p, expanded, onToggleExpand, onSetDefault, onDe
 
   return (
     <>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderBottom: '1px solid var(--line)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderBottom: 'var(--bw) solid var(--line)' }}>
         {/* Expand toggle — only show if the provider has a key (can't query without one) */}
         {p.key_set ? (
           <button
@@ -113,7 +113,7 @@ function ProviderRow({ provider: p, expanded, onToggleExpand, onSetDefault, onDe
 
       {/* Expanded model browser */}
       {expanded && (
-        <div style={{ padding: '8px 0 12px 28px', borderBottom: '1px solid var(--line)', background: 'var(--card2)' }}>
+        <div style={{ padding: '8px 0 12px 28px', borderBottom: 'var(--bw) solid var(--line)', background: 'var(--card2)' }}>
           {loadingModels && <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0' }}><Spinner /> <span style={{ fontSize: 12, color: 'var(--mut)' }}>Fetching models…</span></div>}
           {modelError && <div style={{ fontSize: 12, color: 'var(--err)', padding: '4px 0' }}>{modelError}</div>}
           {models && models.length > 0 && (
@@ -121,7 +121,7 @@ function ProviderRow({ provider: p, expanded, onToggleExpand, onSetDefault, onDe
               <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--mut2)', marginBottom: 6 }}>{models.length} models available</div>
               <div style={{ maxHeight: 240, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
                 {models.map(m => (
-                  <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '3px 6px', borderRadius: 6, background: m.id === p.model ? 'var(--acc-soft)' : 'transparent' }}>
+                  <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '3px 6px', borderRadius: 'var(--r-sm)', background: m.id === p.model ? 'var(--acc-soft)' : 'transparent' }}>
                     <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: m.id === p.model ? 'var(--acc)' : 'var(--ink2)', flex: 1 }}>{m.id}</span>
                     {m.id === p.model ? (
                       <span style={{ fontSize: 9, fontWeight: 700, color: 'var(--acc)', textTransform: 'uppercase' }}>active</span>

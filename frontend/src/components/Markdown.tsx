@@ -48,7 +48,7 @@ function Markdown({ children, fontSize = 13, color = 'var(--ink)', onLinkClick }
           h1: ({ children }) => <div style={{ fontSize: fontSize + 4, fontWeight: 700, margin: '4px 0 8px' }}>{children}</div>,
           h2: ({ children }) => <div style={{ fontSize: fontSize + 3, fontWeight: 700, margin: '4px 0 8px' }}>{children}</div>,
           h3: ({ children }) => <div style={{ fontSize: fontSize + 1.5, fontWeight: 700, margin: '4px 0 6px' }}>{children}</div>,
-          hr: () => <hr style={{ border: 0, borderTop: '1px solid var(--line)', margin: '8px 0' }} />,
+          hr: () => <hr style={{ border: 0, borderTop: 'var(--bw) solid var(--line)', margin: '8px 0' }} />,
           table: ({ children }) => (
             <div style={{ overflowX: 'auto', margin: '0 0 8px' }}>
               <table style={{ borderCollapse: 'collapse', fontSize: fontSize - 1 }}>{children}</table>
@@ -64,7 +64,7 @@ function Markdown({ children, fontSize = 13, color = 'var(--ink)', onLinkClick }
                 <code
                   style={{
                     fontFamily: 'var(--font-mono)', fontSize: fontSize - 1, background: 'var(--mono-bg)',
-                    padding: '1px 5px', borderRadius: 4,
+                    padding: '1px 5px', borderRadius: 'var(--r-xs)',
                   }}
                   {...rest}
                 >
@@ -79,7 +79,7 @@ function Markdown({ children, fontSize = 13, color = 'var(--ink)', onLinkClick }
               // `style` only overrides properties it actually sets.
               <code
                 className={className}
-                style={{ fontFamily: 'var(--font-mono)', fontSize: fontSize - 1, background: 'transparent', padding: 0, borderRadius: 0 }}
+                style={{ fontFamily: 'var(--font-mono)', fontSize: fontSize - 1, background: 'transparent', padding: 0, borderRadius: 'var(--r-xs)' }}
                 {...rest}
               >
                 {children}
@@ -89,7 +89,7 @@ function Markdown({ children, fontSize = 13, color = 'var(--ink)', onLinkClick }
           pre: ({ children }) => (
             <pre
               style={{
-                background: 'var(--mono-bg)', border: '1px solid var(--line)', borderRadius: 8,
+                background: 'var(--mono-bg)', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r-sm)',
                 padding: '10px 12px', margin: '0 0 8px', overflowX: 'auto', whiteSpace: 'pre',
               }}
             >
@@ -106,7 +106,7 @@ function Markdown({ children, fontSize = 13, color = 'var(--ink)', onLinkClick }
 
 function cellStyle(header: boolean): CSSProperties {
   return {
-    border: '1px solid var(--line)', padding: '4px 8px', textAlign: 'left',
+    border: 'var(--bw) solid var(--line)', padding: '4px 8px', textAlign: 'left',
     fontWeight: header ? 700 : 400, background: header ? 'var(--card2)' : undefined,
   }
 }

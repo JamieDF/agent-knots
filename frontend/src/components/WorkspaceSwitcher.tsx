@@ -32,8 +32,8 @@ function WorkspaceSwitcher() {
       <button
         onClick={() => setOpen(o => !o)}
         style={{
-          display: 'flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 8,
-          fontSize: 12, fontWeight: 600, border: '1px solid var(--line2)', background: 'var(--card2)',
+          display: 'flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 'var(--r-sm)',
+          fontSize: 12, fontWeight: 600, border: 'var(--bw) solid var(--line2)', background: 'var(--card2)',
           color: 'var(--ink2)', maxWidth: 180, whiteSpace: 'nowrap',
         }}
       >
@@ -44,7 +44,7 @@ function WorkspaceSwitcher() {
       {open && (
         <div style={{
           position: 'absolute', top: '100%', left: 0, marginTop: 6, minWidth: 200, maxHeight: 320, overflowY: 'auto',
-          background: 'var(--card)', border: '1px solid var(--line)', borderRadius: 10,
+          background: 'var(--card)', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r)',
           boxShadow: 'var(--shadow-lg)', zIndex: 200, padding: 4,
         }}>
           <Row label="All workspaces" active={!workspace} onClick={() => choose('')} />
@@ -65,7 +65,7 @@ function Row({ label, active, onClick }: { label: string; active: boolean; onCli
     <div
       onClick={onClick}
       style={{
-        padding: '7px 10px', borderRadius: 6, fontSize: 12.5, cursor: 'pointer',
+        padding: '7px 10px', borderRadius: 'var(--r-sm)', fontSize: 12.5, cursor: 'pointer',
         color: active ? 'var(--acc)' : 'var(--ink)', fontWeight: active ? 700 : 500,
         background: active ? 'var(--acc-soft)' : 'transparent',
         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',

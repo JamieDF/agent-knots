@@ -32,13 +32,13 @@ function Tasks() {
   return (
     <DeskLayout scale={view === 'board' ? 'full' : 'normal'}>
       <div style={{ display: 'flex', alignItems: 'center', marginBottom: 16 }}>
-        <div style={{ display: 'flex', gap: 2, padding: 3, borderRadius: 10, background: 'var(--card2)' }}>
+        <div style={{ display: 'flex', gap: 2, padding: 3, borderRadius: 'var(--r)', background: 'var(--card2)' }}>
           {(['board', 'list'] as const).map(v => (
             <button
               key={v}
               onClick={() => setView(v)}
               style={{
-                padding: '5px 14px', borderRadius: 8, fontSize: 12.5, fontWeight: 600,
+                padding: '5px 14px', borderRadius: 'var(--r-sm)', fontSize: 12.5, fontWeight: 600,
                 textTransform: 'capitalize',
                 background: view === v ? 'var(--card)' : 'transparent',
                 color: view === v ? 'var(--ink)' : 'var(--ink2)',
@@ -52,13 +52,13 @@ function Tasks() {
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
           <button
             onClick={() => navigate('/workflows')}
-            style={{ padding: '6px 12px', borderRadius: 8, fontSize: 12.5, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)' }}
+            style={{ padding: '6px 12px', borderRadius: 'var(--r-sm)', fontSize: 12.5, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)' }}
           >
             ⚙ Stages
           </button>
           <button
             onClick={() => setShowCreate(true)}
-            style={{ padding: '6px 14px', borderRadius: 8, fontSize: 12.5, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)' }}
+            style={{ padding: '6px 14px', borderRadius: 'var(--r-sm)', fontSize: 12.5, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)' }}
           >
             + New task
           </button>

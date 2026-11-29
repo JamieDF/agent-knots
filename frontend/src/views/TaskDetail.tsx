@@ -150,10 +150,10 @@ function TaskDetail() {
         <button
           onClick={() => navigate('/tasks')}
           title="Back to tasks"
-          style={{ color: 'var(--ink2)', fontSize: 17, width: 30, height: 30, borderRadius: 8, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+          style={{ color: 'var(--ink2)', fontSize: 17, width: 30, height: 30, borderRadius: 'var(--r-sm)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
         >←</button>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
-          <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{task.title}</span>
+          <span style={{ fontSize: 15, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', color: 'var(--ink)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{task.title}</span>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
             <Chip color={statusStyle(task.status).color} soft>{statusStyle(task.status).label}</Chip>
             {task.project && <Chip mono>{task.project}</Chip>}
@@ -164,21 +164,21 @@ function TaskDetail() {
             <button
               onClick={() => navigate(`/agent/${activeWriter.id}`)}
               title={`Open ${activeWriter.name}'s thread · ${st.label}`}
-              style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '4px 6px 4px 11px', borderRadius: 9, cursor: 'pointer', background: st.soft, border: `1px solid color-mix(in srgb, ${st.color} 35%, transparent)` }}
+              style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '4px 6px 4px 11px', borderRadius: 'var(--r-sm)', cursor: 'pointer', background: st.soft, border: `var(--bw) solid color-mix(in srgb, ${st.color} 35%, transparent)` }}
             >
               <span
                 className={agentState === 'running' ? 'ak-pulse' : undefined}
                 style={{ width: 8, height: 8, borderRadius: '50%', background: st.color, color: st.color, flexShrink: 0, position: 'relative' }}
               />
               <span style={{ fontSize: 12.5, fontWeight: 700, color: st.color }}>{activeWriter.name}</span>
-              <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--acc-ink)', background: st.color, padding: '3px 9px', borderRadius: 6, display: 'inline-flex', alignItems: 'center', gap: 4 }}>Watch →</span>
+              <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--acc-ink)', background: st.color, padding: '3px 9px', borderRadius: 'var(--r-sm)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>Watch →</span>
             </button>
           ) : (
             <button
               onClick={() => handleStart(false)}
               disabled={task.unmet_dependencies.length > 0}
               title={task.unmet_dependencies.length > 0 ? 'Blocked by unfinished dependencies — see below' : 'Start and open the thread now'}
-              style={{ padding: '6px 13px', borderRadius: 8, fontSize: 12.5, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)', opacity: task.unmet_dependencies.length > 0 ? 0.5 : 1, cursor: task.unmet_dependencies.length > 0 ? 'not-allowed' : 'pointer' }}
+              style={{ padding: '6px 13px', borderRadius: 'var(--r-sm)', fontSize: 12.5, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)', opacity: task.unmet_dependencies.length > 0 ? 0.5 : 1, cursor: task.unmet_dependencies.length > 0 ? 'not-allowed' : 'pointer' }}
             >
               ▶ Start
             </button>
@@ -187,10 +187,10 @@ function TaskDetail() {
             <button
               onClick={() => setMenuOpen(o => !o)}
               title="More"
-              style={{ width: 32, height: 30, borderRadius: 8, background: 'var(--card2)', color: 'var(--ink2)', fontSize: 16, fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+              style={{ width: 32, height: 30, borderRadius: 'var(--r-sm)', background: 'var(--card2)', color: 'var(--ink2)', fontSize: 16, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
             >⋯</button>
             {menuOpen && (
-              <div style={{ position: 'absolute', right: 0, top: 36, minWidth: 172, zIndex: 200, background: 'var(--card)', border: '1px solid var(--line2)', borderRadius: 10, boxShadow: 'var(--shadow)', padding: 5 }}>
+              <div style={{ position: 'absolute', right: 0, top: 36, minWidth: 172, zIndex: 200, background: 'var(--card)', border: 'var(--bw) solid var(--line2)', borderRadius: 'var(--r)', boxShadow: 'var(--shadow)', padding: 5 }}>
                 {/* Headless start only makes sense when there's no active
                     writer (you can't start a second writer on the same
                     task) and the task isn't blocked. */}
@@ -198,17 +198,17 @@ function TaskDetail() {
                   <button
                     onClick={() => { setMenuOpen(false); handleStart(true) }}
                     disabled={task.unmet_dependencies.length > 0}
-                    style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '7px 10px', border: 'none', background: 'transparent', cursor: task.unmet_dependencies.length > 0 ? 'not-allowed' : 'pointer', fontFamily: 'inherit', fontSize: 12.5, fontWeight: 500, color: 'var(--ink2)', borderRadius: 7, textAlign: 'left', opacity: task.unmet_dependencies.length > 0 ? 0.5 : 1 }}
+                    style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '7px 10px', border: 'none', background: 'transparent', cursor: task.unmet_dependencies.length > 0 ? 'not-allowed' : 'pointer', fontFamily: 'inherit', fontSize: 12.5, fontWeight: 500, color: 'var(--ink2)', borderRadius: 'var(--r-sm)', textAlign: 'left', opacity: task.unmet_dependencies.length > 0 ? 0.5 : 1 }}
                   >⏵ Start headless</button>
                 )}
                 <button
                   onClick={() => { setMenuOpen(false); setShowEdit(true) }}
-                  style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '7px 10px', border: 'none', background: 'transparent', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12.5, fontWeight: 500, color: 'var(--ink2)', borderRadius: 7, textAlign: 'left' }}
+                  style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '7px 10px', border: 'none', background: 'transparent', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12.5, fontWeight: 500, color: 'var(--ink2)', borderRadius: 'var(--r-sm)', textAlign: 'left' }}
                 >✎ Edit task</button>
                 <div style={{ height: 1, background: 'var(--line)', margin: '4px 6px' }} />
                 <button
                   onClick={() => { setMenuOpen(false); handleDelete() }}
-                  style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '7px 10px', border: 'none', background: 'transparent', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12.5, fontWeight: 500, color: 'var(--err)', borderRadius: 7, textAlign: 'left' }}
+                  style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '7px 10px', border: 'none', background: 'transparent', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12.5, fontWeight: 500, color: 'var(--err)', borderRadius: 'var(--r-sm)', textAlign: 'left' }}
                 >✕ Delete task</button>
               </div>
             )}
@@ -249,7 +249,7 @@ function TaskDetail() {
       </Card>
 
       {task.unmet_dependencies.length > 0 && (
-        <Card style={{ marginBottom: 20, background: 'var(--warn-soft)', border: '1px solid var(--warn)' }}>
+        <Card style={{ marginBottom: 20, background: 'var(--warn-soft)', border: 'var(--bw) solid var(--warn)' }}>
           <span style={{ fontSize: 13, color: 'var(--ink)' }}>
             🔗 Blocked by: {task.unmet_dependencies.map((d, i) => (
               <span key={d.id}>
@@ -264,10 +264,10 @@ function TaskDetail() {
       {error && <div style={{ fontSize: 12.5, color: 'var(--err)', marginBottom: 14 }}>{error}</div>}
 
       {task.status === 'review' && task.review_gate === 'auto' && (
-        <Card style={{ marginBottom: 20, background: 'var(--acc-soft)', border: '1px solid var(--acc)' }}>
+        <Card style={{ marginBottom: 20, background: 'var(--acc-soft)', border: 'var(--bw) solid var(--acc)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: 13, color: 'var(--ink)' }}>🛡 Auto-review queued — all criteria must be met before this can complete.</span>
-            <button onClick={handleRunReview} style={{ padding: '5px 12px', borderRadius: 8, fontSize: 12.5, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)' }}>
+            <button onClick={handleRunReview} style={{ padding: '5px 12px', borderRadius: 'var(--r-sm)', fontSize: 12.5, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)' }}>
               Run review now
             </button>
           </div>
@@ -326,12 +326,12 @@ function TaskDetail() {
                       onClick={() => handleToggleCriterion(c, !met)}
                       style={{
                         display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13, cursor: 'pointer',
-                        padding: '6px 8px', borderRadius: 6, background: met ? 'var(--acc-soft)' : undefined,
+                        padding: '6px 8px', borderRadius: 'var(--r-sm)', background: met ? 'var(--acc-soft)' : undefined,
                       }}
                     >
                       <span style={{
-                        width: 15, height: 15, borderRadius: 4, flexShrink: 0, marginTop: 1,
-                        border: `1px solid ${met ? 'var(--acc)' : 'var(--line2)'}`,
+                        width: 15, height: 15, borderRadius: 'var(--r-xs)', flexShrink: 0, marginTop: 1,
+                        border: `var(--bw) solid ${met ? 'var(--acc)' : 'var(--line2)'}`,
                         background: met ? 'var(--acc)' : 'transparent',
                         color: 'var(--acc-ink)', fontSize: 11, display: 'flex', alignItems: 'center', justifyContent: 'center',
                       }}>{met ? '✓' : ''}</span>
@@ -349,14 +349,14 @@ function TaskDetail() {
                 {[...task.progress].reverse().map((p, i) => {
                   const blocked = p.status === 'blocked' || !!p.blocker
                   return (
-                    <Card key={i} style={blocked ? { border: '1px solid var(--warn)' } : {}}>
+                    <Card key={i} style={blocked ? { border: 'var(--bw) solid var(--warn)' } : {}}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
                         <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: blocked ? 'var(--warn-ink)' : 'var(--mut)' }}>{p.status.replace('_', ' ')}</span>
                         <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--mut)' }}>{timeAgo(p.timestamp)}</span>
                       </div>
                       <div style={{ fontSize: 13, color: 'var(--ink2)', lineHeight: 1.5 }}>{p.entry}</div>
                       {p.blocker?.question && (
-                        <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 6, background: 'var(--warn-soft)', fontStyle: 'italic', fontSize: 13, color: 'var(--ink)' }}>
+                        <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 'var(--r-sm)', background: 'var(--warn-soft)', fontStyle: 'italic', fontSize: 13, color: 'var(--ink)' }}>
                           {p.blocker.question}
                         </div>
                       )}
@@ -500,7 +500,7 @@ function PendingQuestionCard({ agentId, pq, onAnswered }: { agentId: string; pq:
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
           {pq.options.map((o, i) => (
             <button key={i} disabled={sending} onClick={() => handleAnswer(o)}
-              style={{ fontSize: 12.5, padding: '5px 12px', borderRadius: 8, background: 'var(--acc-soft)', color: 'var(--acc)', fontWeight: 600, opacity: sending ? 0.6 : 1 }}
+              style={{ fontSize: 12.5, padding: '5px 12px', borderRadius: 'var(--r-sm)', background: 'var(--acc-soft)', color: 'var(--acc)', fontWeight: 600, opacity: sending ? 0.6 : 1 }}
             >{o}</button>
           ))}
         </div>
@@ -512,13 +512,13 @@ function PendingQuestionCard({ agentId, pq, onAnswered }: { agentId: string; pq:
           onKeyDown={e => { if (e.key === 'Enter') handleAnswer(answer) }}
           placeholder="Answer…"
           disabled={sending}
-          style={{ flex: 1, padding: '6px 10px', borderRadius: 8, border: '1px solid var(--line2)', background: 'var(--card2)', color: 'var(--ink)', fontSize: 12.5, outline: 'none', fontFamily: 'inherit', opacity: sending ? 0.6 : 1 }}
+          style={{ flex: 1, padding: '6px 10px', borderRadius: 'var(--r-sm)', border: 'var(--bw) solid var(--line2)', background: 'var(--card2)', color: 'var(--ink)', fontSize: 12.5, outline: 'none', fontFamily: 'inherit', opacity: sending ? 0.6 : 1 }}
         />
         {/* Same padding as every other primary-action button in this
             file (header Edit/Delete/Start/Watch, Run review now) — was
             6px 16px here, an unexplained one-off. */}
         <button onClick={() => handleAnswer(answer)} disabled={sending || !answer.trim()}
-          style={{ padding: '5px 12px', borderRadius: 8, fontSize: 12.5, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)', whiteSpace: 'nowrap', opacity: sending || !answer.trim() ? 0.6 : 1 }}
+          style={{ padding: '5px 12px', borderRadius: 'var(--r-sm)', fontSize: 12.5, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)', whiteSpace: 'nowrap', opacity: sending || !answer.trim() ? 0.6 : 1 }}
         >Answer</button>
       </div>
     </Card>
@@ -625,7 +625,7 @@ function FinishBanner({ task, onChanged }: { task: TDetail; onChanged: () => voi
           onClick={() => run(() => (isPr ? openTaskPullRequest(task.id) : mergeTask(task.id)))}
           disabled={busy}
           style={{
-            padding: '6px 14px', borderRadius: 8, fontSize: 12.5, fontWeight: 600,
+            padding: '6px 14px', borderRadius: 'var(--r-sm)', fontSize: 12.5, fontWeight: 600,
             background: 'var(--acc)', color: 'var(--acc-ink)', opacity: busy ? 0.6 : 1,
           }}
         >

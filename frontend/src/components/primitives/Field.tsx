@@ -5,7 +5,7 @@ import type { CSSProperties, ReactNode } from 'react'
  * Workflows, and Settings (found in a full-codebase review). Apply
  * directly to an <input>/<select>/<textarea>'s style prop. */
 export const inputStyle: CSSProperties = {
-  width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid var(--line2)',
+  width: '100%', padding: '8px 10px', borderRadius: 'var(--r-sm)', border: 'var(--bw) solid var(--line2)',
   background: 'var(--card2)', color: 'var(--ink)', fontSize: 13, outline: 'none', fontFamily: 'inherit',
 }
 

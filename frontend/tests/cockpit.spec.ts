@@ -1758,7 +1758,7 @@ test.describe('vault section', () => {
 
   test('locked card shows unlock form, unlocking reveals credentials + audit log', async ({ page }) => {
     await page.request.post(`${BASE}/api/vault/lock`)
-    await page.goto(`${BASE}/settings#vault`)
+    await page.goto(`${BASE}/settings/vault`)
     await page.waitForTimeout(500)
 
     await expect(page.getByLabel('Passphrase')).toBeVisible()
@@ -1775,7 +1775,7 @@ test.describe('vault section', () => {
   test('add credential never leaks the value to the page, and Lock returns to the locked card', async ({ page }) => {
     await page.request.post(`${BASE}/api/vault/unlock`, { data: { passphrase: VAULT_PASSPHRASE } })
     await page.request.delete(`${BASE}/api/vault/credentials/e2e-cred`) // leftover from a prior interrupted run
-    await page.goto(`${BASE}/settings#vault`)
+    await page.goto(`${BASE}/settings/vault`)
     await page.waitForTimeout(500)
 
     await page.locator('button:has-text("+ Add credential")').click()
@@ -1808,31 +1808,34 @@ test.describe('settings screen', () => {
     await authPage(page)
   })
 
-  test('shows every settings section', async ({ page }) => {
+  test('settings is split into pages, one per topic', async ({ page }) => {
     await page.goto(`${BASE}/settings`)
-    await page.waitForTimeout(800)
+    await page.waitForTimeout(500)
+    expect(page.url()).toContain('/settings/appearance')
 
-    for (const label of ['Usage', 'Accessibility', 'Model providers', 'Tools', 'Policies', 'Integrations']) {
-      await expect(page.locator(`text=${label}`).first()).toBeVisible()
+    const pages: [string, string][] = [
+      ['Models', '+ Add provider'], ['Workspaces', '+ Add workspace'], ['Tools', 'No sudo'],
+      ['Vault', 'Vault'], ['System', 'Wastebin'], ['Appearance', 'Quick picks'],
+    ]
+    for (const [label, content] of pages) {
+      await page.locator(`nav[aria-label="Settings"] button:has-text("${label}")`).click()
+      await page.waitForTimeout(300)
+      expect(page.url()).toContain(`/settings/${label.toLowerCase()}`)
+      await expect(page.locator(`nav[aria-label="Settings"] button:has-text("${label}")`)).toHaveAttribute('aria-current', 'page')
+      await expect(page.locator(`text=${content}`).first()).toBeVisible()
     }
-    // "Workspaces" alone also case-insensitively matches the topbar's
-    // "All workspaces" <option> — check the card's unique button instead.
-    await expect(page.locator('text=+ Add workspace')).toBeVisible()
   })
 
-  test('side nav jumps to a section, and /vault redirects into it', async ({ page }) => {
-    await page.goto(`${BASE}/settings`)
-    await page.waitForTimeout(800)
-
-    await page.locator('nav button:has-text("Workspaces")').click()
-    await page.waitForTimeout(500)
-    await expect(page.locator('text=+ Add workspace')).toBeInViewport()
-
-    // Old standalone /vault route should land on the Vault section.
+  test('old Settings links land on the right page', async ({ page }) => {
     await page.goto(`${BASE}/vault`)
-    await page.waitForTimeout(600)
-    expect(page.url()).toContain('/settings#vault')
-    await expect(page.locator('nav button:has-text("Vault")')).toHaveCSS('color', 'rgb(108, 92, 231)')
+    await page.waitForTimeout(400)
+    expect(page.url()).toContain('/settings/vault')
+    await page.goto(`${BASE}/settings#providers`)
+    await page.waitForTimeout(400)
+    expect(page.url()).toContain('/settings/models')
+    await page.goto(`${BASE}/settings#wastebin`)
+    await page.waitForTimeout(400)
+    expect(page.url()).toContain('/settings/system')
   })
 
   test('add provider then set default persists via the API', async ({ page }) => {
@@ -1846,7 +1849,7 @@ test.describe('settings screen', () => {
     const original = dumpSettingsBlob()
 
     try {
-      await page.goto(`${BASE}/settings`)
+      await page.goto(`${BASE}/settings/models`)
       await page.waitForTimeout(800)
 
       await page.locator('button:has-text("+ Add provider")').click()
@@ -1872,7 +1875,7 @@ test.describe('settings screen', () => {
   })
 
   test('toggling a policy persists via the API', async ({ page }) => {
-    await page.goto(`${BASE}/settings`)
+    await page.goto(`${BASE}/settings/tools`)
     await page.waitForTimeout(800)
 
     await page.locator('text=No sudo').scrollIntoViewIfNeeded()
@@ -1890,7 +1893,7 @@ test.describe('settings screen', () => {
   })
 
   test('add, edit, and delete a workspace via the dialog', async ({ page }) => {
-    await page.goto(`${BASE}/settings`)
+    await page.goto(`${BASE}/settings/workspaces`)
     await page.waitForTimeout(800)
 
     await page.locator('button:has-text("+ Add workspace")').click()
@@ -1915,7 +1918,7 @@ test.describe('settings screen', () => {
 
   test('deleting a workspace shows a themed confirm dialog, not the native browser one', async ({ page }) => {
     await page.request.post(`${BASE}/api/workspaces`, { data: { name: 'Delete Me', id: 'delete-me-e2e' } })
-    await page.goto(`${BASE}/settings`)
+    await page.goto(`${BASE}/settings/workspaces`)
     await page.waitForTimeout(800)
 
     const wsRow = page.locator('text=Delete Me').locator('..')
@@ -1942,38 +1945,42 @@ test.describe('settings screen', () => {
     await expect(page.locator('text=Delete Me')).toHaveCount(0)
   })
 
-  test('accessibility: font size and font family apply and persist', async ({ page }) => {
-    await page.goto(`${BASE}/settings`)
-    await page.waitForTimeout(800)
-    await page.locator('nav button:has-text("Accessibility")').click()
-    await page.waitForTimeout(300)
+  test('appearance: theme, font, mode and text size apply live and persist on the server', async ({ page }) => {
+    const reset = () => page.request.put(`${BASE}/api/settings/appearance`, { data: {
+      theme: 'atelier', palette: 'violet', font: 'theme', mode: 'system', text_size: 1, content_width: 'comfortable',
+    } })
+    await reset()
+    try {
+      await page.goto(`${BASE}/settings/appearance`)
+      await page.waitForTimeout(600)
+      const cssVar = (name: string) => page.evaluate(n => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name)
 
-    await page.locator('button:text-is("Largest")').click()
-    await page.waitForTimeout(300)
-    const zoom = await page.evaluate(() => document.getElementById('root')?.style.getPropertyValue('zoom'))
-    expect(zoom).toBe('1.375')
+      await page.getByLabel('Quick pick: Console').click()
+      await page.getByRole('radio', { name: 'Dark' }).click()
+      await page.getByLabel('Font: Atkinson Hyperlegible').click()
+      await page.getByRole('radio', { name: 'Largest' }).click()
+      await page.waitForTimeout(400)
 
-    await page.selectOption('select[aria-label="Font family"]', 'accessible')
-    await page.waitForTimeout(300)
-    const font = await page.evaluate(() => getComputedStyle(document.body).getPropertyValue('--font'))
-    expect(font).toContain('Atkinson Hyperlegible')
+      expect(await cssVar('--r')).toBe('4px')                      // Console's corners
+      expect(await cssVar('--font')).toContain('Atkinson Hyperlegible')
+      expect(await page.evaluate(() => document.body.dataset.theme)).toBe('dark')
+      expect(await page.evaluate(() => document.getElementById('root')?.style.getPropertyValue('zoom'))).toBe('1.375')
 
-    // Both choices persist across reload (localStorage-backed, not just
-    // component state).
-    await page.reload()
-    await page.waitForTimeout(500)
-    const zoomAfterReload = await page.evaluate(() => document.getElementById('root')?.style.getPropertyValue('zoom'))
-    expect(zoomAfterReload).toBe('1.375')
-    const fontAfterReload = await page.evaluate(() => getComputedStyle(document.body).getPropertyValue('--font'))
-    expect(fontAfterReload).toContain('Atkinson Hyperlegible')
+      // Saved on the server, so it follows you to another device.
+      const saved = await (await page.request.get(`${BASE}/api/settings/appearance`)).json()
+      expect(saved).toMatchObject({ theme: 'console', palette: 'terminal', font: 'atkinson', mode: 'dark', text_size: 1.375 })
 
-    // Reset to defaults so this doesn't leak into other tests running
-    // against the same browser storage.
-    await page.locator('nav button:has-text("Accessibility")').click()
-    await page.waitForTimeout(300)
-    await page.locator('button:text-is("Default")').click()
-    await page.selectOption('select[aria-label="Font family"]', 'default')
-    await page.waitForTimeout(300)
+      // A fresh browser (no local cache) picks it up too.
+      const fresh = await page.context().browser()!.newContext()
+      const other = await fresh.newPage()
+      await authPage(other)
+      await other.goto(`${BASE}/settings/appearance`)
+      await other.waitForTimeout(800)
+      expect(await other.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--r').trim())).toBe('4px')
+      await fresh.close()
+    } finally {
+      await reset()
+    }
   })
 
 })
@@ -2125,7 +2132,7 @@ test.describe('workspace creation UI', () => {
     execSync('git init -q', { cwd: repo })
     execSync('git remote add origin git@github.com:jamiedf/agent-knots.git', { cwd: repo })
 
-    await page.goto(`${BASE}/settings`)
+    await page.goto(`${BASE}/settings/workspaces`)
     await page.waitForTimeout(800)
     await page.click('button:has-text("+ Add workspace")')
     await page.waitForTimeout(300)
