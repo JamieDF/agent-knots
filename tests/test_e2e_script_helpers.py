@@ -59,3 +59,40 @@ def test_no_work_yet(script, repo):
     _worktree(repo, "knots/empty")
     ok, detail = script.repo_work_vs_main(repo, "knots/empty")
     assert not ok and detail == "no commits or diff yet"
+
+
+@pytest.mark.asyncio
+async def test_verify_wastebin_reads_the_stored_transcript(script, tmp_path, monkeypatch):
+    import tempfile
+
+    from agent_knots.session.manager import SessionManager
+    from agent_knots.session.runtime import set_runtime_type
+    from agent_knots.storage import reset_stores
+
+    monkeypatch.setenv("AGENT_KNOTS_HOME", str(tmp_path / "home"))
+    reset_stores()
+    set_runtime_type("inprocess")
+    with tempfile.TemporaryDirectory() as d:
+        mgr = SessionManager(Path(d))
+        session = await mgr.start(model="fake/model", api_key="k", base_url="http://fake",
+                                  runtime_override="inprocess")
+        await mgr.stop(session.id)
+    reset_stores()
+
+    script.verify_wastebin(session.id)  # raises SystemExit on failure
+
+
+def test_verify_wastebin_fails_without_any_history(script, tmp_path, monkeypatch):
+    import sqlite3
+
+    from agent_knots.storage import reset_stores, wastebin_store
+    from agent_knots.wastebin import WastebinEntry
+
+    monkeypatch.setenv("AGENT_KNOTS_HOME", str(tmp_path / "home"))
+    reset_stores()
+    wastebin_store().add(WastebinEntry(session_id="s1"))
+    reset_stores()
+    sqlite3.connect(tmp_path / "home" / "state.db").close()
+
+    with pytest.raises(SystemExit, match="missing history"):
+        script.verify_wastebin("s1")

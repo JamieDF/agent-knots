@@ -284,12 +284,24 @@ def verify_wastebin(session_id: str) -> None:
         "SELECT session_id FROM wastebin WHERE session_id = ?", (session_id,)
     ).fetchone()
     conn.close()
-    hist = _home() / "wastebin" / f"{session_id}.history.json"
     if wb is None:
         raise SystemExit(f"wastebin row missing for {session_id}")
+    # Transcripts live in the session_events table (recorded as the
+    # session runs); sessions from before that have a JSON file instead.
+    conn = sqlite3.connect(db)
+    types = [r[0] for r in conn.execute(
+        "SELECT type FROM session_events WHERE session_id = ? ORDER BY id", (session_id,),
+    )]
+    conn.close()
+    if types:
+        if types[-1] != "ended":
+            raise SystemExit(f"history for {session_id} doesn't end with 'ended' (last: {types[-1]!r})")
+        print(f"OK wastebin + history for {session_id} ({len(types)} events)")
+        return
+    hist = _home() / "wastebin" / f"{session_id}.history.json"
     if not hist.is_file():
-        raise SystemExit(f"missing history: {hist}")
-    print(f"OK wastebin + history for {session_id} ({hist.stat().st_size} bytes)")
+        raise SystemExit(f"missing history for {session_id}: no stored events and no {hist.name}")
+    print(f"OK wastebin + history for {session_id} ({hist.stat().st_size} bytes, legacy file)")
 
 
 def run_agent_phase(
