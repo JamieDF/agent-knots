@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useCallback } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import SetupWizard from '../components/SetupWizard'
 import NewSessionDialog from '../components/NewSessionDialog'
 import WorkspaceDialog from '../components/WorkspaceDialog'
@@ -10,11 +10,11 @@ import { computeAgentState, AGENT_STATE_TOKENS } from '../lib/agentState'
 import { useStages, enabledStages, stageForStatus, type Stage } from '../lib/stages'
 import { useWorkspaceScope } from '../lib/workspaceContext'
 import {
-  fetchAgents, fetchSettings, fetchTasks, fetchTask, fetchWorkspaces, deleteAgent, sendMessage,
+  fetchAgentHistory, fetchAgents, fetchSettings, fetchTasks, fetchTask, fetchWorkspaces, deleteAgent, sendMessage,
   updateTask, createSession, answerAgent, createPlayground,
-  type AgentInfo, type TaskSummary, type Workspace,
+  type AgentHistoryEntry, type AgentInfo, type TaskSummary, type Workspace,
 } from '../lib/api'
-import { shortPath } from '../lib/format'
+import { shortPath, timeAgo } from '../lib/format'
 
 const UNASSIGNED = '__unassigned__'
 
@@ -31,6 +31,14 @@ function Dashboard() {
   const [playgroundError, setPlaygroundError] = useState('')
   const { workspace: scope } = useWorkspaceScope()
   const allStages = useStages(scope)
+  const [params, setParams] = useSearchParams()
+  const view = params.get('view') === 'history' ? 'history' : 'live'
+  const [history, setHistory] = useState<AgentHistoryEntry[] | null>(null)
+
+  useEffect(() => {
+    if (view !== 'history') return
+    fetchAgentHistory(scope).then(d => setHistory(d.agents)).catch(() => setHistory([]))
+  }, [view, scope])
 
   useEffect(() => {
     fetchSettings().then(s => {
@@ -86,8 +94,36 @@ function Dashboard() {
 
   if (configured === null) return null
 
+  const scoped = agents.filter(a => !scope || a.project_id === scope)
+  const runningCount = scoped.filter(a => a.running).length
+  const waitingCount = scoped.filter(a => a.pending_question).length
+
   return (
     <DeskLayout scale="narrow">
+      {!showWizard && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
+          <div style={{ marginRight: 'auto', minWidth: 0 }}>
+            <h1 style={{ fontSize: 22, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', color: 'var(--ink)' }}>Agents</h1>
+            <div style={{ fontSize: 13, color: 'var(--mut)', marginTop: 2 }}>
+              {scope || 'All workspaces'} · {runningCount} running · {waitingCount} waiting on you
+            </div>
+          </div>
+          <div role="radiogroup" aria-label="Which agents" style={{ display: 'flex', gap: 2, padding: 3, borderRadius: 'var(--r-sm)', background: 'var(--card2)' }}>
+            {(['live', 'history'] as const).map(v => (
+              <button key={v} role="radio" aria-checked={view === v}
+                onClick={() => setParams(prev => { const n = new URLSearchParams(prev); n.set('view', v); return n })}
+                style={{
+                  minHeight: 34, padding: '0 14px', borderRadius: 'var(--r-xs)', fontSize: 12.5, fontWeight: 600,
+                  background: view === v ? 'var(--card)' : 'transparent', color: view === v ? 'var(--ink)' : 'var(--ink2)',
+                  boxShadow: view === v ? 'var(--shadow)' : undefined,
+                }}>
+                {v === 'live' ? 'Live' : 'History'}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {!showWizard && view === 'history' && <History entries={history} workspaces={workspaces} tasks={tasks} />}
       {showWizard && (
         <SetupWizard
           onComplete={() => { setConfigured(true); setShowWizard(false) }}
@@ -95,7 +131,7 @@ function Dashboard() {
         />
       )}
 
-      {!showWizard && (
+      {!showWizard && view === 'live' && (
         <>
           {error && (
             <Card style={{ marginBottom: 16, border: 'var(--bw) solid var(--err)' }}>
@@ -471,3 +507,45 @@ function RunningAgentCard({ agent, task, onDeleted }: { agent: AgentInfo; task?:
 }
 
 export default Dashboard
+
+const ENDED: Record<string, [string, string]> = {
+  stopped: ['stopped', 'var(--ink2)'],
+  interrupted: ['interrupted', 'var(--warn-ink)'],
+}
+
+/** Ended sessions, newest first: stopped, finished with their task, or
+ * cut off when agent-knots went down. Each opens read-only. */
+function History({ entries, workspaces, tasks }: { entries: AgentHistoryEntry[] | null; workspaces: Workspace[]; tasks: TaskSummary[] }) {
+  const navigate = useNavigate()
+  if (entries === null) return <Card style={{ padding: 24, textAlign: 'center', color: 'var(--mut)' }}>Loading…</Card>
+  if (entries.length === 0) {
+    return <Card style={{ padding: 24, textAlign: 'center', color: 'var(--mut)', fontSize: 13 }}>Nothing yet. Agents land here when they end, and stay after a restart.</Card>
+  }
+  const wsName = (id: string | null) => (id ? workspaces.find(w => w.id === id)?.name ?? id : 'no workspace')
+  const taskTitle = (id: string | null) => (id ? tasks.find(t => t.id === id)?.title : undefined)
+  return (
+    <Card style={{ padding: 0, overflow: 'hidden' }}>
+      {entries.map((a, i) => {
+        const [label, color] = ENDED[a.ended_reason] ?? ['ended', 'var(--ink2)']
+        const title = taskTitle(a.task_id)
+        return (
+          <a key={a.id} href={`/agent/${a.id}`} onClick={e => { e.preventDefault(); navigate(`/agent/${a.id}`) }}
+            style={{ display: 'flex', gap: 12, alignItems: 'center', minHeight: 56, padding: '8px 16px', borderTop: i ? 'var(--bw) solid var(--line)' : 'none', color: 'inherit', flexWrap: 'wrap' }}>
+            <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 13, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={a.name}>
+                {a.name}{a.role ? <span style={{ color: 'var(--mut)' }}> · {a.role}</span> : null}
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--mut)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {title ?? (a.task_id ? `task …${a.task_id.slice(-4)}` : 'no task')} · {wsName(a.project_id)}
+              </div>
+            </div>
+            <span style={{ fontSize: 12, fontWeight: 600, color }}>{label}</span>
+            {a.branch && <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--mut)', maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={a.branch}>{a.branch}</span>}
+            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--mut)' }}>{a.tokens_used.toLocaleString()} tok</span>
+            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--mut)', minWidth: 64, textAlign: 'right' }}>{timeAgo(a.stopped_at)}</span>
+          </a>
+        )
+      })}
+    </Card>
+  )
+}

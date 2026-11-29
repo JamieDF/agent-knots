@@ -140,6 +140,18 @@ export async function openLead(projectId: string): Promise<{ lead: AgentInfo; st
 export async function messageLead(id: string, message: string): Promise<{ status: 'sent' | 'queued' }> {
   return apiFetch(`/api/lead/${id}/message`, jsonInit('POST', { message }))
 }
+/** An ended session, from /api/agents/history (newest first). */
+export interface AgentHistoryEntry extends AgentInfo {
+  /** "done" / "stopped" / "interrupted" (agent-knots went down) / "" */
+  ended_reason: string
+  stopped_at: number
+}
+export async function fetchAgentHistory(project = '', limit = 100): Promise<{ agents: AgentHistoryEntry[] }> {
+  const q = new URLSearchParams({ limit: String(limit) })
+  if (project) q.set('project', project)
+  return apiFetch(`/api/agents/history?${q}`)
+}
+
 export async function fetchAgent(id: string): Promise<AgentInfo> {
   return apiFetch(`/api/agent/${id}`)
 }

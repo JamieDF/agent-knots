@@ -18,6 +18,14 @@ All notable changes to agent-knots are documented here.
   without a flash. The default is still Atelier · Violet, now following
   the system's light or dark setting. This replaces the Accessibility
   section and the light/dark-only toggle's local setting.
+- **Agents: Live and History.**
+  - The Agents screen has a header with the scope and live counts
+    (running, waiting on you).
+  - A Live / History switch: Live is the per-workspace view from
+    before; History lists ended sessions newest first, including ones
+    interrupted when agent-knots went down. Each row shows its task,
+    workspace, how it ended, branch, tokens and when it ended, and
+    opens the full transcript read-only.
 - **Plans get their own approval card in the lead chat.** Before changing
   code, the lead calls a new tool, `propose_plan(summary, tasks)`, instead
   of asking in plain text. The chat shows the plan with a box per task,
