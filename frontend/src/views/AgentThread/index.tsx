@@ -7,6 +7,7 @@ import {
 import { subscribeToAgent, type SSEEvent } from '../../lib/sse'
 import { Chip, Toggle } from '../../components/primitives'
 import ConfirmDialog from '../../components/ConfirmDialog'
+import Markdown from '../../components/Markdown'
 import { BrowserPanel } from './BrowserPanel'
 import { CommandLogPanel } from './CommandLogPanel'
 import { EventRow } from './EventRow'
@@ -286,7 +287,7 @@ function AgentThread() {
           <div style={{ width: 260, flexShrink: 0, background: 'var(--card2)', borderRight: 'var(--bw) solid var(--line)', padding: 16, overflowY: 'auto' }}>
             <SectionHeading>Goal</SectionHeading>
             <Link to={`/tasks/${task.id}`} style={{ fontSize: 13, fontWeight: 600, color: 'var(--acc)', display: 'block', marginBottom: 6 }}>{task.title}</Link>
-            {task.description && <div style={{ fontSize: 12, color: 'var(--ink2)', lineHeight: 1.5, marginBottom: 16 }}>{task.description}</div>}
+            {task.description && <div style={{ fontSize: 12, color: 'var(--ink2)', lineHeight: 1.5, marginBottom: 16 }}><Markdown>{task.description}</Markdown></div>}
 
             {task.steps.length > 0 && (
               <>

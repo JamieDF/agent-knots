@@ -1,6 +1,8 @@
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { useNavigate } from 'react-router-dom'
 import type { CSSProperties } from 'react'
+import { remarkTaskLinks } from '../lib/taskLinks'
 
 interface Props {
   children: string
@@ -20,26 +22,42 @@ interface Props {
  * asterisks/backticks — plain text still renders exactly as plain
  * text, this only kicks in when the content actually has markdown. */
 function Markdown({ children, fontSize = 13, color = 'var(--ink)', onLinkClick }: Props) {
+  const navigate = useNavigate()
   return (
     <div style={{ fontSize, color, lineHeight: 1.55 }} className="md-content">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={[remarkGfm, remarkTaskLinks]}
         components={{
           p: ({ children }) => <p style={{ margin: '0 0 8px' }}>{children}</p>,
           ul: ({ children }) => <ul style={{ margin: '0 0 8px', paddingLeft: 20 }}>{children}</ul>,
           ol: ({ children }) => <ol style={{ margin: '0 0 8px', paddingLeft: 20 }}>{children}</ol>,
           li: ({ children }) => <li style={{ margin: '2px 0' }}>{children}</li>,
-          a: ({ children, href }) => (
-            <a
-              href={href}
-              target={onLinkClick ? undefined : '_blank'}
-              rel="noreferrer"
-              onClick={onLinkClick && href ? (e) => { e.preventDefault(); onLinkClick(href) } : undefined}
-              style={{ color: 'var(--acc)', cursor: 'pointer' }}
-            >
-              {children}
-            </a>
-          ),
+          a: ({ children, href, ...rest }) => {
+            // Internal app links — task references autolinked by
+            // remarkTaskLinks (data-ak-internal), or a hand-written
+            // (/tasks/…) href — route through react-router so the SPA
+            // (auth, workspace, theme) stays intact instead of a full reload.
+            const internal = !!href && href.startsWith('/tasks/')
+            const isInternal = internal && (rest as { 'data-ak-internal'?: string })['data-ak-internal'] === 'true'
+            if (!internal && onLinkClick && href) {
+              return (
+                <a href={href} rel="noreferrer" onClick={(e) => { e.preventDefault(); onLinkClick(href) }}
+                   style={{ color: 'var(--acc)', cursor: 'pointer' }}>{children}</a>
+              )
+            }
+            return (
+              <a
+                href={href}
+                target={internal || onLinkClick ? undefined : '_blank'}
+                rel="noreferrer"
+                data-testid={isInternal ? 'task-link' : undefined}
+                onClick={internal && href ? (e) => { e.preventDefault(); navigate(href) } : undefined}
+                style={{ color: 'var(--acc)', cursor: 'pointer' }}
+              >
+                {children}
+              </a>
+            )
+          },
           strong: ({ children }) => <strong style={{ fontWeight: 700 }}>{children}</strong>,
           em: ({ children }) => <em>{children}</em>,
           blockquote: ({ children }) => (

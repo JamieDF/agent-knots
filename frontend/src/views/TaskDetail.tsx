@@ -326,7 +326,7 @@ function TaskDetail() {
                             <span style={{ fontSize: 11.5, color: isBlocker ? 'var(--warn-ink)' : 'var(--mut)', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '.04em' }}>{p.status.replace('_', ' ')}</span>
                             <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--mut)' }} title={ts(p.timestamp)}>{timeAgo(p.timestamp)}</span>
                           </div>
-                          <div style={{ fontSize: 13.5, color: 'var(--ink2)', lineHeight: 1.5, marginTop: 2, overflowWrap: 'anywhere' }}>{p.entry}</div>
+                          <div style={{ fontSize: 13.5, color: 'var(--ink2)', lineHeight: 1.5, marginTop: 2, overflowWrap: 'anywhere' }}><Markdown>{p.entry}</Markdown></div>
                           {p.actions_taken.length > 0 && (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 4 }}>
                               {p.actions_taken.map((a, k) => <span key={k} style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--mut)', overflowWrap: 'anywhere' }}>› {a}</span>)}
