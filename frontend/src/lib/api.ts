@@ -142,7 +142,7 @@ export async function messageLead(id: string, message: string): Promise<{ status
 }
 /** An ended session, from /api/agents/history (newest first). */
 export interface AgentHistoryEntry extends AgentInfo {
-  /** "done" / "stopped" / "interrupted" (agent-knots went down) / "" */
+  /** "stopped", or "interrupted" (agent-knots went down while it ran) */
   ended_reason: string
   stopped_at: number
 }
