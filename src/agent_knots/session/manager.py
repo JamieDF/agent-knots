@@ -1114,6 +1114,7 @@ class SessionManager:
                 start = evt['contentBlockStart'].get('start', {})
                 if 'toolUse' in start:
                     tu = start['toolUse']
+                    _state.setdefault('tool_args', {})[tu.get('toolUseId', '')] = {}
                     return Event(
                         type=EventType.TOOL_CALL,
                         session_id=session_id,
@@ -1126,14 +1127,19 @@ class SessionManager:
         # Tool use streaming — accumulate input args.
         if chunk.get('type') == 'tool_use_stream':
             current = chunk.get('current_tool_use', {})
+            tool_id = current.get('toolUseId', '')
+            args = _parse_tool_input(current.get('input', '{}'))
+            # One chunk arrives per streamed fragment of the arguments, and
+            # partial JSON parses to the same args many times over. Emit
+            # only when what we can show changes.
+            seen = _state.setdefault('tool_args', {})
+            if seen.get(tool_id) == args:
+                return None
+            seen[tool_id] = args
             return Event(
                 type=EventType.TOOL_CALL,
                 session_id=session_id,
-                tool_call=ToolCall(
-                    id=current.get('toolUseId', ''),
-                    name=current.get('name', ''),
-                    args=_parse_tool_input(current.get('input', '{}')),
-                ),
+                tool_call=ToolCall(id=tool_id, name=current.get('name', ''), args=args),
                 timestamp=now,
             )
 

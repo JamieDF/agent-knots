@@ -236,6 +236,23 @@ class TestChunkToEvent:
         assert "actual answer" in evt.message
         assert "reasoning" not in evt.message  # thinking stripped
 
+    def test_streamed_tool_call_emits_only_when_args_change(self):
+        """Real-model finding: one TOOL_CALL per streamed argument fragment
+        (778 events for 7 calls), nearly all repeating the same args."""
+        state: dict = {}
+        start = SessionManager._chunk_to_event("sid", {"event": {"contentBlockStart": {
+            "start": {"toolUse": {"toolUseId": "t1", "name": "shell_tool"}}}}}, state)
+        assert start.type == EventType.TOOL_CALL
+        events = []
+        raw = '{"command": "ls -la"}'
+        for i in range(1, len(raw) + 1):
+            evt = SessionManager._chunk_to_event("sid", {"type": "tool_use_stream", "current_tool_use": {
+                "toolUseId": "t1", "name": "shell_tool", "input": raw[:i]}}, state)
+            if evt is not None:
+                events.append(evt)
+        assert len(events) == 1
+        assert events[0].tool_call.args == {"command": "ls -la"}
+
     def test_tool_result_success_populates_tool_result(self):
         """Regression: Event.tool_result used to be left unset entirely
         for every TOOL_RESULT event, so the frontend had no reliable way

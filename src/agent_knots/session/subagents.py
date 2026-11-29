@@ -91,6 +91,15 @@ def build_result(session: Any) -> dict[str, Any]:
                 result["task_status"] = task.status.value
                 result["criteria_met"] = len(task.criteria_met)
                 result["criteria_total"] = len(task.acceptance_criteria)
+                # Moving a task to review pauses the agent mid-turn, often
+                # before it writes a reply; its last progress entry is
+                # then the best summary of what it did.
+                if not result["final_message"] and task.progress:
+                    last = task.progress[-1]
+                    note = last.entry
+                    if last.actions_taken:
+                        note += "\nActions: " + "; ".join(last.actions_taken)
+                    result["final_message"] = f"(from its progress log) {note}".strip()
         except Exception:
             pass
 

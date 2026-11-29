@@ -360,6 +360,32 @@ class TestResultHelpers:
         assert r["lines_added"] == 2
 
 
+    def test_build_result_falls_back_to_the_progress_log(self, home):
+        """Real-model finding: moving a task to review pauses the agent
+        before it writes a reply, so the parent got "(no reply text)"."""
+        from agent_knots.storage import task_store
+        from agent_knots.task.models import ProgressEntry, Task
+
+        task = Task(id="T-1", title="Add HELLO.md")
+        task.log_progress(ProgressEntry(entry="Created HELLO.md", actions_taken=["committed d07864e"]))
+        task_store().create(task)
+        r = build_result(Session(id="s1", name="n", task_id="T-1"))
+        assert "Created HELLO.md" in r["final_message"]
+        assert "committed d07864e" in r["final_message"]
+
+    def test_build_result_prefers_the_agents_own_reply(self, home):
+        from agent_knots.storage import task_store
+        from agent_knots.task.models import ProgressEntry, Task
+
+        task = Task(id="T-1", title="t")
+        task.log_progress(ProgressEntry(entry="progress note"))
+        task_store().create(task)
+        s = Session(id="s1", name="n", task_id="T-1")
+        s._history += [Event(type=EventType.STATE_CHANGE, session_id="s1", message="Agent started."),
+                       Event(type=EventType.MESSAGE, session_id="s1", message="All done.")]
+        assert build_result(s)["final_message"] == "All done."
+
+
 class TestNoOverlappingTurns:
     """Audit fix: two messages reaching an idle session at the same moment
     used to both start a turn (send() yields before creating the task)."""
