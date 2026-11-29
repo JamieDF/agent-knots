@@ -30,14 +30,17 @@ examples/
 ## Quickstart
 
 ```bash
-# Copy a task into your tasks dir — tasks live flat as <id>.yaml,
-# named after the task's own `id` field, not nested per project.
-cp examples/tasks/feature-add.yaml ~/.agent-knots/tasks/T-2026-06-30-002.yaml
-
 # Create a project
 agent-knots project create my-app \
     --name "My App" \
     --repo "[email protected]:me/web.git"
+
+# Tasks live in ~/.agent-knots/state.db, so the YAML files here are
+# reference examples of a well-specified task, not files to copy in.
+# Create the feature-add example from the CLI (or ask the lead for it):
+agent-knots task create "Add user notification preferences" \
+    --project my-app --priority medium \
+    --criteria "Users can choose email, in-app, both, or neither"
 
 # Add a vault template from this library
 agent-knots vault template add github/personal --name gh_cli_env \

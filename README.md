@@ -7,27 +7,27 @@
 
 # agent-knots
 
-> A self-hosted, task-based orchestrator for AI agents. You stay in control.
+> A self-hosted agent orchestrator you talk to. You stay in control.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.14+](https://img.shields.io/badge/python-3.14+-blue.svg)](pyproject.toml)
-[![Tests](https://img.shields.io/badge/tests-668%20passing-brightgreen.svg)](tests/)
+[![CI](https://github.com/JamieDF/agent-knots/actions/workflows/ci.yml/badge.svg)](https://github.com/JamieDF/agent-knots/actions/workflows/ci.yml)
 
-agent-knots is a self-hosted, task-based orchestrator for AI agents.
-Create a task, assign it to an agent, and watch it work in real time
-from a browser or terminal. Take over mid-task whenever you want.
-Everything is tracked against the task, not a single chat session, so
-you keep hold of the bigger picture across a long-running project
-instead of losing it every time a session ends.
+agent-knots is a self-hosted orchestrator for AI agents, built around a
+conversation. You talk to a **lead agent** for your workspace. It
+answers questions, plans, turns work into tasks, and hands real changes
+to agents that each work on their own branch in their own git worktree.
+When they finish, it tells you what they did. You can watch any agent
+work in real time from a browser or terminal, and take over mid-task
+whenever you want.
 
-Manage tasks across different workspaces, create custom agent workflows,
-configure agent isolation, and step in to take control of the agent
-whenever you need.
+Work is tracked against tasks, not a single chat session, and
+everything survives a restart. Leads pick up where they left off, and
+every agent's transcript is kept.
 
 Built on [Strands Agents SDK](https://github.com/strands-agents/sdk-python).
-Provider-agnostic: configure OpenAI, Anthropic, Ollama, DeepSeek, or any
-OpenAI-compatible API in Settings. Developed and tested against MiniMax
-M2.7 and DeepSeek.
+Provider-agnostic: point it at OpenAI, Anthropic, Ollama, DeepSeek, or
+any OpenAI-compatible API, including a model you run yourself.
 
 ---
 
@@ -63,19 +63,35 @@ ask. See [`docs/quickstart.md`](docs/quickstart.md).
 
 ## Features
 
+- **Lead chat**: the home screen is a conversation with the lead for the
+  current workspace, or with a global lead across all of them. The lead
+  can read the repo and its history, but it never edits. Real changes go
+  to agents it starts. Their reports and questions show up in the
+  conversation as cards, and a side rail lists the lead's agents and
+  anything waiting on you. Messages sent while the lead is busy are
+  queued, not run on top of what it's doing.
+- **Subagents**: any top-level agent can start up to four others
+  (`spawn_agent`), check on them, message them, or stop them. Each child
+  works in the same workspace on its own branch, and its result or
+  question is posted back into the parent's conversation, so nothing
+  has to poll.
+- **A worktree per agent**: every agent that writes gets its own git
+  worktree under `~/.agent-knots/worktrees/`, on a readable branch
+  (`knots/<task-title>`). Your own checkout never moves, and agents on
+  different tasks never share files. Review, approve and merge all find
+  the right worktree.
+- **Survives restarts**: sessions, their transcripts and their model
+  conversations are stored in SQLite. After a crash or restart,
+  interrupted agents are listed in history with their full transcript,
+  and leads resume with the same conversation.
 - **Sessions**: start and stop agents from the web UI, TUI, or CLI, each
   running in-process (container isolation is on the roadmap) and given a
-  human-readable name (e.g. "sleepy-panda") instead of a raw id.
-  Task-attached sessions get their own git branch, reused automatically
-  if you resume the task later. A session pauses once its task reaches
-  review (so rejecting a change with feedback resumes the same
-  conversation instead of losing it) and stops for real once the task
-  reaches done or abandoned. A stopped session's full transcript is
-  kept and can be reopened read-only afterward, not just while it's
-  running.
-- **Multi-agent**: an advisory role (e.g. a read-only reviewer) can share a
-  task alongside the main agent, and an agent can delegate a sub-task to its
-  own sub-agent.
+  human-readable name (e.g. "sleepy-panda") instead of a raw id. A
+  session pauses once its task reaches review (so rejecting a change
+  with feedback resumes the same conversation) and stops for real once
+  the task reaches done or abandoned.
+- **Advisory agents**: an advisory role (e.g. a read-only reviewer) can
+  share a task alongside the main agent.
 - **Live observability and control**: watch an agent's terminal, files, and
   command log in real time, not just its chat output, and take over any
   agent mid-task from a browser or terminal.
@@ -116,7 +132,10 @@ ask. See [`docs/quickstart.md`](docs/quickstart.md).
   credential in a tool call without the raw value ever appearing in their
   context.
 - **Providers**: OpenAI, Anthropic, Ollama, MiniMax, DeepSeek, or any
-  OpenAI-compatible API, configurable per workspace.
+  OpenAI-compatible API (a local llama.cpp or vLLM server works),
+  configurable per workspace. Models that stream their reasoning show it
+  as a collapsible "thinking" line.
+- **Policies**: "No sudo" refuses any shell command that uses `sudo`.
 - Also included: a TUI cockpit, custom shell-command tools, multi-workspace
   project grouping, and per-app accessibility settings.
 
@@ -131,8 +150,9 @@ agent-knots
 ├── session
 │   ├── start [--task <id>] [--project <id>] [--mode agent|assistant] [--prompt <text>]
 │   └── list
-├── cockpit
-│   └── launch [--web] [--port 8080]
+├── launch [--tui] [--port 8080] [--host 127.0.0.1]
+├── settings
+│   └── show
 ├── task
 │   ├── create <title> [--priority low|medium|high|urgent] [--criteria ...]
 │   ├── list [--status open] [--project <id>]
@@ -175,10 +195,10 @@ agent-knots
 │                    │                              │
 │   ┌────────────────▼───────────────────────────┐ │
 │   │     Session Manager                         │ │
-│   │  InProcessRuntime · git branch per session   │ │
+│   │  Lead · subagents · worktree per writer      │ │
 │   │  ┌──────────────────────────────────────┐  │ │
 │   │  │  Strands Agent (any provider)          │  │ │
-│   │  │  12 tools: editor, shell, task mgmt   │  │ │
+│   │  │  Tools: editor, shell, tasks, agents   │  │ │
 │   │  │  Sandbox: cwd isolation + path guard  │  │ │
 │   │  └──────────────────────────────────────┘  │ │
 │   └────────────────────────────────────────────┘ │
@@ -191,8 +211,8 @@ agent-knots
 agent-knots/
 ├── frontend/                  # Vite + React SPA (web cockpit)
 │   └── src/
-│       ├── views/             # Dashboard, Tasks (Board/List), TaskDetail,
-│       │                      # AgentThread, Review, Workflows, Settings
+│       ├── views/             # LeadChat (/), Dashboard (/agents), Tasks,
+│       │                      # TaskDetail, AgentThread, Review, Workflows, Settings
 │       ├── components/        # Topbar, TaskDialog, WorkspaceDialog, Markdown, ...
 │       └── lib/               # API client, SSE client, workspace context
 ├── src/agent_knots/
@@ -200,20 +220,20 @@ agent-knots/
 │   ├── cockpit/
 │   │   ├── tui/               # Textual TUI (overview, focus, tools)
 │   │   └── web/               # FastAPI server (auth, SSE, REST, SPA shell)
-│   ├── session/                # SessionManager, InProcessRuntime, delegation
+│   ├── session/               # SessionManager, runtime, lead, subagents, persistence
 │   ├── storage/               # SQLite state.db and store factories
 │   ├── task/                  # Task models, SQLite store, Strands tools for agents
 │   ├── vault/                 # AES-256-GCM crypto + file store
 │   ├── project/               # Workspace models + SQLite store
 │   ├── tools/                 # Tool registry, defaults, custom tools
-│   ├── wastebin.py            # Stopped-session tombstones (SQLite metadata + history files)
+│   ├── wastebin.py            # Ended-session history (transcripts in state.db)
 │   ├── names.py                # Human-readable session names ("sleepy-panda")
-│   ├── gitutil.py             # Per-session branch create/resume/teardown
+│   ├── gitutil.py             # Branch names, worktrees, diffs, merge
 │   ├── settings.py            # Global settings (SQLite config blob)
 │   ├── provider.py            # Model provider resolution (CLI/env/settings)
 │   ├── isolation.py           # Workspace sandbox config
 │   └── sandbox_tools.py       # Sandboxed shell/editor tools
-├── tests/                     # Python unit tests (668)
+├── tests/                     # Python unit tests
 ├── docs/                      # ADRs, architecture, plan
 └── pyproject.toml
 ```
@@ -223,22 +243,32 @@ agent-knots/
 ## Testing
 
 ```bash
-# Python unit tests (668)
-uv run --with pytest pytest tests/ -q
+# Python unit tests (766)
+uv run pytest -q
 
-# Playwright e2e tests (76: 74 passing, 2 skipped)
+# Playwright e2e tests (76) against a running server on :8090
 cd frontend && npx playwright test
+
+# End-to-end run of a real agent on the playground repo
+uv run python scripts/e2e_playground_agent.py
 ```
 
-A handful of the Playwright tests need a real LLM provider configured
-and are expected to fail without one.
+The Playwright tests that start agents need a real model configured. With
+a slow local model, raise the timeout (`--timeout=900000`) and the e2e
+script's `E2E_*_TIMEOUT` variables. Against a configured server, 74 pass
+and 2 are skipped: the setup-wizard tests only run on an unconfigured
+install. CI runs ruff, pytest, and the frontend build and lint on every
+pull request.
 
 ---
 
 ## Status
 
-**Alpha, feature-complete.** Provider-agnostic; developed and tested against
-MiniMax M2.7 and DeepSeek.
+**Alpha.** The conversation-first core (lead, subagents, worktrees,
+persistence) works end to end and has been tested against a local
+OpenAI-compatible model as well as MiniMax M2.7 and DeepSeek. Next up:
+scheduled routines, and a pluggable memory module. See
+[`roadmap.md`](roadmap.md).
 
 ---
 

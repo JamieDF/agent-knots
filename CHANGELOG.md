@@ -253,6 +253,29 @@ All notable changes to agent-knots are documented here.
   dropped: the agent could think for 40 seconds with nothing on screen.
   They now appear as the usual collapsible "thinking" line. Found running
   against a real local model.
+- **Agent replies no longer lose characters.** Strands streams each piece
+  of a reply once, but agent-knots treated each piece as the reply so far:
+  a piece identical to the one before it was dropped, and one that began
+  with it was cut short. A model's "PINEAPPLE-77" showed as "PINEAPPLE-7",
+  and task ids lost digits. The stored conversation was always right;
+  only what you saw was wrong. A `<think>` tag split across two pieces is
+  still recognised.
+- **Messaging a busy agent no longer kills its work.** A message sent
+  while an agent was mid-turn waited at most 30 seconds and then
+  cancelled the turn, so with a slow local model, talking to a busy agent
+  threw its work away (and the request hung for those 30 seconds). Now a
+  message to a busy agent is queued for when its turn ends
+  (`POST /api/agent/{id}/send` returns `"delivery": "sent"` or
+  `"queued"`), and so are the Autonomous toggle's "resume" and review
+  feedback. A turn is never cancelled to make room.
+- **One event per tool call, not per streamed fragment.** Each fragment
+  of a tool call's arguments was stored and broadcast as its own event:
+  778 events for 7 calls, nearly 8,000 for one task. An event is now
+  emitted only when the arguments shown actually change.
+- **A subagent paused at review still reports what it did.** A task
+  moving to review pauses its agent mid-turn, usually before it writes a
+  reply, so the parent was told "(no reply text)". The report now falls
+  back to the agent's last progress-log entry.
 - **Audit fixes for the session, worktree and lead work above:**
   - Deleting a session from history (or the retention sweep) no longer
     removes a worktree that another session of the same task still uses.
