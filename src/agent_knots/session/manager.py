@@ -440,6 +440,9 @@ class SessionManager:
             from agent_knots.session.lead import make_lead_tools
 
             all_tools.extend(make_lead_tools(resolved_working_dir))
+            from agent_knots.session.features import make_propose_plan_tool
+
+            all_tools.append(make_propose_plan_tool(self, session_id))
         model_instance = self._build_model_instance(provider)
 
         # background_pids is created here (before the Session below exists)

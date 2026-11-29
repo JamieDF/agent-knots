@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import {
   deleteAgent, fetchAgents, fetchSettings, interruptAgent, messageLead, openLead,
   type AgentInfo,
+  type Plan,
 } from '../../lib/api'
 import { subscribeToAgent, type SSEEvent } from '../../lib/sse'
 import { useWorkspaceScope } from '../../lib/workspaceContext'
@@ -10,6 +11,7 @@ import Markdown from '../../components/Markdown'
 import SetupWizard from '../../components/SetupWizard'
 import ConfirmDialog from '../../components/ConfirmDialog'
 import { EventRow } from '../AgentThread/EventRow'
+import { PlanCard } from './PlanCard'
 import { reduceEvent, type EventItem } from '../AgentThread/types'
 
 const RAIL_BREAKPOINT = 1100
@@ -128,6 +130,8 @@ export default function LeadChat() {
     if (e.type === 'delegate' && e.data?.kind === 'result') return false
     // The SUB-AGENT card that follows says the same thing, readably.
     if (e.type === 'tool_call' && e.tool_call?.name === 'spawn_agent') return false
+    // The plan card shows the plan; the raw call would repeat it.
+    if (e.type === 'tool_call' && e.tool_call?.name === 'propose_plan') return false
     // Turn markers: the header already shows working / ready.
     if (e.type === 'state_change' && TURN_MARKERS.has(e.message)) return false
     if ((e.type === 'message' || e.type === 'thinking') && !e.message?.trim()) return false
@@ -139,6 +143,12 @@ export default function LeadChat() {
     [agents, workspace],
   )
   const empty = visible.filter(e => e.type === 'user' || e.type === 'message').length === 0
+  // Only the newest plan can still be answered, and only while the lead waits on it.
+  const activePlanId = useMemo(() => {
+    if (!lead?.pending_question?.plan) return null
+    const plans = visible.filter(e => e.type === 'blocker' && e.data?.kind === 'plan')
+    return plans.length ? plans[plans.length - 1].id : null
+  }, [visible, lead?.pending_question?.plan])
 
   const send = useCallback(async (text?: string) => {
     const message = (text ?? draft).trim()
@@ -189,7 +199,7 @@ export default function LeadChat() {
               {scopeLabel}{lead ? ` · ${lead.model}` : ''}
             </div>
           </div>
-          {lead && <StatusPill running={lead.running} />}
+          {lead && <StatusPill running={lead.running} waiting={!!lead.pending_question} />}
           <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
             {!wide && children.length + waiting.length > 0 && (
               <Link to="/agents" style={pillLink}>
@@ -232,6 +242,9 @@ export default function LeadChat() {
               />
             )}
             {visible.map(evt => {
+              if (evt.type === 'blocker' && evt.data?.kind === 'plan' && lead) {
+                return <PlanCard key={evt.id} plan={evt.data.plan as Plan} leadId={lead.id} active={evt.id === activePlanId} />
+              }
               const source = evt.type === 'user' ? (evt.data?.source as string | undefined) : undefined
               if (source && source !== 'user') return <AgentReport key={evt.id} evt={evt} indent={wide} />
               return (
@@ -414,7 +427,10 @@ function EmptyState({ global, onPick }: { global: boolean; onPick: (t: string) =
   )
 }
 
-function StatusPill({ running }: { running: boolean }) {
+function StatusPill({ running, waiting }: { running: boolean; waiting?: boolean }) {
+  if (waiting) {
+    return <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 'var(--r-sm)', background: 'var(--warn-soft)', color: 'var(--warn-ink)' }}>▲ waiting on you</span>
+  }
   return (
     <span style={{
       fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 'var(--r-sm)',

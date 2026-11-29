@@ -91,6 +91,7 @@ def _agent_to_response(session) -> dict:
         pending = {
             "question": pq.get("question", ""),
             "options": pq.get("options"),
+            "plan": pq.get("plan"),
         }
     return {
         "id": session.id,

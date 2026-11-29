@@ -39,6 +39,7 @@ LEAD_ALLOWED_TOOLS = frozenset({
     "log_progress", "add_step", "mark_criterion_met",
     # subagents and the user
     "spawn_agent", "list_agents", "check_agent", "message_agent", "stop_agent", "ask_user",
+    "propose_plan",
 })
 
 _MAX_LINES = 400
@@ -58,11 +59,12 @@ def lead_prompt(project_id: str | None) -> str:
         "- Questions, explanations, looking at code or tasks: answer directly. You can read "
         "files (read_file, list_dir, git_log) and tasks, but you cannot run commands or edit "
         "files yourself.",
-        "- Changes to code or files: plan them first. Propose the plan as a short list of "
-        "tasks (title, what it involves, how we'll know it's done) and get the user's go-ahead "
-        "with ask_user, unless they already told you to just do it. Then spawn_agent once per "
-        "task. Each agent works on its own branch, so agents can't disturb each other or the "
-        "user's checkout.",
+        "- Changes to code or files: plan them first. Call propose_plan with a short list of "
+        "tasks (title, instructions, acceptance criteria) and wait for the user's decision, "
+        "unless they already told you to just do it. 'start': spawn_agent once per approved "
+        "task, with its criteria. 'create_only': create_task for each approved task and start "
+        "nothing. 'changes': revise using their note and propose again. Each agent works on "
+        "its own branch, so agents can't disturb each other or the user's checkout.",
         "- Messages starting [subagent result] are reports from agents you started, not from "
         "the user. Check the work against the task's criteria (check_agent, read_file on its "
         "branch's files), send fixes with message_agent, and tell the user briefly what was "

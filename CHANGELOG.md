@@ -18,6 +18,16 @@ All notable changes to agent-knots are documented here.
   without a flash. The default is still Atelier · Violet, now following
   the system's light or dark setting. This replaces the Accessibility
   section and the light/dark-only toggle's local setting.
+- **Plans get their own approval card in the lead chat.** Before changing
+  code, the lead calls a new tool, `propose_plan(summary, tasks)`, instead
+  of asking in plain text. The chat shows the plan with a box per task,
+  each with what it involves and its criteria. You choose **Start N
+  agents**, **Only create the tasks**, or **Ask for changes** (with a
+  note). The lead gets your decision with the approved tasks and acts on
+  it. The header shows "waiting on you" while it waits. Tested with a
+  local model: it proposed a two-task plan, and "only create" made two
+  draft tasks and started nothing. Tasks the lead creates or spawns
+  record `lead` as their creator.
 - **Several workflows, one per workspace.**
   - A workflow is a named set of board stages and agent roles (Planner,
     Builder, Reviewer). Workflows has a list page and an editor

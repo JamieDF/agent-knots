@@ -30,11 +30,17 @@ function jsonInit(method: string, body?: unknown): RequestInit {
 
 // ── types ───────────────────────────────────────────────────────────────────
 
+/** A plan the lead proposed with propose_plan, waiting on your decision. */
+export interface Plan {
+  summary: string
+  tasks: { title: string; instructions: string; acceptance_criteria: string[] }[]
+}
+
 export interface AgentInfo {
   id: string; name: string; mode: string; task_id: string | null; project_id: string | null
   tokens_used: number; cost_usd: number; running: boolean; error: string
   model: string; started_at: number
-  pending_question: { question: string; options: string[] | null } | null
+  pending_question: { question: string; options: string[] | null; plan?: Plan | null } | null
   branch: string | null; advisory: boolean; role: string
   last_activity: string
   /** The session that spawned this one (a lead's subagent), if any. */

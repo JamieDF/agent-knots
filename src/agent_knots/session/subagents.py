@@ -261,7 +261,7 @@ def make_subagent_tools(session_manager: Any, parent_id: str) -> list[Any]:
             acceptance_criteria=list(acceptance_criteria or []),
             status=TaskStatus.IN_PROGRESS,
             project=project_id or "",
-            created_by=f"agent:{parent.name}",
+            created_by="lead" if parent.role == "lead" else f"agent:{parent.name}",
         ))
 
         try:
