@@ -399,3 +399,23 @@ class TestRecoveryMessage:
         ended = wastebin_store().get_history("s1")[-1]
         assert "branch knots/session-s1 is kept" in ended["message"]
         assert ended["data"]["uncommitted"] is False
+
+
+class TestSavedConversations:
+    def test_binary_content_round_trips(self, home):
+        from agent_knots.session.persist import get_messages
+
+        png = b"\x89PNG\r\n\x1a\n\x00binary"
+        convo = [{"role": "user", "content": [
+            {"text": "what's in this image?"},
+            {"image": {"format": "png", "source": {"bytes": png}}},
+        ]}]
+        rec = SessionRecorder(db_path())
+        rec.record_messages("s1", convo)
+        rec.flush()
+
+        restored = get_messages(db_path(), "s1")
+
+        assert restored == convo
+        assert isinstance(restored[0]["content"][1]["image"]["source"]["bytes"], bytes)
+        rec.close()

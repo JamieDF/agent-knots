@@ -203,10 +203,16 @@ class Session:
     # A subagent posts its result to its parent at the end of each turn,
     # unless the parent is blocking on it (spawn_agent wait=true).
     _report_to_parent: bool = field(default=True, repr=False)
+    # Sends that have been requested but haven't created their turn yet.
+    # Counted as "running" so a message arriving in that gap queues
+    # instead of starting a second turn alongside (send() yields before
+    # it creates the task). _send_lock serializes the sends themselves.
+    _starting: int = field(default=0, repr=False)
+    _send_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
 
     @property
     def running(self) -> bool:
-        return self._task is not None and not self._task.done()
+        return self._starting > 0 or (self._task is not None and not self._task.done())
 
     def subscribe(self) -> asyncio.Queue[Event]:
         """Register a new SSE subscriber, pre-seeded with recent history."""
@@ -275,6 +281,8 @@ class SessionManager:
         # run (session/persist.py) so they survive restarts. persist=False
         # keeps a manager purely in memory.
         self._persist = persist
+        # Held while a branch name is chosen and its worktree created.
+        self._branch_lock = asyncio.Lock()
         # repo path -> session id of the writer that owns HEAD there.
         # git checkout is process-global, so two writer sessions in one
         # repo would fight over the working tree; the second one skips
@@ -401,6 +409,16 @@ class SessionManager:
         # user's own checkout.
         if branch_result.worktree:
             resolved_working_dir = branch_result.worktree
+        elif (
+            not advisory and not branch_result.name and resolved_working_dir
+            and is_repo(Path(resolved_working_dir))
+        ):
+            # Neither a worktree nor a branch of its own: starting anyway
+            # would put a writer straight into the user's checkout.
+            raise RuntimeError(
+                "Couldn't give this agent its own branch "
+                f"({branch_result.skipped_reason}), so it wasn't started in your checkout."
+            )
 
         # Resolved once, synchronously, so any unavailable credential is
         # visible in the system prompt from the agent's first turn
@@ -754,7 +772,9 @@ class SessionManager:
         except Exception:
             pass
 
-    async def send(self, session_id: str, message: str, *, source: str = "user") -> None:
+    async def send(
+        self, session_id: str, message: str, *, source: str = "user", reserved: bool = False,
+    ) -> None:
         """Send a follow-up message to an agent session.
 
         Awaits completion of any in-progress turn before starting a new one.
@@ -767,30 +787,38 @@ class SessionManager:
         if session._agent is None:
             raise RuntimeError("agent not initialised")
 
-        # Wait for previous turn to fully complete.
-        if session._task is not None and not session._task.done():
-            try:
-                await asyncio.wait_for(session._task, timeout=30.0)
-            except (TimeoutError, asyncio.CancelledError):
-                pass
+        # Count this send as busy from now (unless the caller already
+        # reserved it), so deliver() queues anything arriving meanwhile.
+        if not reserved:
+            session._starting += 1
+        try:
+            async with session._send_lock:
+                # Wait for previous turn to fully complete.
+                if session._task is not None and not session._task.done():
+                    try:
+                        await asyncio.wait_for(session._task, timeout=30.0)
+                    except (TimeoutError, asyncio.CancelledError):
+                        pass
 
-        # Yield to let the event loop process the task's final cleanup.
-        await asyncio.sleep(0)
+                # Yield to let the event loop process the task's final cleanup.
+                await asyncio.sleep(0)
 
-        session._broadcast(Event(
-            type=EventType.USER,
-            session_id=session_id,
-            message=message,
-            data=None if source == "user" else {"source": source},
-        ))
+                session._broadcast(Event(
+                    type=EventType.USER,
+                    session_id=session_id,
+                    message=message,
+                    data=None if source == "user" else {"source": source},
+                ))
 
-        # A new turn is a fresh start — drop any error from the previous
-        # turn so the UI's indicator doesn't stay red once work resumes.
-        session._last_error = ""
+                # A new turn is a fresh start — drop any error from the previous
+                # turn so the UI's indicator doesn't stay red once work resumes.
+                session._last_error = ""
 
-        session._task = asyncio.create_task(
-            self._run_agent(session, session._agent, message)
-        )
+                session._task = asyncio.create_task(
+                    self._run_agent(session, session._agent, message)
+                )
+        finally:
+            session._starting -= 1
 
     async def deliver(self, session_id: str, message: str, *, source: str) -> str:
         """Hand a session a message from another agent: start a turn now
@@ -839,11 +867,19 @@ class SessionManager:
         if session.parent_id and session._report_to_parent:
             loop.create_task(self._report_to_parent(session))
         if session._inbox:
-            text = "\n\n".join(m for m, _ in session._inbox)
-            sources = {src for _, src in session._inbox}
-            session._inbox.clear()
-            source = sources.pop() if len(sources) == 1 else "inbox"
-            loop.create_task(self.send(session.id, text, source=source))
+            # One sender at a time: the next run of messages from the same
+            # source becomes the next turn; anything after it waits for
+            # that turn to end. Keeps your messages from being merged into
+            # (and shown as) an agent report, and vice versa.
+            source = session._inbox[0][1]
+            group: list[str] = []
+            while session._inbox and session._inbox[0][1] == source:
+                group.append(session._inbox.pop(0)[0])
+            # Reserve now, synchronously: the send runs as a separate task,
+            # and a message arriving before it starts must queue, not race.
+            session._starting += 1
+            text = "\n\n".join(group)
+            loop.create_task(self.send(session.id, text, source=source, reserved=True))
 
     async def interrupt(self, session_id: str) -> None:
         """Cancel the agent's current turn only.
@@ -1396,6 +1432,18 @@ class SessionManager:
         if not is_repo(repo):
             return BranchResult(skipped_reason="not a git repository")
 
+        # Choosing a name and creating its branch must be one step: two
+        # sessions picking a name at once (two same-titled tasks spawned
+        # together) would otherwise both take knots/<title>.
+        async with self._branch_lock:
+            return await self._ensure_branch_locked(
+                repo, project_id, task, session_id, session_name, prompt,
+            )
+
+    async def _ensure_branch_locked(
+        self, repo: Path, project_id: str | None, task: Any, session_id: str,
+        session_name: str, prompt: str,
+    ) -> BranchResult:
         name = self._branch_name_for(repo, task, session_id, session_name, prompt)
 
         # One writer per branch: a second session on the same task would

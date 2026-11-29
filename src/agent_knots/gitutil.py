@@ -709,8 +709,12 @@ def ensure_worktree(repo: Path, name: str, base: str, dest: Path) -> BranchResul
     try:
         if not is_repo(repo):
             return BranchResult(skipped_reason="not a git repository")
+        # Forget worktrees whose folders were deleted by hand: git keeps
+        # listing them (as "prunable"), and reusing one would start the
+        # agent in a directory that doesn't exist.
+        _run_git(repo, ["worktree", "prune"], timeout=_BRANCH_TIMEOUT)
         existing = worktree_for_branch(repo, name)
-        if existing is not None:
+        if existing is not None and existing.is_dir():
             return BranchResult(name=name, created=False, base=base, worktree=str(existing))
 
         dest = Path(dest)

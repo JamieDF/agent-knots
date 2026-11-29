@@ -25,6 +25,7 @@ whose owning process is gone into an ended wastebin entry with reason
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import queue
@@ -144,7 +145,7 @@ class SessionRecorder:
         if self._closed:
             return
         try:
-            self._queue.put_nowait(_Messages(session_id, json.dumps(messages, default=str)))
+            self._queue.put_nowait(_Messages(session_id, json.dumps(messages, default=_encode)))
             self._ensure_thread()
         except Exception:
             pass
@@ -291,6 +292,24 @@ def get_session_row(db_path: Path, session_id: str) -> dict[str, Any] | None:
     return _row_to_dict(row) if row else None
 
 
+_BYTES_KEY = "__agent_knots_bytes__"
+
+
+def _encode(value: Any) -> Any:
+    """JSON fallback for agent messages. Image and document blocks carry
+    raw bytes; keep them as base64 so a resumed conversation gets bytes
+    back, not the str() of them."""
+    if isinstance(value, (bytes, bytearray)):
+        return {_BYTES_KEY: base64.b64encode(bytes(value)).decode("ascii")}
+    return str(value)
+
+
+def _decode(obj: dict[str, Any]) -> Any:
+    if len(obj) == 1 and _BYTES_KEY in obj:
+        return base64.b64decode(obj[_BYTES_KEY])
+    return obj
+
+
 def get_messages(db_path: Path, session_id: str) -> list[Any] | None:
     """The agent conversation saved for a session, or None."""
     conn = get_connection(db_path)
@@ -300,7 +319,7 @@ def get_messages(db_path: Path, session_id: str) -> list[Any] | None:
     if row is None:
         return None
     try:
-        data = json.loads(row[0])
+        data = json.loads(row[0], object_hook=_decode)
     except Exception:
         return None
     return data if isinstance(data, list) else None

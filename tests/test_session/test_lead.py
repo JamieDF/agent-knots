@@ -302,7 +302,7 @@ class TestLeadMessages:
 
         sent = []
 
-        async def fake_send(session_id, message, *, source="user"):
+        async def fake_send(session_id, message, *, source="user", reserved=False):
             sent.append((message, source))
 
         mgr.send = fake_send

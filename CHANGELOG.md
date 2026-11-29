@@ -247,6 +247,31 @@ All notable changes to agent-knots are documented here.
   poll, instead of a bare "working…"/"idle" word with no content.
 
 ### Fixed
+- **Audit fixes for the session, worktree and lead work above:**
+  - Deleting a session from history (or the retention sweep) no longer
+    removes a worktree that another session of the same task still uses.
+    It checks the branch checked out there now and any other history
+    entry pointing at it; only the last reference removes it.
+  - Two messages reaching an idle agent at the same moment (two subagent
+    reports, or a report and your message) no longer start two turns at
+    once: a send counts as busy from the moment it's requested, sends
+    take a per-session lock, and the end-of-turn flush reserves the
+    session before scheduling.
+  - A writer that can't get its own worktree or branch is refused with a
+    clear reason instead of starting in your checkout; choosing a branch
+    name and creating it is one locked step, so two same-titled tasks
+    get `knots/x` and `knots/x-2`.
+  - A worktree folder deleted by hand is pruned and recreated instead of
+    being reused as a working directory that doesn't exist.
+  - Queued lead messages are delivered one sender at a time (yours never
+    merge into an agent report), and every "queued" bubble a delivery
+    covers is cleared.
+  - Switching workspace drops the previous lead's event stream before
+    the next lead opens.
+  - `spawn_agent`: a slow start is reported as "starting" (it carries
+    on) rather than failed, and a timed-out wait stops polling.
+  - Saved agent conversations keep binary content (images, documents)
+    as base64, so it comes back intact on resume.
 - **Nothing on screen pretends to work any more.** Removed or hidden:
   the dashboard's auto-assign toggle (no scheduler read it), policies
   that weren't enforced (shown with a "not enforced" chip), the spend cap

@@ -292,3 +292,121 @@ class TestStart:
         assert current_branch(git_repo) == "main"
         assert mgr._repo_writers[session.working_dir] == session.id
         await mgr.stop(session.id)
+
+
+class TestSharedWorktreeDeletion:
+    """Audit fix: every session on a task shares its worktree, so deleting
+    one session's history entry must not remove work another still owns."""
+
+    async def _task_sessions(self, mgr, git_repo, n=2):
+        task = task_store().create(Task(id=new_task_id(), title="Shared work"))
+        out = []
+        for i in range(n):
+            r = await mgr._ensure_branch(str(git_repo), None, task.id, f"s{i}", False)
+            s = Session(id=f"s{i}", task_id=task.id, working_dir=r.worktree, branch=r.name,
+                        branch_created=r.created, branch_base="main",
+                        worktree_created=r.worktree_created)
+            mgr._sessions[s.id] = s
+            out.append(s)
+            if i < n - 1:
+                await mgr.stop(s.id)
+        return out
+
+    @pytest.mark.asyncio
+    async def test_deleting_an_old_entry_keeps_a_live_sessions_worktree(
+        self, home, sessions_dir, git_repo,
+    ):
+        from agent_knots.storage import wastebin_store
+
+        mgr = SessionManager(sessions_dir)
+        old, live = await self._task_sessions(mgr, git_repo)
+        wt = Path(live.working_dir)
+        (wt / "unreviewed.txt").write_text("live work\n")
+
+        wastebin_store().delete(old.id, protected_branches={live.branch})
+
+        assert (wt / "unreviewed.txt").read_text() == "live work\n"
+        assert branch_exists(git_repo, live.branch)
+        await mgr.stop(live.id)
+
+    @pytest.mark.asyncio
+    async def test_worktree_goes_only_with_its_last_entry(self, home, sessions_dir, git_repo):
+        from agent_knots.storage import wastebin_store
+
+        mgr = SessionManager(sessions_dir)
+        a, b = await self._task_sessions(mgr, git_repo)
+        wt = Path(b.working_dir)
+        (wt / "unreviewed.txt").write_text("work\n")
+        await mgr.stop(b.id)
+
+        wastebin_store().delete(a.id)
+        assert wt.exists(), "still referenced by b's entry"
+        wastebin_store().delete(b.id)
+        assert not wt.exists()
+        assert not branch_exists(git_repo, b.branch)
+
+
+class TestNeverInTheUsersCheckout:
+    """Audit fix: a writer that can't get its own worktree or branch used
+    to start anyway, in the user's own checkout."""
+
+    @pytest.mark.asyncio
+    async def test_same_titled_tasks_started_together_get_distinct_branches(
+        self, home, sessions_dir, git_repo,
+    ):
+        import asyncio
+
+        a = task_store().create(Task(id=new_task_id(), title="Fix login"))
+        b = task_store().create(Task(id=new_task_id(), title="Fix login"))
+        mgr = SessionManager(sessions_dir)
+
+        ra, rb = await asyncio.gather(
+            mgr._ensure_branch(str(git_repo), None, a.id, "s1", False),
+            mgr._ensure_branch(str(git_repo), None, b.id, "s2", False),
+        )
+
+        assert {ra.name, rb.name} == {"knots/fix-login", "knots/fix-login-2"}
+        assert ra.worktree and rb.worktree and ra.worktree != rb.worktree
+
+    @pytest.mark.asyncio
+    async def test_writer_without_isolation_is_refused(
+        self, home, sessions_dir, git_repo, monkeypatch,
+    ):
+        from agent_knots.gitutil import BranchResult
+        from agent_knots.session import manager as manager_mod
+
+        async def no_worktree(*_a, **_k):
+            return BranchResult(skipped_reason="worktree add failed: disk full")
+
+        async def no_branch(*_a, **_k):
+            return BranchResult(skipped_reason="checkout failed: busy")
+
+        monkeypatch.setattr(manager_mod, "ensure_worktree_async", no_worktree)
+        monkeypatch.setattr(manager_mod, "ensure_session_branch_async", no_branch)
+        mgr = SessionManager(sessions_dir)
+
+        with pytest.raises(RuntimeError, match="wasn't started in your checkout"):
+            await mgr.start(
+                model="fake/model", api_key="k", base_url="http://fake",
+                working_dir=str(git_repo), runtime_override="inprocess",
+            )
+        assert mgr.active == []
+        assert current_branch(git_repo) == "main"
+
+
+class TestDeletedWorktreeFolder:
+    @pytest.mark.asyncio
+    async def test_a_hand_deleted_worktree_is_recreated(self, home, sessions_dir, git_repo):
+        import shutil
+
+        task = task_store().create(Task(id=new_task_id(), title="Come back later"))
+        mgr = SessionManager(sessions_dir)
+        first = await mgr._ensure_branch(str(git_repo), None, task.id, "s1", False)
+        shutil.rmtree(first.worktree)  # the user cleared ~/.agent-knots/worktrees
+
+        again = await mgr._ensure_branch(str(git_repo), None, task.id, "s2", False)
+
+        assert again.skipped_reason is None
+        assert again.name == first.name
+        assert Path(again.worktree).is_dir()
+        assert current_branch(Path(again.worktree)) == first.name

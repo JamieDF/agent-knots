@@ -26,6 +26,7 @@ fan-out bounded and the tree readable.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import time
 from pathlib import Path
 from typing import Any
@@ -173,8 +174,18 @@ def make_subagent_tools(session_manager: Any, parent_id: str) -> list[Any]:
     """
     loop = asyncio.get_running_loop()
 
-    def _run(coro: Any, timeout: float = _START_TIMEOUT) -> Any:
-        return asyncio.run_coroutine_threadsafe(coro, loop).result(timeout)
+    def _run(
+        coro: Any, timeout: float = _START_TIMEOUT, *, cancel_on_timeout: bool = True,
+    ) -> Any:
+        fut = asyncio.run_coroutine_threadsafe(coro, loop)
+        try:
+            return fut.result(timeout)
+        except concurrent.futures.TimeoutError:
+            # Otherwise the coroutine keeps running on the loop after the
+            # tool has given up on it (e.g. a wait loop polling forever).
+            if cancel_on_timeout:
+                fut.cancel()
+            raise
 
     def _child(agent_id: str) -> Any:
         child = session_manager.get(agent_id)
@@ -245,6 +256,8 @@ def make_subagent_tools(session_manager: Any, parent_id: str) -> list[Any]:
         ))
 
         try:
+            # Not cancelled on timeout: a half-finished start could leave a
+            # worktree or session behind. It carries on and registers.
             child = _run(session_manager.start(
                 mode="agent",
                 task_id=task.id,
@@ -254,7 +267,16 @@ def make_subagent_tools(session_manager: Any, parent_id: str) -> list[Any]:
                 # task); without one, share the parent's folder.
                 working_dir=None if project_id else parent.working_dir,
                 parent_id=parent_id,
-            ))
+            ), cancel_on_timeout=False)
+        except concurrent.futures.TimeoutError:
+            return {
+                "status": "starting",
+                "task_id": task.id,
+                "message": (
+                    "It's taking a while to start (setting up its branch). It will show up "
+                    "in list_agents and report back as usual. Don't spawn it again."
+                ),
+            }
         except Exception as exc:
             return {"error": f"could not start the agent: {exc}", "task_id": task.id}
 
@@ -286,7 +308,7 @@ def make_subagent_tools(session_manager: Any, parent_id: str) -> list[Any]:
         # posted into the conversation afterwards.
         child._report_to_parent = False
         try:
-            _run(_wait_for_turn(child), timeout=max(wait_minutes, 0.1) * 60)
+            _run(_wait_for_turn(child), timeout=max(wait_minutes, 0.01) * 60)
         except Exception:
             child._report_to_parent = True
             info["status"] = "still running"

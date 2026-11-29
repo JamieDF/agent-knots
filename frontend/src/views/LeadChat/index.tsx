@@ -48,6 +48,7 @@ export default function LeadChat() {
   const [confirmReset, setConfirmReset] = useState(false)
   const [wide, setWide] = useState(() => window.innerWidth >= RAIL_BREAKPOINT)
   const counterRef = useRef(0)
+  const leadIdRef = useRef<string | null>(null)
   const pendingIdRef = useRef(0)
   const endRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -61,6 +62,10 @@ export default function LeadChat() {
   // Open (or resume, or start) the lead for this scope.
   const open = useCallback(async () => {
     setPhase('loading')
+    // Drop the previous lead first: that closes its event stream, so
+    // nothing it streams while the new one opens lands in this view.
+    leadIdRef.current = null
+    setLead(null)
     setEvents([])
     setPending([])
     counterRef.current = 0
@@ -68,6 +73,7 @@ export default function LeadChat() {
       const s = await fetchSettings()
       if (!s.configured) { setPhase('setup'); return }
       const res = await openLead(workspace)
+      leadIdRef.current = res.lead.id
       setLead(res.lead)
       setResumed(res.status === 'resumed')
       setPhase('ready')
@@ -83,14 +89,15 @@ export default function LeadChat() {
   useEffect(() => {
     if (!lead) return
     const es = subscribeToAgent(lead.id, (evt: SSEEvent) => {
+      // Belt and braces: only the lead on screen may add to this view.
+      if (evt.session_id !== leadIdRef.current) return
       counterRef.current += 1
       setEvents(prev => reduceEvent(prev, evt, counterRef.current))
       if (evt.type === 'user' && !evt.data?.source) {
-        // A queued message of ours just reached the lead.
-        setPending(prev => {
-          const i = prev.findIndex(p => evt.message.includes(p.text))
-          return i === -1 ? prev : prev.filter((_, j) => j !== i)
-        })
+        // Queued messages of ours just reached the lead. Several queued
+        // ones arrive together as one message, so clear every one it
+        // contains, not just the first.
+        setPending(prev => prev.filter(p => !evt.message.includes(p.text)))
       }
     })
     return () => es.close()

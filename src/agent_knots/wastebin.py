@@ -33,6 +33,7 @@ from typing import Any
 
 from agent_knots.config import wastebin_dir
 from agent_knots.gitutil import (
+    current_branch,
     delete_branch_force,
     is_linked_worktree,
     is_repo,
@@ -241,15 +242,23 @@ class WastebinStore:
             raise ValueError(f"wastebin entry {session_id!r} not found")
 
         if entry.working_dir and is_linked_worktree(Path(entry.working_dir)):
-            # The session's own worktree: remove it, and its branch unless
-            # something still being kept points at that branch.
-            keep_branch = not entry.branch or entry.branch in protected_branches
-            try:
-                remove_worktree_force(
-                    Path(entry.working_dir), None if keep_branch else entry.branch,
-                )
-            except Exception:
-                pass
+            # A task's sessions all share one worktree, so another entry
+            # (or a live session, via protected_branches) may still own
+            # this one and the unreviewed work in it. Only the last
+            # reference removes it, and its branch with it.
+            # The branch checked out there *now*: an older entry may have
+            # recorded none (its empty branch was deleted at stop) while a
+            # later session recreated it in the same folder.
+            live_branch = current_branch(Path(entry.working_dir))
+            in_use = (
+                bool(protected_branches & {entry.branch, live_branch} - {None})
+                or self._others_using(entry.session_id, entry.working_dir)
+            )
+            if not in_use:
+                try:
+                    remove_worktree_force(Path(entry.working_dir), live_branch or entry.branch)
+                except Exception:
+                    pass
         elif entry.branch and entry.branch not in protected_branches and entry.working_dir:
             try:
                 repo = Path(entry.working_dir)
@@ -276,6 +285,17 @@ class WastebinStore:
             delete_session(self._db_path, session_id)
         except Exception:
             pass
+
+    def _others_using(self, session_id: str, working_dir: str) -> bool:
+        """Does any other entry point at this working directory?"""
+        rows = self._conn.execute(
+            "SELECT data FROM wastebin WHERE session_id != ?", (session_id,),
+        ).fetchall()
+        for (raw,) in rows:
+            other = self._load_json(raw)
+            if other is not None and other.working_dir == working_dir:
+                return True
+        return False
 
     def _load_json(self, raw: str) -> WastebinEntry | None:
         try:

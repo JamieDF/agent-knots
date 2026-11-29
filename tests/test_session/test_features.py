@@ -248,7 +248,7 @@ class TestReportingBack:
 
         sent: list[tuple[str, str, str]] = []
 
-        async def fake_send(session_id, message, *, source="user"):
+        async def fake_send(session_id, message, *, source="user", reserved=False):
             sent.append((session_id, message, source))
 
         monkeypatch.setattr(mgr, "send", fake_send)
@@ -282,7 +282,7 @@ class TestReportingBack:
 
         sent = []
 
-        async def fake_send(session_id, message, *, source="user"):
+        async def fake_send(session_id, message, *, source="user", reserved=False):
             sent.append((message, source))
 
         monkeypatch.setattr(mgr, "send", fake_send)
@@ -358,3 +358,138 @@ class TestResultHelpers:
         r = build_result(s)
         assert r["files_changed"] == ["new.txt"]
         assert r["lines_added"] == 2
+
+
+class TestNoOverlappingTurns:
+    """Audit fix: two messages reaching an idle session at the same moment
+    used to both start a turn (send() yields before creating the task)."""
+
+    @pytest.mark.asyncio
+    async def test_simultaneous_deliveries_start_one_turn_and_queue_the_other(
+        self, home, sessions_dir, monkeypatch,
+    ):
+        mgr = SessionManager(sessions_dir)
+        session = await _parent(mgr)
+        turns = []
+
+        async def fake_run(sess, agent, message):
+            turns.append(message)
+            await asyncio.sleep(0.05)
+
+        monkeypatch.setattr(mgr, "_run_agent", fake_run)
+        results = await asyncio.gather(
+            mgr.deliver(session.id, "report A", source="subagent"),
+            mgr.deliver(session.id, "report B", source="subagent"),
+        )
+
+        assert sorted(results) == ["queued", "sent"]
+        await asyncio.sleep(0.01)
+        assert turns == ["report A"] or turns == ["report B"]
+        assert [m for m, _ in session._inbox] in (["report A"], ["report B"])
+        await _stop_all(mgr)
+
+    @pytest.mark.asyncio
+    async def test_a_message_during_the_inbox_flush_queues(self, home, sessions_dir, monkeypatch):
+        mgr = SessionManager(sessions_dir)
+        session = await _parent(mgr)
+        turns = []
+
+        async def fake_run(sess, agent, message):
+            turns.append(message)
+            await asyncio.sleep(0.05)
+
+        monkeypatch.setattr(mgr, "_run_agent", fake_run)
+        session._inbox.append(("queued earlier", "user"))
+        mgr._after_turn(session)  # schedules the flush, doesn't run it yet
+
+        status = await mgr.deliver(session.id, "arrived during flush", source="subagent")
+
+        assert status == "queued"
+        await asyncio.sleep(0.01)
+        assert turns == ["queued earlier"]
+        await _stop_all(mgr)
+
+    @pytest.mark.asyncio
+    async def test_inbox_flushes_one_sender_at_a_time(self, home, sessions_dir, monkeypatch):
+        mgr = SessionManager(sessions_dir)
+        session = await _parent(mgr)
+        sent = []
+
+        async def fake_send(session_id, message, *, source="user", reserved=False):
+            sent.append((message, source))
+            if reserved:
+                session._starting -= 1
+
+        monkeypatch.setattr(mgr, "send", fake_send)
+        session._inbox[:] = [("u1", "user"), ("u2", "user"), ("r1", "subagent")]
+
+        mgr._after_turn(session)
+        await asyncio.sleep(0.01)
+        assert sent == [("u1\n\nu2", "user")]
+        assert session._inbox == [("r1", "subagent")]
+
+        mgr._after_turn(session)
+        await asyncio.sleep(0.01)
+        assert sent[-1] == ("r1", "subagent")
+        await _stop_all(mgr)
+
+
+class TestSpawnTimeouts:
+    """Audit fix: timeouts used to leave work running unseen."""
+
+    @pytest.mark.asyncio
+    async def test_a_slow_start_is_reported_as_starting_not_failed(
+        self, home, sessions_dir, monkeypatch,
+    ):
+        from agent_knots.session import subagents
+
+        mgr = SessionManager(sessions_dir)
+        parent = await _parent(mgr)
+        spawn = _tools(mgr, parent.id)["spawn_agent"]
+        monkeypatch.setattr(subagents, "_START_TIMEOUT", 0.2)
+        real_start = mgr.start
+
+        async def slow_start(**kw):
+            await asyncio.sleep(0.6)
+            return await real_start(**kw)
+
+        monkeypatch.setattr(mgr, "start", slow_start)
+        # _START_TIMEOUT is read when the tools are made.
+        spawn = _tools(mgr, parent.id)["spawn_agent"]
+
+        info = await asyncio.to_thread(spawn, title="Slow", instructions="i")
+
+        assert info["status"] == "starting" and "error" not in info
+        for _ in range(50):
+            if any(s.parent_id == parent.id for s in mgr.active):
+                break
+            await asyncio.sleep(0.05)
+        assert any(s.parent_id == parent.id for s in mgr.active), "the start carried on"
+        await _stop_all(mgr)
+
+    @pytest.mark.asyncio
+    async def test_a_timed_out_wait_stops_waiting(self, home, sessions_dir, monkeypatch):
+        from agent_knots.session import subagents
+
+        cancelled = asyncio.Event()
+
+        async def never_finishes(child):
+            try:
+                await asyncio.sleep(3600)
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+        monkeypatch.setattr(subagents, "_wait_for_turn", never_finishes)
+        mgr = SessionManager(sessions_dir)
+        parent = await _parent(mgr)
+        spawn = _tools(mgr, parent.id)["spawn_agent"]
+
+        info = await asyncio.to_thread(
+            spawn, title="Long", instructions="i", wait=True, wait_minutes=0.005,
+        )
+
+        assert info["status"] == "still running"
+        await asyncio.wait_for(cancelled.wait(), 2)
+        assert mgr.get(info["agent_id"])._report_to_parent is True
+        await _stop_all(mgr)
