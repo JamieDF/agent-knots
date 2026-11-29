@@ -1094,6 +1094,17 @@ class SessionManager:
                                        'force_stop', 'force_stop_reason')):
             return None
 
+        # Reasoning sent the standard way (OpenAI-compatible
+        # `reasoning_content`, e.g. Qwen on llama.cpp): Strands surfaces it
+        # as its own stream event rather than <think> tags in the text.
+        # Dropping it meant a local model could think for 40s with nothing
+        # on screen.
+        if chunk.get('reasoning') and isinstance(chunk.get('reasoningText'), str):
+            text = chunk['reasoningText']
+            if not text:
+                return None
+            return Event(type=EventType.THINKING, session_id=session_id, message=text, timestamp=now)
+
         # Text delta from content block — skip these, we use data+delta instead.
         # But tool use events also come through 'event' — handle those.
         if 'event' in chunk:

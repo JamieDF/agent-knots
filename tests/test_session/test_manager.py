@@ -1282,3 +1282,22 @@ class TestAgentToolTriggeredLifecycle:
         assert result["status"] == "blocked"
         result2 = _log_progress_impl(task.id, "did a thing", status="in_progress")
         assert result2["status"] == "in_progress"
+
+
+class TestReasoningEvents:
+    """Models that send reasoning in a separate field (Qwen via llama.cpp's
+    `reasoning_content`) reach us as Strands reasoning events; they used to
+    be dropped, so nothing showed while the model thought."""
+
+    def test_reasoning_chunk_becomes_a_thinking_event(self):
+        from agent_knots.events import EventType
+
+        chunk = {"reasoningText": "Let me look at color.ts first.", "delta": {}, "reasoning": True}
+        evt = SessionManager._chunk_to_event("s1", chunk, {})
+        assert evt is not None
+        assert evt.type == EventType.THINKING
+        assert evt.message == "Let me look at color.ts first."
+
+    def test_empty_reasoning_chunk_is_ignored(self):
+        chunk = {"reasoningText": "", "delta": {}, "reasoning": True}
+        assert SessionManager._chunk_to_event("s1", chunk, {}) is None

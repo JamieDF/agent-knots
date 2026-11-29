@@ -247,6 +247,12 @@ All notable changes to agent-knots are documented here.
   poll, instead of a bare "working…"/"idle" word with no content.
 
 ### Fixed
+- **A local model's thinking shows up.** Models that send their reasoning
+  in a separate `reasoning_content` field (Qwen on llama.cpp, among
+  others) reach agent-knots as Strands reasoning events, which were
+  dropped: the agent could think for 40 seconds with nothing on screen.
+  They now appear as the usual collapsible "thinking" line. Found running
+  against a real local model.
 - **Audit fixes for the session, worktree and lead work above:**
   - Deleting a session from history (or the retention sweep) no longer
     removes a worktree that another session of the same task still uses.
