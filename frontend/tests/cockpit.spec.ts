@@ -992,12 +992,11 @@ test.describe('advisory agents', () => {
       const afterReview = await (await page.request.get(`${BASE}/api/tasks/${task.id}`)).json()
       expect(afterReview.assigned_to).toBe(writer.id)
 
-      // The Task Detail screen renders one block per session, labelled
-      // by the agent's human-readable name — the advisory one prefixed
-      // with a shield + its role.
+      // The task page lists every agent on the task under "Agents on
+      // this task": the writer, and the reviewer marked read-only.
       await page.goto(`${BASE}/tasks/${task.id}`)
       await expect(page.locator(`text=${writer.name}`).first()).toBeVisible({ timeout: 5000 })
-      await expect(page.getByText(/🛡 .+ · reviewer/)).toBeVisible()
+      await expect(page.getByText(/reviewer · read-only/)).toBeVisible()
       await expect(page.locator(`text=${writer.branch}`).first()).toBeVisible()
 
       for (const a of agents) {
@@ -2219,7 +2218,8 @@ test.describe('kanban drag and drop', () => {
     const taskId = (await createRes.json()).id
 
     try {
-      await page.goto(`${BASE}/tasks`)
+      // The list is the default Tasks view; drag and drop is the board's.
+      await page.goto(`${BASE}/tasks?view=board`)
       await page.waitForTimeout(600)
 
       const card = page.locator('text=Drag drop E2E')

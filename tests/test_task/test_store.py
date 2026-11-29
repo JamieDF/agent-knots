@@ -448,3 +448,36 @@ class TestTaskModel:
     def test_all_criteria_met_true_when_all_marked(self):
         task = Task(id="t1", title="Test", acceptance_criteria=["a", "b"], criteria_met=["a", "b"])
         assert task.all_criteria_met()
+
+
+def test_an_update_racing_a_delete_does_not_resurrect_the_task(tmp_path, monkeypatch):
+    """Every update reads the task, then saves it. A delete in between
+    used to be undone by the save (an upsert): a task deleted while its
+    agent logged progress came back."""
+    from agent_knots.storage import reset_stores, task_store
+    from agent_knots.task.models import ProgressEntry, Task
+
+    monkeypatch.setenv("AGENT_KNOTS_HOME", str(tmp_path))
+    reset_stores()
+    store = task_store()
+    store.create(Task(id="T-1", title="doomed"))
+    stale = store.get("T-1")
+    real_get = store.get
+
+    raced = []
+
+    def get_then_lose_the_race(task_id):
+        got = real_get(task_id)
+        if not raced:
+            raced.append(task_id)
+            store.delete(task_id)  # the user deletes it right after the read
+        return got
+
+    monkeypatch.setattr(store, "get", get_then_lose_the_race)
+    with pytest.raises(ValueError, match="not found"):
+        store.log_progress("T-1", ProgressEntry(entry="still working"))
+    monkeypatch.setattr(store, "get", real_get)
+    assert store.get("T-1") is None
+    with pytest.raises(ValueError):
+        store.update(stale)
+    assert store.get("T-1") is None

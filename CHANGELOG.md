@@ -329,6 +329,10 @@ All notable changes to agent-knots are documented here.
   poll, instead of a bare "working…"/"idle" word with no content.
 
 ### Fixed
+- **A deleted task could come back.** Every task update reads the task,
+  then saves it, and the save was an upsert. A delete in between (say,
+  you delete a task while its agent logs progress) was undone by the
+  save. Updates now only update, and fail if the task is gone.
 - **A local model's thinking shows up.** Models that send their reasoning
   in a separate `reasoning_content` field (Qwen on llama.cpp, among
   others) reach agent-knots as Strands reasoning events, which were
