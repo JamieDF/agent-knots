@@ -489,7 +489,7 @@ test.describe('task UI', () => {
     await page.getByLabel('Title').fill('Dialog test task')
     await page.getByRole('radio', { name: 'High' }).click()
     await page.locator('button:has-text("＋ Add criterion")').click()
-    await page.getByLabel('Criterion 1').fill('It works')
+    await page.getByLabel('Criterion 1', { exact: true }).fill('It works')
     await page.locator('button:has-text("Save as draft")').click()
     await page.waitForTimeout(1000)
 
@@ -1131,7 +1131,7 @@ test.describe('task modal editing', () => {
 
     await page.getByLabel('Title').fill('Updated via modal')
     await page.getByRole('radio', { name: 'Urgent' }).click()
-    await page.getByLabel('Criterion 1').fill('New wording')
+    await page.getByLabel('Criterion 1', { exact: true }).fill('New wording')
     await expect(page.locator('text=was met · editing it un-marks it')).toBeVisible()
     await expect(page.locator('.save-bar')).toContainText('1 met criterion goes back to unmet')
     await page.locator('button:has-text("Save changes")').click()
@@ -2355,7 +2355,8 @@ test.describe('task to agent thread lifecycle', () => {
 
       await page.goto(`${BASE}/tasks/${task.id}`)
       await page.waitForTimeout(600)
-      await page.click('button:has-text("Open thread")')
+      // ...and so must the agent's row under "Agents on this task".
+      await page.locator('.task-side a[href^="/agent/"]').first().click()
       await page.waitForTimeout(400)
       expect(page.url()).toBe(threadUrl)
     } finally {
@@ -2436,14 +2437,14 @@ test.describe('task to agent thread lifecycle', () => {
       await page.goto(`${BASE}/tasks/${task.id}`)
       await page.waitForTimeout(600)
 
-      await page.click('button:has-text("Run review now")')
+      await page.click('button:has-text("Check now")')
       await page.waitForTimeout(400)
       await expect(page.locator('text=done was refused')).toBeVisible()
 
       await page.request.post(`${BASE}/api/tasks/${task.id}/criteria/toggle`, { data: { criterion: 'Must pass tests', met: true } })
       await page.reload()
       await page.waitForTimeout(500)
-      await page.click('button:has-text("Run review now")')
+      await page.click('button:has-text("Check now")')
       await page.waitForTimeout(500)
 
       const final = await (await page.request.get(`${BASE}/api/tasks/${task.id}`)).json()
