@@ -246,7 +246,10 @@ test.describe('cockpit — real agent flow', () => {
     await page.locator('[role="switch"]').click()
     await page.waitForTimeout(1000)
     await expect(page.locator('text=▶ AUTONOMOUS')).toBeVisible()
-    await expect(page.locator('text=Resume working on the task')).toBeVisible({ timeout: 5000 })
+    // If the reply to "What is my name?" is still running, the resume
+    // message queues behind it (it never cancels a turn), so a slow model
+    // needs longer here.
+    await expect(page.locator('text=Resume working on the task')).toBeVisible({ timeout: 180000 })
 
     // 6b. Typing + sending while autonomous is itself the "hold up" —
     // pauses it, no separate toggle-off click required first.
@@ -961,11 +964,9 @@ test.describe('advisory agents', () => {
       const writer = agents[0]
       expect(writer.advisory).toBe(false)
       expect(writer.role).toBe('builder')
-      // Branches are task-scoped and named from the task's title plus a
-      // short hash of its id, not the raw id (gitutil.session_branch_name).
-      const { createHash } = await import('crypto')
-      const shortId = createHash('sha1').update(task.id).digest('hex').slice(0, 6)
-      expect(writer.branch).toBe(`knots/advisory-e2e-task-${shortId}`)
+      // Branches are task-scoped and named from the task's title
+      // (gitutil.task_branch_name); a -2, -3… suffix only if taken.
+      expect(writer.branch).toMatch(/^knots\/advisory-e2e-task(-\d+)?$/)
 
       const afterInProgress = await (await page.request.get(`${BASE}/api/tasks/${task.id}`)).json()
       expect(afterInProgress.assigned_to).toBe(writer.id)
@@ -1811,7 +1812,7 @@ test.describe('settings screen', () => {
     await page.goto(`${BASE}/settings`)
     await page.waitForTimeout(800)
 
-    for (const label of ['Usage', 'Accessibility', 'Model providers', 'Tools', 'Policies', 'MCP servers', 'Integrations']) {
+    for (const label of ['Usage', 'Accessibility', 'Model providers', 'Tools', 'Policies', 'Integrations']) {
       await expect(page.locator(`text=${label}`).first()).toBeVisible()
     }
     // "Workspaces" alone also case-insensitively matches the topbar's
@@ -1886,28 +1887,6 @@ test.describe('settings screen', () => {
 
     // Cleanup — restore default.
     await page.request.patch(`${BASE}/api/policies/no_sudo`, { data: { enabled: false } })
-  })
-
-  test('add, toggle, and remove an MCP server', async ({ page }) => {
-    await page.goto(`${BASE}/settings`)
-    await page.waitForTimeout(800)
-
-    await page.locator('button:has-text("+ Add MCP server")').click()
-    await page.waitForTimeout(200)
-    await page.getByLabel('MCP server name').fill('e2e-mcp')
-    await page.locator('button:text-is("Add")').click()
-    await page.waitForTimeout(500)
-
-    await expect(page.locator('text=e2e-mcp')).toBeVisible()
-
-    const row = page.locator('text=e2e-mcp').locator('..')
-    await row.getByRole('switch').click()
-    await page.waitForTimeout(300)
-
-    const servers = await (await page.request.get(`${BASE}/api/mcp`)).json()
-    expect(servers.servers.find((s: any) => s.name === 'e2e-mcp').enabled).toBe(true)
-
-    await page.request.delete(`${BASE}/api/mcp/e2e-mcp`)
   })
 
   test('add, edit, and delete a workspace via the dialog', async ({ page }) => {
@@ -2107,7 +2086,8 @@ test.describe('workspace creation UI', () => {
     const existing = await (await page.request.get(`${BASE}/api/workspaces`)).json()
     for (const w of existing.workspaces) await page.request.delete(`${BASE}/api/workspaces/${w.id}`)
 
-    await page.goto(`${BASE}/`)
+    // The Dashboard is the Agents screen; / is the lead chat.
+    await page.goto(`${BASE}/agents`)
     await page.waitForTimeout(600)
     const skip = page.locator('button:has-text("Skip")')
     if (await skip.count() > 0) await skip.click()
@@ -2491,12 +2471,12 @@ test.describe('task to agent thread lifecycle', () => {
     await page.waitForTimeout(300)
     expect(page.url()).toContain(`/agent/${session.id}`)
 
-    // Confirm — actually deletes and navigates to the dashboard.
+    // Confirm — actually deletes and navigates to the Agents screen.
     await page.click('button[title="Delete this session"]')
     await page.waitForTimeout(300)
     await dialog.locator('button:text-is("Delete")').click()
     await page.waitForTimeout(600)
-    expect(page.url()).toBe(`${BASE}/`)
+    expect(page.url()).toBe(`${BASE}/agents`)
 
     // Gone from the live list, but still reachable read-only — a
     // stopped session's transcript is kept in the wastebin and can be

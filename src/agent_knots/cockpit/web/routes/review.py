@@ -321,7 +321,7 @@ def create_router(session_manager: Any) -> APIRouter:
 
         if session is not None:
             await session_manager.set_mode(session.id, "agent")
-            await session_manager.send(session.id, message)
+            await session_manager.deliver(session.id, message, source="user")
             resumed_session_id = session.id
         else:
             resumed = await session_manager.start(

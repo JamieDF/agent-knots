@@ -450,9 +450,12 @@ def create_router(session_manager: SessionManager, auth: Auth) -> APIRouter:
 
     @router.post("/api/agent/{agent_id}/send")
     async def agent_send(agent_id: str, message: str = Form(...)):
-        """Send a message to an agent."""
-        await session_manager.send(agent_id, message)
-        return {"status": "ok"}
+        """Send a message to an agent: now if it's idle, otherwise queued
+        for when its current turn ends ("sent" / "queued")."""
+        status = await session_manager.deliver(agent_id, message, source="user")
+        if status == "gone":
+            raise HTTPException(status_code=404, detail="Agent not found")
+        return {"status": "ok", "delivery": status}
 
     @router.post("/api/agent/{agent_id}/interrupt")
     @raises_as(404)

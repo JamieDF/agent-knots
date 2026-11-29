@@ -386,6 +386,36 @@ class TestResultHelpers:
         assert build_result(s)["final_message"] == "All done."
 
 
+class TestSendNeverCancelsABusyTurn:
+    """Real-model finding: send() waited for a running turn with
+    wait_for(timeout=30), which cancels on timeout, so a message to an
+    agent busy for >30s killed its work."""
+
+    @pytest.mark.asyncio
+    async def test_send_to_a_busy_agent_lets_its_turn_finish(self, home, sessions_dir, monkeypatch):
+        mgr = SessionManager(sessions_dir)
+        session = await _parent(mgr)
+        finished, started = [], []
+
+        async def fake_run(sess, agent, message):
+            started.append(message)
+            await asyncio.sleep(0.3)  # a "slow" turn
+            finished.append(message)
+
+        monkeypatch.setattr(mgr, "_run_agent", fake_run)
+        # Compress time: any timeout on waiting is far shorter than the turn.
+        real_wait_for = asyncio.wait_for
+        monkeypatch.setattr(asyncio, "wait_for", lambda aw, timeout=None: real_wait_for(aw, 0.05))
+
+        await mgr.send(session.id, "long job")
+        await mgr.send(session.id, "follow-up")
+        await asyncio.wait([session._task])
+
+        assert started == ["long job", "follow-up"]
+        assert finished == ["long job", "follow-up"]
+        await _stop_all(mgr)
+
+
 class TestNoOverlappingTurns:
     """Audit fix: two messages reaching an idle session at the same moment
     used to both start a turn (send() yields before creating the task)."""

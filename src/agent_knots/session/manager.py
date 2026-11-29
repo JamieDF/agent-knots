@@ -793,12 +793,13 @@ class SessionManager:
             session._starting += 1
         try:
             async with session._send_lock:
-                # Wait for previous turn to fully complete.
+                # Wait for the previous turn to finish. Never cancel it:
+                # this used wait_for(timeout=30), which cancels on timeout,
+                # so a message to an agent busy for more than 30s (any slow
+                # local model) silently killed its turn. Callers that
+                # shouldn't block use deliver(), which queues instead.
                 if session._task is not None and not session._task.done():
-                    try:
-                        await asyncio.wait_for(session._task, timeout=30.0)
-                    except (TimeoutError, asyncio.CancelledError):
-                        pass
+                    await asyncio.wait([session._task])
 
                 # Yield to let the event loop process the task's final cleanup.
                 await asyncio.sleep(0)
@@ -957,10 +958,11 @@ class SessionManager:
         if on:
             await self.set_mode(session_id, "agent")
             if session.task_id:
-                await self.send(
+                await self.deliver(
                     session_id,
                     "Resume working on the task — pick up where you left "
                     "off, taking into account anything discussed above.",
+                    source="user",
                 )
         else:
             await self.interrupt(session_id)
