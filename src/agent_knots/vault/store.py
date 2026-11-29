@@ -24,7 +24,6 @@ from typing import Any
 
 from agent_knots.vault import crypto
 
-
 # ── data types ───────────────────────────────────────────────────────────────
 
 

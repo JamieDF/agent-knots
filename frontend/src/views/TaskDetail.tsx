@@ -379,7 +379,6 @@ function TaskDetail() {
               <Row l="Mode" v={a.mode} />
               {a.branch && <Row l="Branch" v={a.branch} mono />}
               <Row l="Tokens" v={a.tokens_used.toLocaleString()} />
-              <Row l="Cost" v={`$${a.cost_usd.toFixed(3)}`} />
               <button
                 onClick={() => navigate(`/agent/${a.id}`)}
                 style={{ marginTop: 6, fontSize: 11.5, fontWeight: 600, color: 'var(--acc)' }}

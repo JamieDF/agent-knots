@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Routes, Route, Navigate, useParams } from 'react-router-dom'
 import App from './App'
 import Dashboard from './views/Dashboard'
+import LeadChat from './views/LeadChat'
 import AgentThread from './views/AgentThread'
 import Tasks from './views/Tasks'
 import TaskDetail from './views/TaskDetail'
@@ -28,7 +29,10 @@ createRoot(document.getElementById('root')!).render(
     <BrowserRouter>
       <Routes>
         <Route element={<App />}>
-          <Route index element={<Dashboard />} />
+          {/* Conversation-first: the lead is home. The old Dashboard
+              (workspace overview + live agents) is the Agents screen. */}
+          <Route index element={<LeadChat />} />
+          <Route path="agents" element={<Dashboard />} />
           <Route path="agent/:id" element={<AgentThreadRoute />} />
           {/* /board merged into the Tasks screen's Board tab —
               redirect so old bookmarks/links still land somewhere real. */}

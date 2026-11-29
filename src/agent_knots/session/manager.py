@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -19,12 +20,22 @@ from typing import Any
 from agent_knots.events import Event, EventType, ToolCall, ToolResult
 from agent_knots.gitutil import (
     BranchResult,
+    adhoc_branch_name,
     branch_exists,
     current_branch,
     delete_branch_if_empty_async,
     ensure_session_branch_async,
+    ensure_worktree_async,
+    is_dirty,
+    is_linked_worktree,
     is_repo,
+    remove_worktree_if_empty_async,
     session_branch_name,
+    task_branch,
+    task_branch_name,
+    unique_branch_name,
+    worktree_for_branch,
+    worktree_path,
 )
 from agent_knots.vault.store import VaultStore
 
@@ -116,6 +127,9 @@ class Session:
     branch: str | None = None
     branch_created: bool = False
     branch_base: str = ""
+    # True when start() made this session's git worktree (working_dir).
+    # Teardown only ever removes worktrees it created, and only if empty.
+    worktree_created: bool = False
     # Advisory sessions are read-only observers sharing another session's
     # working tree (a reviewer role on the same task). They never create
     # or switch branches — the writer owns HEAD — and never take over the
@@ -129,6 +143,8 @@ class Session:
     # Key of the Role (Workflows screen) that auto-fired this session,
     # if any — "" for a manually-started session. Display-only.
     role: str = ""
+    # The session that spawned this one (delegation), if any.
+    parent_id: str | None = None
 
     # Internal — not serialised. Multiple SSE subscribers (e.g. two browser
     # tabs open on the same agent) each get their own queue rather than
@@ -177,10 +193,26 @@ class Session:
     # (but still alive) session. Cleared at the start of the next turn — a
     # successful send() is a fresh start, not a continuation of the error.
     _last_error: str = field(default="", repr=False)
+    # Called with every broadcast event so it can be persisted (see
+    # session/persist.py). Set by SessionManager; None in bare tests.
+    _on_event: Callable[[Event], None] | None = field(default=None, repr=False)
+    # Messages that arrived while a turn was running (a subagent's
+    # result, a parent's instructions). Delivered as the next turn when
+    # the current one ends, so a session never runs two turns at once.
+    _inbox: list[tuple[str, str]] = field(default_factory=list, repr=False)  # (message, source)
+    # A subagent posts its result to its parent at the end of each turn,
+    # unless the parent is blocking on it (spawn_agent wait=true).
+    _report_to_parent: bool = field(default=True, repr=False)
+    # Sends that have been requested but haven't created their turn yet.
+    # Counted as "running" so a message arriving in that gap queues
+    # instead of starting a second turn alongside (send() yields before
+    # it creates the task). _send_lock serializes the sends themselves.
+    _starting: int = field(default=0, repr=False)
+    _send_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
 
     @property
     def running(self) -> bool:
-        return self._task is not None and not self._task.done()
+        return self._starting > 0 or (self._task is not None and not self._task.done())
 
     def subscribe(self) -> asyncio.Queue[Event]:
         """Register a new SSE subscriber, pre-seeded with recent history."""
@@ -202,6 +234,11 @@ class Session:
             self._history = self._history[-self._history_limit:]
         for q in self._subscribers:
             q.put_nowait(event)
+        if self._on_event is not None:
+            try:
+                self._on_event(event)
+            except Exception:
+                pass
 
     async def cancel(self, *, end_session: bool = True) -> None:
         """Cancel the running agent task.
@@ -230,10 +267,22 @@ class Session:
 class SessionManager:
     """Creates, tracks, and tears down Strands-powered agent sessions."""
 
-    def __init__(self, sessions_dir: Path, vault: VaultStore | None = None) -> None:
+    def __init__(
+        self,
+        sessions_dir: Path,
+        vault: VaultStore | None = None,
+        *,
+        persist: bool = True,
+    ) -> None:
         self.sessions_dir = Path(sessions_dir)
         self.vault = vault
         self._sessions: dict[str, Session] = {}
+        # Sessions and their transcripts are written to state.db as they
+        # run (session/persist.py) so they survive restarts. persist=False
+        # keeps a manager purely in memory.
+        self._persist = persist
+        # Held while a branch name is chosen and its worktree created.
+        self._branch_lock = asyncio.Lock()
         # repo path -> session id of the writer that owns HEAD there.
         # git checkout is process-global, so two writer sessions in one
         # repo would fight over the working tree; the second one skips
@@ -265,6 +314,12 @@ class SessionManager:
         advisory: bool = False,
         allowed_tools: list[str] | None = None,
         role: str = "",
+        parent_id: str | None = None,
+        resume_id: str | None = None,
+        resume_name: str = "",
+        resume_messages: list[Any] | None = None,
+        resume_history: list[dict[str, Any]] | None = None,
+        resume_started_at: float | None = None,
     ) -> Session:
         """Start a new Strands-powered agent session.
 
@@ -288,7 +343,11 @@ class SessionManager:
                       mode. Typically a Role's tools list for an
                       advisory session; None elsewhere.
             role: Key of the Role that's auto-firing this session, if
-                      any — display-only.
+                      any — display-only. "lead" marks a lead (session/lead.py).
+            parent_id: The session that spawned this one, if any.
+            resume_*: Bring a previous session back to life (a dormant
+                      lead): same id and name, its saved agent conversation,
+                      and its stored transcript for the UI.
 
         Returns:
             The created Session.
@@ -323,9 +382,14 @@ class SessionManager:
                 "Or configure a provider in the Settings screen."
             )
 
-        session_id = uuid.uuid4().hex[:12]
+        session_id = resume_id or uuid.uuid4().hex[:12]
         from agent_knots.names import generate_name
-        session_name = generate_name({s.name for s in self._sessions.values()})
+        if resume_name:
+            session_name = resume_name
+        elif role == "lead":
+            session_name = f"lead-{project_id}" if project_id else "lead"
+        else:
+            session_name = generate_name({s.name for s in self._sessions.values()})
 
         task_context = self._resolve_task_context(session_id, task_id, advisory)
         workspace_context = self._build_workspace_context(project_id)
@@ -338,7 +402,23 @@ class SessionManager:
         # underneath an agent that had already started.
         branch_result = await self._ensure_branch(
             resolved_working_dir, project_id, task_id, session_id, advisory,
+            session_name=session_name, prompt=task_description or "",
         )
+        # Writers get their own worktree; advisory sessions get the
+        # writer's. Either way the session works there, never in the
+        # user's own checkout.
+        if branch_result.worktree:
+            resolved_working_dir = branch_result.worktree
+        elif (
+            not advisory and not branch_result.name and resolved_working_dir
+            and is_repo(Path(resolved_working_dir))
+        ):
+            # Neither a worktree nor a branch of its own: starting anyway
+            # would put a writer straight into the user's checkout.
+            raise RuntimeError(
+                "Couldn't give this agent its own branch "
+                f"({branch_result.skipped_reason}), so it wasn't started in your checkout."
+            )
 
         # Resolved once, synchronously, so any unavailable credential is
         # visible in the system prompt from the agent's first turn
@@ -353,7 +433,13 @@ class SessionManager:
         # Custom (shell-command) tools are bound to resolved_working_dir here
         # since, unlike the built-in shell/editor tools below, they have no
         # separate sandboxed-swap step.
-        all_tools = self._build_tools(tools, resolved_working_dir, session_id, project_id)
+        all_tools = self._build_tools(
+            tools, resolved_working_dir, session_id, project_id, is_child=bool(parent_id),
+        )
+        if role == "lead":
+            from agent_knots.session.lead import make_lead_tools
+
+            all_tools.extend(make_lead_tools(resolved_working_dir))
         model_instance = self._build_model_instance(provider)
 
         # background_pids is created here (before the Session below exists)
@@ -378,6 +464,7 @@ class SessionManager:
 
         agent = Agent(
             model=model_instance,
+            messages=resume_messages or None,
             tools=all_tools,
             system_prompt=full_prompt,
             sandbox=None,
@@ -395,10 +482,13 @@ class SessionManager:
             model=provider.model,
             branch=branch_result.name,
             branch_created=branch_result.created,
+            worktree_created=branch_result.worktree_created,
             branch_base=branch_result.base,
             advisory=advisory,
             allowed_tools=set(allowed_tools) if allowed_tools is not None else None,
             role=role,
+            parent_id=parent_id,
+            started_at=resume_started_at or time.time(),
             _agent=agent,
             _background_pids=background_pids,
             _base_prompt=system_prompt,
@@ -406,10 +496,20 @@ class SessionManager:
             _workspace_context=workspace_context,
         )
         self._sessions[session_id] = session
+        if resume_history:
+            from agent_knots.events import event_from_dict
+
+            # Already stored: show it, don't record it again.
+            restored = [event_from_dict(d) for d in resume_history]
+            session._history = restored[-session._history_limit:]
+            self._attach_recorder(session, record_existing=False)
+        else:
+            self._attach_recorder(session)
 
         if branch_result.name and resolved_working_dir and not advisory:
             self._repo_writers[resolved_working_dir] = session_id
-        self._announce_branch(session, branch_result)
+        if role != "lead":  # a lead never branches; nothing to announce
+            self._announce_branch(session, branch_result)
         self._announce_credential_problems(session, cred_problems)
 
         self._register_hooks(agent, session, task_id)
@@ -474,6 +574,15 @@ class SessionManager:
                 cost_usd=session.cost_usd,
             ))
 
+        recorder = self._recorder()
+        if recorder is not None:
+            from agent_knots.session.persist import ENDED
+
+            recorder.record_snapshot(
+                session.id, self._session_meta(session), state=ENDED, ended_at=time.time(),
+            )
+            recorder.flush()
+
     def _record_wastebin(self, session: Session) -> None:
         """Leave a tombstone for this session — otherwise stop() is the
         last anyone ever hears of it: sessions aren't persisted, so
@@ -522,10 +631,84 @@ class SessionManager:
                     cost_usd=session.cost_usd,
                     started_at=session.started_at,
                 ),
-                history=[serialize_event(e) for e in session._history],
+                # With persistence on, the transcript is already in the
+                # session_events table; only fall back to the JSON file
+                # for a purely in-memory manager.
+                history=None if self._recorder() is not None
+                else [serialize_event(e) for e in session._history],
             )
         except Exception:
             pass
+
+    # ── persistence ──────────────────────────────────────────────────────
+
+    def _recorder(self) -> Any:
+        """The shared SessionRecorder, or None when persistence is off or
+        unavailable. Never raises."""
+        if not self._persist:
+            return None
+        try:
+            from agent_knots.storage import session_recorder
+
+            return session_recorder()
+        except Exception:
+            return None
+
+    @staticmethod
+    def _session_meta(session: Session) -> dict[str, Any]:
+        """Metadata snapshot stored in the sessions table: enough to
+        rebuild a wastebin entry if this process dies mid-session."""
+        import os
+
+        from agent_knots.config import session_workdir
+
+        return {
+            "id": session.id,
+            "name": session.name,
+            "parent_id": session.parent_id,
+            "task_id": session.task_id,
+            "project_id": session.project_id,
+            "mode": session.mode,
+            "model": session.model,
+            "role": session.role,
+            "advisory": session.advisory,
+            "branch": session.branch,
+            "branch_base": session.branch_base,
+            "working_dir": session.working_dir or "",
+            "is_auto_workdir": bool(
+                session.working_dir and session.working_dir == str(session_workdir(session.id)),
+            ),
+            "tokens_used": session.tokens_used,
+            "started_at": session.started_at,
+            "pid": os.getpid(),
+        }
+
+    def _attach_recorder(self, session: Session, *, record_existing: bool = True) -> None:
+        """Start persisting a session: snapshot now, then record every
+        event it broadcasts (and, unless resuming, any already in its
+        history)."""
+        recorder = self._recorder()
+        if recorder is None:
+            return
+        from agent_knots.events import serialize_event
+
+        recorder.record_snapshot(session.id, self._session_meta(session))
+        if record_existing:
+            for event in session._history:
+                recorder.record_event(session.id, serialize_event(event))
+        session._on_event = lambda e, sid=session.id: recorder.record_event(sid, serialize_event(e))
+
+    def _snapshot(self, session: Session) -> None:
+        """Refresh a live session's stored metadata (tokens, branch...)."""
+        if session.id not in self._sessions:
+            return
+        recorder = self._recorder()
+        if recorder is not None:
+            recorder.record_snapshot(session.id, self._session_meta(session))
+            agent = session._agent
+            messages = getattr(agent, "messages", None) if agent is not None else None
+            if isinstance(messages, list):
+                recorder.record_messages(session.id, messages)
 
     async def _teardown_branch(self, session: Session) -> None:
         """Release the session's hold on the repo, deleting its branch
@@ -540,7 +723,33 @@ class SessionManager:
             if self._repo_writers.get(session.working_dir) == session.id:
                 del self._repo_writers[session.working_dir]
 
+        owns_worktree = session.worktree_created and session.working_dir
+        if owns_worktree and session.branch and session.branch_base:
+            try:
+                removed = await remove_worktree_if_empty_async(
+                    Path(session.working_dir), session.branch, session.branch_base,
+                    delete_branch=session.branch_created,
+                )
+                if removed:
+                    message = (
+                        f"Removed empty branch {session.branch}." if session.branch_created
+                        else "Removed its empty worktree."
+                    )
+                    if session.branch_created:
+                        session.branch = None
+                    session._broadcast(Event(
+                        type=EventType.STATE_CHANGE,
+                        session_id=session.id,
+                        message=message,
+                        data={"branch": session.branch},
+                    ))
+            except Exception:
+                pass
+            return
+
         if not (session.branch_created and session.working_dir and session.branch_base):
+            return
+        if is_linked_worktree(Path(session.working_dir)):
             return
         try:
             deleted = await delete_branch_if_empty_async(
@@ -563,10 +772,14 @@ class SessionManager:
         except Exception:
             pass
 
-    async def send(self, session_id: str, message: str) -> None:
+    async def send(
+        self, session_id: str, message: str, *, source: str = "user", reserved: bool = False,
+    ) -> None:
         """Send a follow-up message to an agent session.
 
         Awaits completion of any in-progress turn before starting a new one.
+        source says who it's from ("user", "subagent", "parent", "inbox"),
+        so the UI can tell your messages from ones agents sent each other.
         """
         session = self._sessions.get(session_id)
         if session is None:
@@ -574,29 +787,100 @@ class SessionManager:
         if session._agent is None:
             raise RuntimeError("agent not initialised")
 
-        # Wait for previous turn to fully complete.
-        if session._task is not None and not session._task.done():
-            try:
-                await asyncio.wait_for(session._task, timeout=30.0)
-            except (asyncio.TimeoutError, asyncio.CancelledError):
-                pass
+        # Count this send as busy from now (unless the caller already
+        # reserved it), so deliver() queues anything arriving meanwhile.
+        if not reserved:
+            session._starting += 1
+        try:
+            async with session._send_lock:
+                # Wait for the previous turn to finish. Never cancel it:
+                # this used wait_for(timeout=30), which cancels on timeout,
+                # so a message to an agent busy for more than 30s (any slow
+                # local model) silently killed its turn. Callers that
+                # shouldn't block use deliver(), which queues instead.
+                if session._task is not None and not session._task.done():
+                    await asyncio.wait([session._task])
 
-        # Yield to let the event loop process the task's final cleanup.
-        await asyncio.sleep(0)
+                # Yield to let the event loop process the task's final cleanup.
+                await asyncio.sleep(0)
 
-        session._broadcast(Event(
-            type=EventType.USER,
-            session_id=session_id,
-            message=message,
+                session._broadcast(Event(
+                    type=EventType.USER,
+                    session_id=session_id,
+                    message=message,
+                    data=None if source == "user" else {"source": source},
+                ))
+
+                # A new turn is a fresh start — drop any error from the previous
+                # turn so the UI's indicator doesn't stay red once work resumes.
+                session._last_error = ""
+
+                session._task = asyncio.create_task(
+                    self._run_agent(session, session._agent, message)
+                )
+        finally:
+            session._starting -= 1
+
+    async def deliver(self, session_id: str, message: str, *, source: str) -> str:
+        """Hand a session a message from another agent: start a turn now
+        if it's idle, otherwise queue it for when its current turn ends.
+        Returns "sent", "queued" or "gone"."""
+        session = self._sessions.get(session_id)
+        if session is None:
+            return "gone"
+        if session.running:
+            session._inbox.append((message, source))
+            return "queued"
+        await self.send(session_id, message, source=source)
+        return "sent"
+
+    async def _report_to_parent(self, child: Session) -> None:
+        """Post a finished subagent turn's result into its parent's
+        conversation, so the parent never has to poll."""
+        parent = self._sessions.get(child.parent_id or "")
+        if parent is None:
+            return
+        from agent_knots.session.subagents import build_result, format_result
+
+        try:
+            result = await asyncio.to_thread(build_result, child)
+        except Exception:
+            return
+        parent._broadcast(Event(
+            type=EventType.DELEGATE,
+            session_id=parent.id,
+            message=f"{child.name}: {result.get('state')}",
+            data={"kind": "result", "sub_session_id": child.id, **{
+                k: result.get(k) for k in (
+                    "name", "state", "title", "task_status", "branch",
+                    "criteria_met", "criteria_total", "files_changed",
+                )
+            }},
         ))
+        await self.deliver(parent.id, format_result(result), source="subagent")
 
-        # A new turn is a fresh start — drop any error from the previous
-        # turn so the UI's indicator doesn't stay red once work resumes.
-        session._last_error = ""
-
-        session._task = asyncio.create_task(
-            self._run_agent(session, session._agent, message)
-        )
+    def _after_turn(self, session: Session) -> None:
+        """Turn-end bookkeeping: report to the parent, then run anything
+        that queued up while the turn was running."""
+        if session.id not in self._sessions:
+            return
+        loop = asyncio.get_running_loop()
+        if session.parent_id and session._report_to_parent:
+            loop.create_task(self._report_to_parent(session))
+        if session._inbox:
+            # One sender at a time: the next run of messages from the same
+            # source becomes the next turn; anything after it waits for
+            # that turn to end. Keeps your messages from being merged into
+            # (and shown as) an agent report, and vice versa.
+            source = session._inbox[0][1]
+            group: list[str] = []
+            while session._inbox and session._inbox[0][1] == source:
+                group.append(session._inbox.pop(0)[0])
+            # Reserve now, synchronously: the send runs as a separate task,
+            # and a message arriving before it starts must queue, not race.
+            session._starting += 1
+            text = "\n\n".join(group)
+            loop.create_task(self.send(session.id, text, source=source, reserved=True))
 
     async def interrupt(self, session_id: str) -> None:
         """Cancel the agent's current turn only.
@@ -674,10 +958,11 @@ class SessionManager:
         if on:
             await self.set_mode(session_id, "agent")
             if session.task_id:
-                await self.send(
+                await self.deliver(
                     session_id,
                     "Resume working on the task — pick up where you left "
                     "off, taking into account anything discussed above.",
+                    source="user",
                 )
         else:
             await self.interrupt(session_id)
@@ -781,6 +1066,11 @@ class SessionManager:
             ))
         finally:
             session._cancel_kind = CancelKind.NONE
+            self._snapshot(session)
+            try:
+                self._after_turn(session)
+            except Exception:
+                pass
 
     @staticmethod
     def _chunk_to_event(
@@ -806,6 +1096,17 @@ class SessionManager:
                                        'force_stop', 'force_stop_reason')):
             return None
 
+        # Reasoning sent the standard way (OpenAI-compatible
+        # `reasoning_content`, e.g. Qwen on llama.cpp): Strands surfaces it
+        # as its own stream event rather than <think> tags in the text.
+        # Dropping it meant a local model could think for 40s with nothing
+        # on screen.
+        if chunk.get('reasoning') and isinstance(chunk.get('reasoningText'), str):
+            text = chunk['reasoningText']
+            if not text:
+                return None
+            return Event(type=EventType.THINKING, session_id=session_id, message=text, timestamp=now)
+
         # Text delta from content block — skip these, we use data+delta instead.
         # But tool use events also come through 'event' — handle those.
         if 'event' in chunk:
@@ -815,6 +1116,7 @@ class SessionManager:
                 start = evt['contentBlockStart'].get('start', {})
                 if 'toolUse' in start:
                     tu = start['toolUse']
+                    _state.setdefault('tool_args', {})[tu.get('toolUseId', '')] = {}
                     return Event(
                         type=EventType.TOOL_CALL,
                         session_id=session_id,
@@ -827,70 +1129,82 @@ class SessionManager:
         # Tool use streaming — accumulate input args.
         if chunk.get('type') == 'tool_use_stream':
             current = chunk.get('current_tool_use', {})
+            tool_id = current.get('toolUseId', '')
+            args = _parse_tool_input(current.get('input', '{}'))
+            # One chunk arrives per streamed fragment of the arguments, and
+            # partial JSON parses to the same args many times over. Emit
+            # only when what we can show changes.
+            seen = _state.setdefault('tool_args', {})
+            if seen.get(tool_id) == args:
+                return None
+            seen[tool_id] = args
             return Event(
                 type=EventType.TOOL_CALL,
                 session_id=session_id,
-                tool_call=ToolCall(
-                    id=current.get('toolUseId', ''),
-                    name=current.get('name', ''),
-                    args=_parse_tool_input(current.get('input', '{}')),
-                ),
+                tool_call=ToolCall(id=tool_id, name=current.get('name', ''), args=args),
                 timestamp=now,
             )
 
-        # Accumulated text delta — only emit the new portion.
+        # Text delta. Strands sends each fragment once, as an increment
+        # (streaming.py's TextStreamEvent), so emit it as is. This used to
+        # treat it as the text so far and drop a fragment equal to the one
+        # before it: "77" came out as "7".
         if 'data' in chunk and 'delta' in chunk:
             delta = chunk['delta'].get('text', '')
             if delta:
-                prev = _state.get('last_data_text', '')
-                if delta != prev:
-                    # Find the new text: delta = prev + new
-                    new_text = delta
-                    if delta.startswith(prev):
-                        new_text = delta[len(prev):]
-                    _state['last_data_text'] = delta
+                # A <think> tag can be split across fragments; hold back a
+                # trailing piece that could be the start of one.
+                new_text = _state.pop('tag_carry', '') + delta
+                for tag in ('<think>', '</think>'):
+                    for n in range(len(tag) - 1, 0, -1):
+                        if new_text.endswith(tag[:n]):
+                            _state['tag_carry'] = tag[:n]
+                            new_text = new_text[:-n]
+                            break
+                    if 'tag_carry' in _state:
+                        break
 
-                    # <think>...</think> markers can arrive split across
-                    # multiple deltas, and a single delta can itself
-                    # straddle the boundary (e.g. "...done thinking</think>
-                    # Hello!" all in one fragment) — classifying that whole
-                    # fragment as one type either leaks real response text
-                    # into a THINKING bubble or vice versa. Split at every
-                    # tag boundary found in this fragment instead, carrying
-                    # in_think across calls for boundaries split across
-                    # separate deltas.
-                    in_think = _state.get('in_think', False)
-                    segments: list[tuple[bool, str]] = []
-                    remaining = new_text
-                    cur = in_think
-                    while remaining:
-                        tag = '</think>' if cur else '<think>'
-                        idx = remaining.find(tag)
-                        if idx == -1:
-                            segments.append((cur, remaining))
-                            remaining = ''
-                        else:
-                            before = remaining[:idx]
-                            if before:
-                                segments.append((cur, before))
-                            cur = not cur
-                            remaining = remaining[idx + len(tag):]
-                    _state['in_think'] = cur
+                # <think>...</think> markers can arrive split across
+                # multiple deltas, and a single delta can itself
+                # straddle the boundary (e.g. "...done thinking</think>
+                # Hello!" all in one fragment) — classifying that whole
+                # fragment as one type either leaks real response text
+                # into a THINKING bubble or vice versa. Split at every
+                # tag boundary found in this fragment instead, carrying
+                # in_think across calls for boundaries split across
+                # separate deltas.
+                in_think = _state.get('in_think', False)
+                segments: list[tuple[bool, str]] = []
+                remaining = new_text
+                cur = in_think
+                while remaining:
+                    tag = '</think>' if cur else '<think>'
+                    idx = remaining.find(tag)
+                    if idx == -1:
+                        segments.append((cur, remaining))
+                        remaining = ''
+                    else:
+                        before = remaining[:idx]
+                        if before:
+                            segments.append((cur, before))
+                        cur = not cur
+                        remaining = remaining[idx + len(tag):]
+                _state['in_think'] = cur
 
-                    events = [
-                        Event(
-                            type=EventType.THINKING if is_think else EventType.MESSAGE,
-                            session_id=session_id,
-                            message=text,
-                            timestamp=now,
-                        )
-                        for is_think, text in segments if text
-                    ]
-                    if events:
-                        _state['streamed_any'] = True
-                    if not events:
-                        return None
-                    return events if len(events) > 1 else events[0]
+                events = [
+                    Event(
+                        type=EventType.THINKING if is_think else EventType.MESSAGE,
+                        session_id=session_id,
+                        message=text,
+                        timestamp=now,
+                    )
+                    for is_think, text in segments if text
+                ]
+                if events:
+                    _state['streamed_any'] = True
+                if not events:
+                    return None
+                return events if len(events) > 1 else events[0]
             return None
 
         # Final message — check for tool results.
@@ -1103,50 +1417,140 @@ class SessionManager:
         task_id: str | None,
         session_id: str,
         advisory: bool,
+        *,
+        session_name: str = "",
+        prompt: str = "",
     ) -> BranchResult:
-        """Put this session on its own git branch, if that's possible here.
+        """Give this session its own branch in its own git worktree, if
+        that's possible here.
+
+        Writers work in a worktree under config.worktrees_dir(), so the
+        user's own checkout never moves and two agents on different tasks
+        never share a working tree. A task keeps one branch (stored on
+        Task.branch) and one worktree across sessions, so resuming it
+        lands back on the same uncommitted work.
+
+        Advisory sessions never branch: they read the writer's worktree.
 
         Every "no" is a skip carrying a reason, never an exception — a
         git problem is not a reason to refuse to start an agent.
-
-        Advisory sessions never branch: they share the writer's working
-        tree, and since `git checkout` is process-global, branching would
-        move the writer's files too.
         """
+        task = None
+        if task_id:
+            from agent_knots.storage import task_store
+
+            task = task_store().get(task_id)
+
         if advisory:
-            return BranchResult(skipped_reason="advisory session shares the writer's branch")
+            result = BranchResult(skipped_reason="advisory session shares the writer's branch")
+            if task and working_dir and is_repo(Path(working_dir)):
+                writer_tree = worktree_for_branch(Path(working_dir), task_branch(task))
+                if writer_tree is not None:
+                    result.worktree = str(writer_tree)
+            return result
         if not working_dir:
             return BranchResult(skipped_reason="no working directory")
 
-        # A second writer in the same repo would fight the first over
-        # HEAD. Leave it on whatever the first writer checked out.
-        owner = self._repo_writers.get(working_dir)
-        if owner is not None and owner in self._sessions:
-            return BranchResult(
-                skipped_reason=f"repo already checked out by session {owner}",
-            )
-
         repo = Path(working_dir)
-        # Checked here as well as inside ensure_session_branch so the
-        # skip reason is the accurate one — resolving a base branch in a
-        # non-repo also fails, but "no base branch" would misdescribe why.
+        # Checked up front so the skip reason is the accurate one —
+        # resolving a base branch in a non-repo also fails, but "no base
+        # branch" would misdescribe why.
         if not is_repo(repo):
             return BranchResult(skipped_reason="not a git repository")
+
+        # Choosing a name and creating its branch must be one step: two
+        # sessions picking a name at once (two same-titled tasks spawned
+        # together) would otherwise both take knots/<title>.
+        async with self._branch_lock:
+            return await self._ensure_branch_locked(
+                repo, project_id, task, session_id, session_name, prompt,
+            )
+
+    async def _ensure_branch_locked(
+        self, repo: Path, project_id: str | None, task: Any, session_id: str,
+        session_name: str, prompt: str,
+    ) -> BranchResult:
+        name = self._branch_name_for(repo, task, session_id, session_name, prompt)
+
+        # One writer per branch: a second session on the same task would
+        # share its worktree and fight over the files.
+        owner = next(
+            (s for s in self._sessions.values() if s.branch == name and not s.advisory), None,
+        )
+        if owner is not None:
+            return BranchResult(
+                skipped_reason=f"branch {name} is already checked out by session {owner.id}",
+            )
 
         base = self._resolve_base_branch(repo, project_id)
         if not base:
             return BranchResult(skipped_reason="no base branch (detached HEAD?)")
 
-        task_title = ""
-        if task_id:
+        from agent_knots.config import worktrees_dir
+
+        dest = worktree_path(worktrees_dir(), repo, name)
+        result = await ensure_worktree_async(repo, name, base, dest)
+        if result.skipped_reason is None:
+            if task is not None and not task.branch:
+                self._remember_task_branch(task.id, name)
+            return result
+
+        # Worktrees unavailable (very old git, odd filesystem): fall back
+        # to checking the branch out in place, as before worktrees.
+        return await self._ensure_branch_in_place(repo, name, base, task)
+
+    def _branch_name_for(
+        self, repo: Path, task: Any, session_id: str, session_name: str, prompt: str,
+    ) -> str:
+        """Readable branch name: the task's (stored on the task once
+        chosen), or the agent's name plus what it was asked to do."""
+        if task is not None:
+            if task.branch:
+                return task.branch
+            # Tasks from before Task.branch resume on their legacy branch.
+            legacy = session_branch_name(task.id, task.title, session_id)
+            if branch_exists(repo, legacy):
+                return legacy
+            return unique_branch_name(repo, task_branch_name(task.title))
+        desired = adhoc_branch_name(session_name or f"session-{session_id}", prompt)
+        return unique_branch_name(repo, desired)
+
+    @staticmethod
+    def _remember_task_branch(task_id: str, name: str) -> None:
+        try:
             from agent_knots.storage import task_store
 
-            task = task_store().get(task_id)
-            if task:
-                task_title = task.title
+            store = task_store()
+            task = store.get(task_id)
+            if task is not None and not task.branch:
+                task.branch = name
+                store.update(task)
+        except Exception:
+            pass
 
-        name = session_branch_name(task_id, task_title, session_id)
-        return await ensure_session_branch_async(repo, name, base)
+    async def _ensure_branch_in_place(
+        self, repo: Path, name: str, base: str, task: Any,
+    ) -> BranchResult:
+        """Pre-worktree behaviour: check the branch out in the repo itself.
+        Only reached when `git worktree add` fails."""
+        owner = self._repo_writers.get(str(repo))
+        if owner is not None and owner in self._sessions:
+            return BranchResult(skipped_reason=f"repo already checked out by session {owner}")
+        # An earlier session can leave unreviewed work uncommitted on its
+        # knots/ branch; branching from base would carry those files onto
+        # this branch (git checkout semantics). Flag it instead.
+        leftover = current_branch(repo)
+        if leftover and leftover != name and leftover.startswith("knots/") and is_dirty(repo):
+            return BranchResult(
+                skipped_reason=(
+                    f"uncommitted changes from an earlier session are still on {leftover}; "
+                    "review or discard them first"
+                ),
+            )
+        result = await ensure_session_branch_async(repo, name, base)
+        if result.skipped_reason is None and task is not None and not task.branch:
+            self._remember_task_branch(task.id, name)
+        return result
 
     @staticmethod
     def _resolve_base_branch(repo: Path, project_id: str | None) -> str:
@@ -1164,10 +1568,9 @@ class SessionManager:
         """Surface the branch outcome to the UI and, when there's a task,
         to its progress log.
 
-        The progress entry is the only durable record of the branch:
-        sessions live in memory and die with the process, but task YAML
-        persists, so this is what tells you later which branch a task's
-        work went to.
+        The progress entry keeps the branch on the task's own record, so
+        the task says where its work went even after its sessions are
+        cleaned out of history.
         """
         if result.name:
             message = f"Working on branch {result.name} (from {result.base})."
@@ -1275,10 +1678,11 @@ class SessionManager:
 
     def _build_tools(
         self, tools: list[Any] | None, resolved_working_dir: str | None, session_id: str,
-        project_id: str | None = None,
+        project_id: str | None = None, *, is_child: bool = False,
     ) -> list[Any]:
         """Default tools + enabled custom tools from the registry, plus
-        the delegate_task tool for multi-agent delegation. Must run
+        the subagent tools (spawn_agent and friends) for top-level
+        sessions — subagents don't spawn their own. Must run
         before the Agent is constructed — Strands reads the tools list
         at construction time, so appending afterward has no effect."""
         from agent_knots.tools.defaults import auto_approve_tools
@@ -1301,8 +1705,11 @@ class SessionManager:
         }
         all_tools = [session_aware.get(getattr(t, "__name__", ""), t) for t in all_tools]
 
-        from agent_knots.session.features import make_delegate_tool, make_ask_user_tool
-        all_tools.append(make_delegate_tool(self, session_id))
+        from agent_knots.session.features import make_ask_user_tool
+        from agent_knots.session.subagents import make_subagent_tools
+
+        if not is_child:
+            all_tools.extend(make_subagent_tools(self, session_id))
         all_tools.append(make_ask_user_tool(self, session_id))
         return all_tools
 
@@ -1340,7 +1747,7 @@ class SessionManager:
         """Swap in sandboxed shell/editor tools if we have a workspace."""
         if not (ws_sandbox and ws_sandbox.exists):
             return all_tools
-        from agent_knots.sandbox_tools import make_sandboxed_shell, make_sandboxed_editor
+        from agent_knots.sandbox_tools import make_sandboxed_editor, make_sandboxed_shell
 
         ws = ws_sandbox.workspace_dir
         sb_shell = make_sandboxed_shell(

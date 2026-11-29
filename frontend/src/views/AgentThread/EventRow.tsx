@@ -4,13 +4,12 @@ import { answerAgent } from '../../lib/api'
 import Markdown from '../../components/Markdown'
 import { type EventItem, reduceEvent } from './types'
 
-export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onToggleDelegate, onRevert, onOpenPreview, agentId, sessionEnded }: {
+export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onToggleDelegate, onOpenPreview, agentId, sessionEnded }: {
   evt: EventItem
   collapsed: boolean
   onToggleCollapse: () => void
   delegateOpen: boolean
   onToggleDelegate: () => void
-  onRevert: (label: string) => void
   onOpenPreview: (url: string) => void
   agentId?: string
   sessionEnded?: boolean
@@ -85,8 +84,9 @@ export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onTog
   if (evt.type === 'checkpoint') {
     return (
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '10px 0', paddingTop: 10, borderTop: '1px dashed var(--line2)' }}>
+        {/* Reverting never restored anything (no snapshot exists), so
+            there's no "revert to here" button; old checkpoints just show. */}
         <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--mut)' }}>⚑ checkpoint · {evt.message}</span>
-        <button onClick={() => onRevert(evt.message)} style={{ fontSize: 10.5, color: 'var(--acc)', fontWeight: 600 }}>revert to here</button>
       </div>
     )
   }

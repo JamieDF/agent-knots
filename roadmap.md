@@ -2,6 +2,12 @@
 
 ## Done
 
+- [x] CI — GitHub Actions on every PR and push to main: ruff (all rules but
+  long lines, which are still being cleaned up) + pytest, and the frontend
+  build + oxlint
+- [x] Git worktree integration — every writer session gets its own worktree
+  under `~/.agent-knots/worktrees`, on a readable branch stored on the task.
+  The user's checkout never moves; agents on different tasks never share files
 - [x] Python rebuild — Replaced Go codebase with Python + Strands Agents SDK
 - [x] Vault — AES-256-GCM encrypted credential store with injection templates
 - [x] Sessions — Start/stop agents from GUI, TUI, CLI. Multi-turn chat with context
@@ -150,14 +156,6 @@
   exists too — `SessionRuntime`/`InProcessRuntime` in `session/runtime.py`,
   plus `Project.runtime` and its dropdown — so a `ContainerRuntime` slots in
   without new architecture
-- [ ] Git worktree integration — Auto-create worktrees per session, hanging
-  off the managed clone (or `config.worktrees_dir()`, which exists and is
-  still unused). This is what would let several agents work one repo at
-  once, and what deletes `SessionManager._repo_writers`. Worth protecting:
-  `_resolve_working_dir` is the single choke point deciding a session's cwd,
-  and under worktrees that becomes a derived per-session path rather than
-  `Project.repository` itself — keep new readers of `repository` out of the
-  codebase or that refactor gets much harder
 - [ ] Concurrent multi-writer collaboration — more than one agent actively
   editing the same task/branch at once, with conflict/result merging.
   Today only one writer session per task is active at a time (see
@@ -172,4 +170,3 @@
 - [ ] Mobile-responsive layout — Full mobile support for the web cockpit
 - [ ] Zero-clone installer — `curl <url>/install.sh | bash` without a
   manual `git clone` first (the script would self-clone); Windows support
-- [ ] CI — GitHub Actions running pytest + ruff on every PR; there's none today

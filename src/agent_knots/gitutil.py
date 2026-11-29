@@ -543,6 +543,19 @@ def _slugify(text: str, max_len: int = 40) -> str:
     return s[:max_len].rstrip("-") or "task"
 
 
+def _slug_words(text: str, max_len: int) -> str:
+    """Like _slugify, but cuts at a word boundary and returns "" for
+    blank input. Used for the readable branch names; _slugify stays as is
+    because legacy branch names must keep resolving exactly."""
+    s = re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
+    if len(s) <= max_len:
+        return s
+    cut = s[:max_len]
+    if s[max_len] != "-" and "-" in cut:
+        cut = cut[: cut.rindex("-")]
+    return cut.rstrip("-")
+
+
 def session_branch_name(task_id: str | None, task_title: str, session_id: str) -> str:
     """Branch name for a session — task-scoped, not session-scoped.
 
@@ -565,11 +578,211 @@ def session_branch_name(task_id: str | None, task_title: str, session_id: str) -
 
 @dataclass
 class BranchResult:
-    """Outcome of ensure_session_branch. skipped_reason set = no branch."""
+    """Outcome of ensure_session_branch / ensure_worktree.
+    skipped_reason set = no branch.
+
+    worktree is set when the branch lives in its own git worktree (the
+    session's working directory), so the user's own checkout is never
+    moved. worktree_created says whether this call made it, which is what
+    teardown keys off: only remove worktrees we created.
+    """
     name: str | None = None
     created: bool = False
     base: str = ""
     skipped_reason: str | None = None
+    worktree: str | None = None
+    worktree_created: bool = False
+
+
+# ── branch names ─────────────────────────────────────────────────────────
+
+BRANCH_PREFIX = "knots/"
+
+
+def task_branch_name(task_title: str) -> str:
+    """Readable branch for a task: knots/<title-slug>, e.g.
+    "knots/persist-transcripts-as-they-stream". The chosen name is stored
+    on the task (Task.branch), so it doesn't need a hash to be found
+    again; unique_branch_name() adds -2, -3... on a clash."""
+    return BRANCH_PREFIX + (_slug_words(task_title, 50) or "task")
+
+
+def adhoc_branch_name(session_name: str, prompt: str) -> str:
+    """Branch for a session with no task: the agent's name plus what it
+    was asked to do, e.g. "knots/witty-sparrow-write-a-proof-file"."""
+    name = _slug_words(session_name, 30) or "session"
+    what = _slug_words(prompt, 32)
+    return BRANCH_PREFIX + (f"{name}-{what}" if what else name)
+
+
+def task_branch(task) -> str:
+    """The branch a task's work is on: the one recorded on the task, or
+    the legacy hash-suffixed name for tasks that predate Task.branch."""
+    return getattr(task, "branch", "") or session_branch_name(task.id, task.title, "")
+
+
+def unique_branch_name(repo: Path, desired: str) -> str:
+    """desired, or desired-2, desired-3... whichever doesn't exist yet."""
+    if not branch_exists(repo, desired):
+        return desired
+    n = 2
+    while branch_exists(repo, f"{desired}-{n}"):
+        n += 1
+    return f"{desired}-{n}"
+
+
+# ── worktrees ────────────────────────────────────────────────────────────
+
+
+def list_worktrees(repo: Path) -> list[tuple[Path, str | None]]:
+    """(path, branch) for every worktree of repo, the main one first.
+    branch is None for a detached HEAD."""
+    try:
+        result = _run_git(repo, ["worktree", "list", "--porcelain"])
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if result.returncode != 0:
+        return []
+    out: list[tuple[Path, str | None]] = []
+    path: Path | None = None
+    branch: str | None = None
+    for line in result.stdout.splitlines() + [""]:
+        if line.startswith("worktree "):
+            path, branch = Path(line[len("worktree "):]), None
+        elif line.startswith("branch "):
+            ref = line[len("branch "):]
+            branch = ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref
+        elif not line.strip() and path is not None:
+            out.append((path, branch))
+            path, branch = None, None
+    return out
+
+
+def worktree_for_branch(repo: Path, branch: str) -> Path | None:
+    """Where `branch` is checked out (a linked worktree, or the main
+    checkout itself), or None if it isn't checked out anywhere."""
+    for path, b in list_worktrees(repo):
+        if b == branch:
+            return path
+    return None
+
+
+def main_repo_of(path: Path) -> Path | None:
+    """The main checkout a (possibly linked) worktree belongs to."""
+    try:
+        result = _run_git(
+            path, ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0 or not result.stdout.strip():
+        return None
+    return Path(result.stdout.strip()).parent
+
+
+def is_linked_worktree(path: Path) -> bool:
+    """True for a `git worktree add` checkout, False for a main checkout."""
+    main = main_repo_of(path)
+    try:
+        return main is not None and main.resolve() != Path(path).resolve()
+    except OSError:
+        return False
+
+
+def worktree_path(root: Path, repo: Path, branch: str) -> Path:
+    """Where agent-knots puts a branch's worktree:
+    <root>/<repo-name>-<hash>/<branch-without-prefix>."""
+    repo = Path(repo).resolve()
+    key = hashlib.sha1(str(repo).encode()).hexdigest()[:6]
+    leaf = branch[len(BRANCH_PREFIX):] if branch.startswith(BRANCH_PREFIX) else branch
+    return Path(root) / f"{_slug_words(repo.name, 40) or 'repo'}-{key}" / leaf.replace("/", "-")
+
+
+def ensure_worktree(repo: Path, name: str, base: str, dest: Path) -> BranchResult:
+    """Give `name` its own worktree at dest, creating the branch from
+    `base` if needed. Never raises; never touches the main checkout.
+
+    If the branch is already checked out somewhere (an earlier session's
+    worktree, or the main checkout from before worktrees existed), that
+    location is reused: git won't check one branch out twice.
+    """
+    try:
+        if not is_repo(repo):
+            return BranchResult(skipped_reason="not a git repository")
+        # Forget worktrees whose folders were deleted by hand: git keeps
+        # listing them (as "prunable"), and reusing one would start the
+        # agent in a directory that doesn't exist.
+        _run_git(repo, ["worktree", "prune"], timeout=_BRANCH_TIMEOUT)
+        existing = worktree_for_branch(repo, name)
+        if existing is not None and existing.is_dir():
+            return BranchResult(name=name, created=False, base=base, worktree=str(existing))
+
+        dest = Path(dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        created = not branch_exists(repo, name)
+        args = ["worktree", "add", str(dest)]
+        args += ["-b", name, base] if created else [name]
+        result = _run_git(repo, args, timeout=_BRANCH_TIMEOUT)
+        if result.returncode != 0:
+            return BranchResult(skipped_reason=f"worktree add failed: {result.stderr.strip()}")
+        return BranchResult(
+            name=name, created=created, base=base, worktree=str(dest), worktree_created=True,
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        return BranchResult(skipped_reason=f"git unavailable: {e}")
+
+
+async def ensure_worktree_async(repo: Path, name: str, base: str, dest: Path) -> BranchResult:
+    return await asyncio.to_thread(ensure_worktree, repo, name, base, dest)
+
+
+def remove_worktree_if_empty(
+    worktree: Path, name: str, base: str, *, delete_branch: bool,
+) -> bool:
+    """Remove a session's worktree if it holds no work: no commits beyond
+    base and nothing uncommitted. Optionally delete the branch too.
+    True if removed. Never raises; never touches the main checkout's HEAD.
+    """
+    try:
+        main = main_repo_of(worktree)
+        if main is None or not is_linked_worktree(worktree):
+            return False
+        if commits_ahead(main, name, base) != 0 or is_dirty(worktree):
+            return False
+        removed = _run_git(main, ["worktree", "remove", str(worktree)], timeout=_BRANCH_TIMEOUT)
+        if removed.returncode != 0:
+            return False
+        if delete_branch:
+            _run_git(main, ["branch", "-d", name], timeout=_BRANCH_TIMEOUT)
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+async def remove_worktree_if_empty_async(
+    worktree: Path, name: str, base: str, *, delete_branch: bool,
+) -> bool:
+    return await asyncio.to_thread(
+        remove_worktree_if_empty, worktree, name, base, delete_branch=delete_branch,
+    )
+
+
+def remove_worktree_force(worktree: Path, name: str | None) -> bool:
+    """Remove a worktree and (if given) its branch, discarding any work.
+    The explicit "really get rid of it" action (wastebin delete). Never
+    raises."""
+    try:
+        main = main_repo_of(worktree)
+        if main is None or not is_linked_worktree(worktree):
+            return False
+        ok = _run_git(
+            main, ["worktree", "remove", "--force", str(worktree)], timeout=_BRANCH_TIMEOUT,
+        ).returncode == 0
+        if name:
+            _run_git(main, ["branch", "-D", name], timeout=_BRANCH_TIMEOUT)
+        return ok
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def ensure_session_branch(repo: Path, name: str, base: str) -> BranchResult:

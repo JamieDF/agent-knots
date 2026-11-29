@@ -15,21 +15,16 @@ export function UsageCard() {
   return (
     <Card>
       <SectionLabel>Usage</SectionLabel>
-      <div style={{ fontSize: 11.5, color: 'var(--mut)', margin: '4px 0 14px' }}>
-        Token counts are exact; cost is an estimate from each provider's pricing.
-      </div>
-      <div style={{ display: 'flex', gap: 24, marginBottom: 16 }}>
+      <div style={{ display: 'flex', gap: 24, margin: '4px 0 16px' }}>
         <Stat label="Tokens today" value={usage.today.tokens.toLocaleString()} />
         <Stat label="Tokens this month" value={usage.month.tokens.toLocaleString()} />
-        <Stat label="~$ today" value={`$${usage.today.cost_usd.toFixed(2)}`} />
-        <Stat label="~$ this month" value={`$${usage.month.cost_usd.toFixed(2)}`} />
       </div>
 
       {usage.by_provider.length > 0 && (
         <div style={{ marginBottom: 14 }}>
           <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--mut)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.05em' }}>By provider</div>
           {usage.by_provider.map(p => (
-            <BarRow key={p.provider} label={p.provider} value={p.tokens} max={maxProviderTokens} suffix={`${p.tokens.toLocaleString()} tok · ~$${p.cost_usd.toFixed(2)}`} />
+            <BarRow key={p.provider} label={p.provider} value={p.tokens} max={maxProviderTokens} suffix={`${p.tokens.toLocaleString()} tok`} />
           ))}
         </div>
       )}

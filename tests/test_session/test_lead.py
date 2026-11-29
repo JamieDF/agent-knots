@@ -1,0 +1,327 @@
+"""The lead (session/lead.py): one per workspace plus a global one,
+restricted to coordinating, and resumable after a restart."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from agent_knots.config import db_path
+from agent_knots.events import Event, EventType
+from agent_knots.session.lead import LEAD_ALLOWED_TOOLS, get_or_start_lead, lead_prompt
+from agent_knots.session.manager import SessionManager
+from agent_knots.session.persist import DORMANT, get_session_row, recover_interrupted
+from agent_knots.storage import reset_stores, session_recorder, wastebin_store
+from agent_knots.storage.db import get_connection
+
+
+@pytest.fixture
+def sessions_dir():
+    with tempfile.TemporaryDirectory() as d:
+        yield Path(d)
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    from agent_knots.session.runtime import set_runtime_type
+
+    monkeypatch.setenv("AGENT_KNOTS_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("AGENT_KNOTS_API_KEY", "sk-fake")
+    monkeypatch.setenv("AGENT_KNOTS_MODEL", "fake/model")
+    monkeypatch.setenv("AGENT_KNOTS_BASE_URL", "http://fake-does-not-exist.invalid")
+    reset_stores()
+    set_runtime_type("inprocess")
+    yield tmp_path / "home"
+    reset_stores()
+
+
+def _repo(path: Path) -> Path:
+    path.mkdir()
+    for args in (["init", "-q", "-b", "main"], ["config", "user.email", "t@example.com"],
+                 ["config", "user.name", "T"]):
+        subprocess.run(["git", *args], cwd=path, check=True)
+    (path / "README.md").write_text("line one\nline two\n")
+    subprocess.run(["git", "add", "."], cwd=path, check=True)
+    subprocess.run(["git", "commit", "-qm", "first commit"], cwd=path, check=True)
+    return path
+
+
+@pytest.fixture
+def workspaces(tmp_path, home):
+    from agent_knots.project.models import Project
+    from agent_knots.storage import project_store
+
+    a = _repo(tmp_path / "repo-a")
+    b = _repo(tmp_path / "repo-b")
+    project_store().create(Project(id="ws-a", name="A", repository=str(a)))
+    project_store().create(Project(id="ws-b", name="B", repository=str(b)))
+    return a, b
+
+
+def _dead_pid() -> int:
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    return proc.pid
+
+
+def _fn(tool):
+    return getattr(tool, "_tool_func", tool)
+
+
+async def _stop_all(mgr):
+    for s in list(mgr.active):
+        await mgr.stop(s.id)
+
+
+class TestLeadSession:
+    @pytest.mark.asyncio
+    async def test_lead_works_in_the_repo_without_branching_or_editing(
+        self, home, sessions_dir, workspaces,
+    ):
+        repo_a, _ = workspaces
+        mgr = SessionManager(sessions_dir)
+        lead, how = await get_or_start_lead(mgr, "ws-a")
+
+        assert how == "started"
+        assert lead.role == "lead" and lead.name == "lead-ws-a"
+        assert lead.working_dir == str(repo_a)
+        assert lead.branch is None
+        assert lead.allowed_tools == set(LEAD_ALLOWED_TOOLS)
+        assert "shell_tool" not in lead.allowed_tools
+        assert "editor_tool" not in lead.allowed_tools
+        for name in ("spawn_agent", "read_file", "list_dir", "git_log", "list_workspaces"):
+            assert name in lead._agent.tool_names
+        await _stop_all(mgr)
+
+    @pytest.mark.asyncio
+    async def test_one_lead_per_scope(self, home, sessions_dir, workspaces):
+        mgr = SessionManager(sessions_dir)
+        a1, _ = await get_or_start_lead(mgr, "ws-a")
+        a2, how = await get_or_start_lead(mgr, "ws-a")
+        b, _ = await get_or_start_lead(mgr, "ws-b")
+        g, _ = await get_or_start_lead(mgr, None)
+
+        assert how == "running" and a1.id == a2.id
+        assert len({a1.id, b.id, g.id}) == 3
+        assert g.name == "lead" and g.project_id is None
+        await _stop_all(mgr)
+
+    @pytest.mark.asyncio
+    async def test_concurrent_requests_start_one_lead(self, home, sessions_dir, workspaces):
+        mgr = SessionManager(sessions_dir)
+        results = await asyncio.gather(*(get_or_start_lead(mgr, "ws-a") for _ in range(5)))
+        assert len({s.id for s, _ in results}) == 1
+        await _stop_all(mgr)
+
+    def test_global_prompt_says_to_ask_which_workspace(self):
+        assert "list_workspaces" in lead_prompt(None)
+        assert "list_workspaces" not in lead_prompt("ws-a")
+
+
+class TestResume:
+    @pytest.mark.asyncio
+    async def test_lead_survives_a_restart_with_its_conversation(
+        self, home, sessions_dir, workspaces,
+    ):
+        mgr = SessionManager(sessions_dir)
+        lead, _ = await get_or_start_lead(mgr, "ws-a")
+        lead_id, name = lead.id, lead.name
+        convo = [
+            {"role": "user", "content": [{"text": "We use SQLite for everything."}]},
+            {"role": "assistant", "content": [{"text": "Noted."}]},
+        ]
+        lead._agent.messages[:] = convo
+        lead._broadcast(Event(type=EventType.USER, session_id=lead_id, message="We use SQLite"))
+        lead._broadcast(Event(type=EventType.MESSAGE, session_id=lead_id, message="Noted."))
+        mgr._snapshot(lead)
+        session_recorder().flush()
+
+        # The process dies.
+        conn = get_connection(db_path())
+        raw = conn.execute("SELECT data FROM sessions WHERE id=?", (lead_id,)).fetchone()[0]
+        data = json.loads(raw)
+        data["pid"] = _dead_pid()
+        conn.execute("UPDATE sessions SET data=? WHERE id=?", (json.dumps(data), lead_id))
+        conn.commit()
+        mgr._sessions.clear()
+        reset_stores()
+
+        assert recover_interrupted(db_path()) == [lead_id]
+        assert get_session_row(db_path(), lead_id)["state"] == DORMANT
+        assert wastebin_store().get(lead_id) is None  # not history, not ended
+
+        mgr2 = SessionManager(sessions_dir)
+        resumed, how = await get_or_start_lead(mgr2, "ws-a")
+
+        assert how == "resumed"
+        assert resumed.id == lead_id and resumed.name == name
+        assert resumed._agent.messages == convo
+        shown = [e.message for e in resumed._history]
+        assert "We use SQLite" in shown and "Noted." in shown
+        assert any("restarted" in m for m in shown)
+        session_recorder().flush()
+        assert get_session_row(db_path(), lead_id)["state"] == "live"
+        # Resuming didn't duplicate the stored transcript.
+        stored = get_connection(db_path()).execute(
+            "SELECT COUNT(*) FROM session_events WHERE session_id=? AND type='message'", (lead_id,),
+        ).fetchone()[0]
+        assert stored == 1
+        await _stop_all(mgr2)
+
+    @pytest.mark.asyncio
+    async def test_stopping_a_lead_means_the_next_one_starts_fresh(
+        self, home, sessions_dir, workspaces,
+    ):
+        mgr = SessionManager(sessions_dir)
+        first, _ = await get_or_start_lead(mgr, "ws-a")
+        await mgr.stop(first.id)
+        second, how = await get_or_start_lead(mgr, "ws-a")
+        assert how == "started" and second.id != first.id
+        await _stop_all(mgr)
+
+
+class TestLeadTools:
+    def _tools(self, wd):
+        from agent_knots.session.lead import make_lead_tools
+
+        return {t.tool_name: _fn(t) for t in make_lead_tools(str(wd))}
+
+    def test_read_file_returns_numbered_lines(self, home, workspaces):
+        repo_a, _ = workspaces
+        out = self._tools(repo_a)["read_file"](path="README.md", start_line=2, max_lines=1)
+        assert out["total_lines"] == 2
+        assert out["content"].strip() == "2  line two"
+
+    def test_read_file_refuses_paths_outside_the_workspace(self, home, workspaces):
+        repo_a, _ = workspaces
+        assert "error" in self._tools(repo_a)["read_file"](path="../repo-b/README.md")
+        assert "error" in self._tools(repo_a)["read_file"](path="/etc/passwd")
+
+    def test_list_dir_and_git_log(self, home, workspaces):
+        repo_a, _ = workspaces
+        tools = self._tools(repo_a)
+        assert tools["list_dir"]()["entries"] == ["README.md"]
+        assert tools["git_log"]()["commits"][0].endswith("first commit")
+
+    def test_list_workspaces(self, home, workspaces):
+        out = self._tools(workspaces[0])["list_workspaces"]()
+        assert {w["id"] for w in out["workspaces"]} == {"ws-a", "ws-b"}
+
+
+class TestGlobalLeadRouting:
+    @pytest.mark.asyncio
+    async def test_global_lead_sends_work_to_the_named_workspace(
+        self, home, sessions_dir, workspaces,
+    ):
+        from agent_knots.session.subagents import make_subagent_tools
+
+        mgr = SessionManager(sessions_dir)
+        lead, _ = await get_or_start_lead(mgr, None)
+        spawn = {t.tool_name: _fn(t) for t in make_subagent_tools(mgr, lead.id)}["spawn_agent"]
+
+        info = await asyncio.to_thread(spawn, title="Dark mode", instructions="i", workspace="ws-b")
+        assert mgr.get(info["agent_id"]).project_id == "ws-b"
+        bad = await asyncio.to_thread(spawn, title="x", instructions="i", workspace="nope")
+        assert "error" in bad
+        await _stop_all(mgr)
+
+    @pytest.mark.asyncio
+    async def test_workspace_lead_cannot_send_work_elsewhere(self, home, sessions_dir, workspaces):
+        from agent_knots.session.subagents import make_subagent_tools
+
+        mgr = SessionManager(sessions_dir)
+        lead, _ = await get_or_start_lead(mgr, "ws-a")
+        spawn = {t.tool_name: _fn(t) for t in make_subagent_tools(mgr, lead.id)}["spawn_agent"]
+        out = await asyncio.to_thread(spawn, title="x", instructions="i", workspace="ws-b")
+        assert "error" in out
+        await _stop_all(mgr)
+
+
+class TestLeadApi:
+    @pytest.mark.asyncio
+    async def test_open_and_list_leads(self, home, sessions_dir, workspaces):
+        from agent_knots.cockpit.web.auth import load_or_create_token
+        from agent_knots.cockpit.web.server import create_app
+        from agent_knots.config import cockpit_token_file
+
+        token = load_or_create_token(cockpit_token_file())
+        mgr = SessionManager(sessions_dir)
+        app = create_app(mgr)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            c.cookies.set("agent-knots-session", token)
+            first = await c.post("/api/lead", json={"project_id": "ws-a"})
+            assert first.status_code == 200
+            assert first.json()["status"] == "started"
+            assert first.json()["lead"]["role"] == "lead"
+            again = await c.post("/api/lead", json={"project_id": "ws-a"})
+            assert again.json()["status"] == "running"
+            assert again.json()["lead"]["id"] == first.json()["lead"]["id"]
+            glob = await c.post("/api/lead", json={})
+            assert glob.json()["lead"]["project_id"] is None
+            assert (await c.post("/api/lead", json={"project_id": "nope"})).status_code == 404
+
+            session_recorder().flush()
+            leads = (await c.get("/api/leads")).json()["leads"]
+            assert {(lead["project_id"], lead["state"]) for lead in leads} == {
+                ("ws-a", "running"), (None, "running"),
+            }
+            peek = (await c.get("/api/lead?project=ws-b")).json()
+            assert peek["lead"] is None
+        await _stop_all(mgr)
+
+
+class TestLeadMessages:
+    @pytest.mark.asyncio
+    async def test_messages_to_a_busy_lead_queue_as_the_user(self, home, sessions_dir, workspaces):
+        from agent_knots.cockpit.web.auth import load_or_create_token
+        from agent_knots.cockpit.web.server import create_app
+        from agent_knots.config import cockpit_token_file
+
+        token = load_or_create_token(cockpit_token_file())
+        mgr = SessionManager(sessions_dir)
+        lead, _ = await get_or_start_lead(mgr, "ws-a")
+        busy = asyncio.get_running_loop().create_future()
+        lead._task = asyncio.ensure_future(busy)
+        app = create_app(mgr)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            c.cookies.set("agent-knots-session", token)
+            resp = await c.post(f"/api/lead/{lead.id}/message", json={"message": "also do X"})
+            assert resp.json() == {"status": "queued"}
+            blank = await c.post(f"/api/lead/{lead.id}/message", json={"message": " "})
+            assert blank.status_code == 400
+            missing = await c.post("/api/lead/nope/message", json={"message": "hi"})
+            assert missing.status_code == 404
+        assert lead._inbox == [("also do X", "user")]
+
+        sent = []
+
+        async def fake_send(session_id, message, *, source="user", reserved=False):
+            sent.append((message, source))
+
+        mgr.send = fake_send
+        busy.set_result(None)
+        await asyncio.sleep(0)
+        mgr._after_turn(lead)
+        await asyncio.sleep(0.05)
+        assert sent == [("also do X", "user")]
+        await _stop_all(mgr)
+
+    @pytest.mark.asyncio
+    async def test_agent_response_carries_parent_id(self, home, sessions_dir, workspaces):
+        from agent_knots.cockpit.web.routes.agents import _agent_to_response
+        from agent_knots.session.subagents import make_subagent_tools
+
+        mgr = SessionManager(sessions_dir)
+        lead, _ = await get_or_start_lead(mgr, "ws-a")
+        spawn = {t.tool_name: _fn(t) for t in make_subagent_tools(mgr, lead.id)}["spawn_agent"]
+        info = await asyncio.to_thread(spawn, title="t", instructions="i")
+        assert _agent_to_response(mgr.get(info["agent_id"]))["parent_id"] == lead.id
+        assert _agent_to_response(lead)["parent_id"] is None
+        await _stop_all(mgr)

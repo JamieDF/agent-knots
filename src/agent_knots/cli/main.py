@@ -54,6 +54,34 @@ def launch(
         _launch_web(host, port)
 
 
+def _recover_interrupted_sessions() -> None:
+    """Sessions left live by a previous run (crash, restart, or never
+    stopped) become history entries marked interrupted. Only the cockpit
+    launch does this: it is the process that owns long-running sessions."""
+    from agent_knots.config import db_path
+    from agent_knots.session.persist import recover_interrupted
+
+    try:
+        recovered = recover_interrupted(db_path())
+    except Exception as exc:  # never block startup on history bookkeeping
+        typer.echo(f"Warning: could not recover previous sessions: {exc}")
+        return
+    if recovered:
+        from agent_knots.session.persist import DORMANT, get_session_row
+
+        leads = sum(
+            1 for sid in recovered
+            if (get_session_row(db_path(), sid) or {}).get("state") == DORMANT
+        )
+        ended = len(recovered) - leads
+        parts = []
+        if ended:
+            parts.append(f"{ended} session{'s' if ended != 1 else ''} marked interrupted")
+        if leads:
+            parts.append(f"{leads} lead{'s' if leads != 1 else ''} ready to resume")
+        typer.echo("From the last run: " + ", ".join(parts) + ".")
+
+
 def _launch_web(host: str, port: int) -> None:
     """Launch the FastAPI web cockpit."""
     import uvicorn
@@ -70,6 +98,7 @@ def _launch_web(host: str, port: int) -> None:
     # second instance here would mean unlocking via the Settings UI never
     # unlocks the store agent sessions actually read from.
     mgr = SessionManager(sessions_dir(), vault=VaultStore(vault_dir()))
+    _recover_interrupted_sessions()
 
     # __file__ is src/agent_knots/cli/main.py → 4 parents up = project root.
     static_dir = Path(__file__).resolve().parent.parent.parent.parent / "frontend" / "dist"
@@ -92,6 +121,7 @@ def _launch_tui() -> None:
     from agent_knots.cockpit.tui.app import CockpitApp
 
     mgr = SessionManager(sessions_dir(), vault=VaultStore(vault_dir()))
+    _recover_interrupted_sessions()
     app = CockpitApp(mgr)
     app.run()
 

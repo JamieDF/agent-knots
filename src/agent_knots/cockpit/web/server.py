@@ -13,18 +13,32 @@ settings,vault,mcp,tools,workflows,review,fs}.py.
 """
 
 from pathlib import Path
-from typing import Optional
 from urllib.parse import urlencode
 
 from fastapi import FastAPI, Form, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from agent_knots.cockpit.web.auth import Auth, COOKIE_NAME, verify_token
+from agent_knots.cockpit.web.auth import COOKIE_NAME, Auth, verify_token
 from agent_knots.cockpit.web.htmltemplates import LOGIN_HTML, SPA_SHELL_HTML
 from agent_knots.cockpit.web.routes import (
-    agents, fs, mcp, playground, review, settings as settings_routes, tasks, tools,
-    vault as vault_routes, wastebin, workflows, workspaces,
+    agents,
+    fs,
+    lead,
+    mcp,
+    playground,
+    review,
+    tasks,
+    tools,
+    wastebin,
+    workflows,
+    workspaces,
+)
+from agent_knots.cockpit.web.routes import (
+    settings as settings_routes,
+)
+from agent_knots.cockpit.web.routes import (
+    vault as vault_routes,
 )
 from agent_knots.config import cockpit_token_file, vault_dir
 from agent_knots.session.manager import SessionManager
@@ -33,7 +47,7 @@ from agent_knots.vault.store import VaultStore
 
 def create_app(
     session_manager: SessionManager,
-    static_dir: Optional[Path] = None,
+    static_dir: Path | None = None,
 ) -> FastAPI:
     """Create and configure the FastAPI application.
 
@@ -133,6 +147,7 @@ def create_app(
     # ── REST API ─────────────────────────────────────────────────────────
 
     app.include_router(agents.create_router(session_manager, auth))
+    app.include_router(lead.create_router(session_manager))
     app.include_router(tasks.create_router(session_manager))
     app.include_router(workspaces.create_router())
     app.include_router(playground.create_router(session_manager))

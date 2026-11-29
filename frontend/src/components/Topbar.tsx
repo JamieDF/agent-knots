@@ -12,7 +12,8 @@ interface Props {
 }
 
 const NAV_ITEMS = [
-  { to: '/', label: 'Dashboard', end: true },
+  { to: '/', label: 'Chat', end: true },
+  { to: '/agents', label: 'Agents', end: false },
   { to: '/tasks', label: 'Tasks', end: false },
   { to: '/review', label: 'Review', end: false },
   { to: '/workflows', label: 'Workflows', end: false },
@@ -32,6 +33,7 @@ function Topbar({ agents }: Props) {
 
   return (
     <header
+      className="ak-topbar"
       style={{
         display: 'flex',
         alignItems: 'center',
@@ -47,10 +49,10 @@ function Topbar({ agents }: Props) {
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 15, color: 'var(--ink)', paddingRight: 4 }}>
         <img src={theme === 'dark' ? '/logoDark.svg' : '/logo.svg'} alt="agent-knots" style={{ height: 16, width: 'auto' }} />
-        agent-knots
+        <span className="ak-topbar-hide-narrow">agent-knots</span>
       </div>
 
-      <nav style={{ display: 'flex', gap: 2 }}>
+      <nav className="ak-topbar-nav" style={{ display: 'flex', gap: 2 }}>
         {NAV_ITEMS.map(item => (
           <NavLink
             key={item.to}
@@ -58,6 +60,7 @@ function Topbar({ agents }: Props) {
             end={item.end}
             style={({ isActive }) => ({
               padding: '5px 12px',
+              whiteSpace: 'nowrap',
               borderRadius: 8,
               fontSize: 13,
               fontWeight: 500,
@@ -74,6 +77,7 @@ function Topbar({ agents }: Props) {
       <WorkspaceSwitcher />
 
       <div
+        className="ak-topbar-hide-narrow"
         style={{
           marginLeft: 8, padding: '4px 10px', borderRadius: 8,
           background: 'var(--card2)', fontSize: 11.5, fontFamily: 'var(--font-mono)',
@@ -94,12 +98,14 @@ function Topbar({ agents }: Props) {
         </button>
         <button
           onClick={() => setShowNewSession(true)}
+          title="New session"
+          aria-label="New session"
           style={{
             padding: '6px 14px', borderRadius: 8, fontSize: 12.5, fontWeight: 600,
             background: 'var(--acc)', color: 'var(--acc-ink)',
           }}
         >
-          + New session
+          +<span className="ak-topbar-hide-narrow"> New session</span>
         </button>
       </div>
 

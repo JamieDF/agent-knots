@@ -10,23 +10,28 @@ from pathlib import Path
 from fastapi import APIRouter, Form, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 
 try:
-    import pty
     import fcntl
+    import pty
     import struct
     import termios
     HAS_PTY = True
 except ImportError:  # Windows has no pty module
     HAS_PTY = False
 
-from agent_knots.cockpit.web.auth import Auth, COOKIE_NAME, verify_token
-from agent_knots.cockpit.web.decorators import raises_as
-from agent_knots.cockpit.web.models import AutonomousRequest, CheckpointRequest, CreateSessionRequest
-from agent_knots.events import serialize_event
 from agent_knots import provider as provider_module
 from agent_knots import usage as usage_module
+from agent_knots.cockpit.web.auth import COOKIE_NAME, Auth, verify_token
+from agent_knots.cockpit.web.decorators import raises_as
+from agent_knots.cockpit.web.models import (
+    AutonomousRequest,
+    CheckpointRequest,
+    CreateSessionRequest,
+)
+from agent_knots.events import serialize_event
 from agent_knots.policies.store import PolicyStore
 from agent_knots.session.manager import SessionManager
-from agent_knots.storage import task_store as get_task_store, wastebin_store
+from agent_knots.storage import task_store as get_task_store
+from agent_knots.storage import wastebin_store
 
 
 def _summarize_last_activity(session) -> str:
@@ -104,6 +109,7 @@ def _agent_to_response(session) -> dict:
         "advisory": session.advisory,
         "role": session.role,
         "last_activity": _summarize_last_activity(session),
+        "parent_id": session.parent_id,
     }
 
 
@@ -129,6 +135,8 @@ def _wastebin_entry_to_agent_response(entry) -> dict:
         "advisory": entry.advisory,
         "role": entry.role,
         "last_activity": "",
+        "ended_reason": entry.ended_reason,
+        "stopped_at": entry.stopped_at,
     }
 
 
@@ -142,6 +150,16 @@ def create_router(session_manager: SessionManager, auth: Auth) -> APIRouter:
         if project:
             sessions = [s for s in sessions if s.project_id == project]
         return {"agents": [_agent_to_response(s) for s in sessions]}
+
+    @router.get("/api/agents/history")
+    async def list_agent_history(project: str = Query(""), limit: int = Query(50, ge=1, le=500)):
+        """Ended sessions, newest first: stopped by someone, or
+        interrupted because agent-knots went down while they were live.
+        Each can be reopened via /api/agent/{id} and its events stream."""
+        entries = wastebin_store().list()
+        if project:
+            entries = [e for e in entries if e.project_id == project]
+        return {"agents": [_wastebin_entry_to_agent_response(e) for e in entries[:limit]]}
 
     @router.get("/api/agents/pending-questions")
     async def list_pending_questions():
@@ -230,7 +248,7 @@ def create_router(session_manager: SessionManager, auth: Auth) -> APIRouter:
 
                     try:
                         event = await asyncio.wait_for(q.get(), timeout=15.0)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         # Send keepalive.
                         yield ": keepalive\n\n"
                         continue
@@ -432,9 +450,12 @@ def create_router(session_manager: SessionManager, auth: Auth) -> APIRouter:
 
     @router.post("/api/agent/{agent_id}/send")
     async def agent_send(agent_id: str, message: str = Form(...)):
-        """Send a message to an agent."""
-        await session_manager.send(agent_id, message)
-        return {"status": "ok"}
+        """Send a message to an agent: now if it's idle, otherwise queued
+        for when its current turn ends ("sent" / "queued")."""
+        status = await session_manager.deliver(agent_id, message, source="user")
+        if status == "gone":
+            raise HTTPException(status_code=404, detail="Agent not found")
+        return {"status": "ok", "delivery": status}
 
     @router.post("/api/agent/{agent_id}/interrupt")
     @raises_as(404)

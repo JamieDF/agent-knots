@@ -4,6 +4,7 @@ import ConfirmDialog from '../../components/ConfirmDialog'
 import WorkspaceDialog from '../../components/WorkspaceDialog'
 import { deleteWorkspace, fetchSettings, fetchWorkspaces, saveSettings, updateWorkspace, type Workspace } from '../../lib/api'
 import { accentTextBtnStyle, deleteBtnStyle } from './shared'
+import { shortPath } from '../../lib/format'
 
 export function WorkspacesCard() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
@@ -77,7 +78,7 @@ export function WorkspacesCard() {
         <div key={w.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderBottom: '1px solid var(--line)' }}>
           <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--mut)', minWidth: 80 }}>{w.id}</span>
           <span style={{ fontSize: 13, color: 'var(--ink)', flex: 1 }}>{w.name}</span>
-          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--mut)' }}>{w.repository || '—'}</span>
+          <span title={w.repository || undefined} style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--mut)', maxWidth: 220, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{w.repository ? shortPath(w.repository) : '—'}</span>
           {/* Worth surfacing: it's the difference between agents
               working on a copy and agents working in your checkout. */}
           {w.managed && <Chip mono soft>managed</Chip>}
@@ -95,7 +96,7 @@ export function WorkspacesCard() {
             <div key={w.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderBottom: '1px solid var(--line)', opacity: 0.6 }}>
               <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--mut)', minWidth: 80 }}>{w.id}</span>
               <span style={{ fontSize: 13, color: 'var(--ink)', flex: 1 }}>{w.name}</span>
-              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--mut)' }}>{w.repository || '—'}</span>
+              <span title={w.repository || undefined} style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--mut)', maxWidth: 220, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{w.repository ? shortPath(w.repository) : '—'}</span>
               <button onClick={() => setArchived(w.id, false)} style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--acc)' }}>Unarchive</button>
               <button onClick={() => setDeleteTarget(w)} style={deleteBtnStyle}>✕</button>
             </div>

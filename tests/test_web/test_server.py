@@ -31,8 +31,8 @@ def auth_token(agent_knots_home):
     load_or_create_token is idempotent, so it doesn't matter whether this
     or create_app()'s own Auth(...) call creates the file first — both
     read/write the same path and agree on the same value."""
-    from agent_knots.config import cockpit_token_file
     from agent_knots.cockpit.web.auth import load_or_create_token
+    from agent_knots.config import cockpit_token_file
     return load_or_create_token(cockpit_token_file())
 
 
@@ -742,6 +742,7 @@ class TestTerminalWebSocket:
         working_dir, send a command over the websocket, and read its
         actual output back — not mocked."""
         from starlette.testclient import TestClient
+
         from agent_knots.session.manager import Session
 
         (tmp_path / "marker.txt").write_text("")
@@ -1873,17 +1874,17 @@ class TestFinishTask:
     async def test_merge_is_refused_while_a_session_owns_the_repo(
         self, authed_client, session_manager, tmp_path,
     ):
-        """A merge moves HEAD. Doing that under a live session is exactly
-        what _repo_writers exists to prevent."""
+        """Merging a branch while a live session is still writing to it
+        would race whatever it commits next."""
+        from agent_knots.session.manager import Session
+
         task, repo, branch = await self._done_task_with_work(authed_client, tmp_path, "land3")
-        session_manager._repo_writers[str(repo)] = "someone-else"
-        session_manager._sessions["someone-else"] = object()
+        session_manager._sessions["someone-else"] = Session(id="someone-else", branch=branch)
         try:
             resp = await authed_client.post(f"/api/tasks/{task['id']}/merge")
             assert resp.status_code == 409
             assert "still working" in resp.json()["detail"]
         finally:
-            session_manager._repo_writers.pop(str(repo), None)
             session_manager._sessions.pop("someone-else", None)
 
     @pytest.mark.asyncio
@@ -2303,8 +2304,8 @@ class TestVaultSharedInstance:
         app = create_app(mgr)
         transport = ASGITransport(app=app)
 
-        from agent_knots.config import cockpit_token_file
         from agent_knots.cockpit.web.auth import load_or_create_token
+        from agent_knots.config import cockpit_token_file
         token = load_or_create_token(cockpit_token_file())
 
         async with AsyncClient(
@@ -2666,9 +2667,11 @@ class TestWastebinAPI:
         branch = session_obj.branch
         assert branch
 
-        # Make the working tree dirty so the branch survives stop()
+        # Make the session's worktree dirty so the branch survives stop()
         # (see the dirty-tree fix — otherwise it'd already be gone).
-        (repo / "a.txt").write_text("one\ntwo\n")
+        worktree = Path(session_obj.working_dir)
+        assert worktree != repo  # agents work in their own worktree
+        (worktree / "a.txt").write_text("one\ntwo\n")
 
         await authed_client.delete(f"/api/agent/{session_id}")
         result = subprocess.run(
@@ -2906,3 +2909,72 @@ class TestPlaygroundSeeding:
         })
         assert resp.status_code == 400
         assert "manifest" in resp.json()["detail"].lower()
+
+
+class TestReviewInWorktrees:
+    """Agents work in their own git worktree; Review must find the task's
+    pending changes there, and approving commits onto the task's branch
+    without touching the user's own checkout."""
+
+    @pytest.mark.asyncio
+    async def test_review_sees_and_commits_worktree_changes(
+        self, authed_client, session_manager, tmp_path, monkeypatch,
+    ):
+        monkeypatch.setenv("AGENT_KNOTS_API_KEY", "sk-fake")
+        monkeypatch.setenv("AGENT_KNOTS_MODEL", "fake/model")
+        monkeypatch.setenv("AGENT_KNOTS_BASE_URL", "http://fake-does-not-exist.invalid")
+
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        for args in (["init", "-q", "-b", "main"], ["config", "user.email", "t@example.com"],
+                     ["config", "user.name", "T"]):
+            subprocess.run(["git", *args], cwd=repo, check=True)
+        (repo / "a.txt").write_text("one\n")
+        subprocess.run(["git", "add", "a.txt"], cwd=repo, check=True)
+        subprocess.run(["git", "commit", "-qm", "init"], cwd=repo, check=True)
+
+        await authed_client.post(
+            "/api/workspaces", json={"id": "wt-repo", "name": "WT", "repository": str(repo)},
+        )
+        created = await authed_client.post(
+            "/api/tasks", json={"title": "Add a second line", "project": "wt-repo"},
+        )
+        task_id = created.json()["id"]
+        started = await authed_client.post(
+            "/api/sessions",
+            json={"prompt": "", "mode": "agent", "task_id": task_id, "project_id": "wt-repo"},
+        )
+        session = session_manager.get(started.json()["id"])
+        assert session.branch == "knots/add-a-second-line"
+        task_resp = (await authed_client.get(f"/api/tasks/{task_id}")).json()
+        assert task_resp.get("task", task_resp)["branch"] == "knots/add-a-second-line"
+        worktree = Path(session.working_dir)
+        assert worktree != repo
+
+        (worktree / "a.txt").write_text("one\ntwo\n")
+
+        diffs = (await authed_client.get(f"/api/review/diffs?task_id={task_id}")).json()
+        assert diffs["branch"] == "knots/add-a-second-line"
+        assert [d["file"] for d in diffs["diffs"]] == ["a.txt"]
+
+        from agent_knots.storage import task_store
+        from agent_knots.task.models import TaskStatus
+
+        store = task_store()
+        task = store.get(task_id)
+        task.status = TaskStatus.REVIEW
+        store.update(task)
+        approved = await authed_client.post("/api/review/approve", json={"task_id": task_id})
+        assert approved.status_code == 200, approved.text
+
+        log = subprocess.run(
+            ["git", "log", "--oneline", "knots/add-a-second-line"],
+            cwd=repo, capture_output=True, text=True, check=True,
+        ).stdout
+        assert "Approved via Review" in log
+        # The user's own checkout never moved and never saw the change.
+        head = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=repo,
+                              capture_output=True, text=True, check=True).stdout.strip()
+        assert head == "main"
+        assert (repo / "a.txt").read_text() == "one\n"
+        await authed_client.delete(f"/api/agent/{session.id}")

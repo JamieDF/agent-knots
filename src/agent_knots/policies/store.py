@@ -6,7 +6,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from agent_knots.policies.models import DEFAULT_POLICIES, Policy
+from agent_knots.policies.models import DEFAULT_POLICIES, ENFORCED_KEYS, Policy
 from agent_knots.storage.blobs import KEY_POLICIES, get_blob, set_blob
 
 
@@ -21,7 +21,7 @@ def _policy_from_dict(d: dict[str, Any]) -> Policy:
     return Policy(
         key=d["key"], label=d["label"], description=d.get("description", ""),
         enabled=d.get("enabled", False), value=d.get("value", ""),
-        enforced=d.get("enforced", False),
+        enforced=d["key"] in ENFORCED_KEYS,
     )
 
 

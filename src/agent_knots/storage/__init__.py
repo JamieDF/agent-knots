@@ -9,12 +9,14 @@ from agent_knots.storage.db import close_connection
 
 if TYPE_CHECKING:
     from agent_knots.project.store import ProjectStore
+    from agent_knots.session.persist import SessionRecorder
     from agent_knots.task.store import TaskStore
     from agent_knots.wastebin import WastebinStore
 
 _task_store: TaskStore | None = None
 _project_store: ProjectStore | None = None
 _wastebin_store: WastebinStore | None = None
+_session_recorder: SessionRecorder | None = None
 
 
 def task_store() -> TaskStore:
@@ -47,9 +49,22 @@ def wastebin_store() -> WastebinStore:
     return _wastebin_store
 
 
+def session_recorder() -> SessionRecorder:
+    """Return the shared SessionRecorder (batched session/event writes)."""
+    global _session_recorder
+    from agent_knots.session.persist import SessionRecorder
+
+    if _session_recorder is None:
+        _session_recorder = SessionRecorder(db_path())
+    return _session_recorder
+
+
 def reset_stores() -> None:
     """Clear cached store instances and close the DB connection (tests only)."""
-    global _task_store, _project_store, _wastebin_store
+    global _task_store, _project_store, _wastebin_store, _session_recorder
+    if _session_recorder is not None:
+        _session_recorder.close()
+        _session_recorder = None
     _task_store = None
     _project_store = None
     _wastebin_store = None

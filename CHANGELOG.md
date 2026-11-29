@@ -5,6 +5,126 @@ All notable changes to agent-knots are documented here.
 ## [Unreleased]
 
 ### Added
+- **CI.** GitHub Actions runs on every pull request and push to `main`:
+  ruff and pytest for the backend, and the type-checked build plus oxlint
+  for the frontend. Ruff enforces every configured rule except long lines
+  (E501), which still have ~150 offenders to clean up.
+- **The No sudo policy is enforced.** With it on, an agent's shell
+  command that runs `sudo` is refused with a message telling it to do
+  without or ask you. It's checked on every command, so switching it
+  applies to agents already running. Whether a policy is enforced now
+  comes from the code rather than the saved policy list, so this reaches
+  existing installs.
+- **The lead chat is the home screen.** `/` is now a conversation with
+  the lead for the current workspace scope; "All workspaces" talks to the
+  global lead. Reports and questions from agents the lead started show as
+  compact, expandable cards rather than as your own messages, and a rail
+  lists the lead's agents (state and branch) and anything waiting on you.
+  Messages sent while the lead is busy are queued and shown as such
+  (`POST /api/lead/{id}/message`), never run as a second turn on top.
+  "New conversation" ends the lead and starts a fresh one. The old
+  Dashboard is now the **Agents** screen at `/agents`, and an agent
+  thread's back arrow goes there. Agent responses include `parent_id`.
+- **A lead agent per workspace, plus a global one, that survives
+  restarts.** The lead is the agent you talk to: it answers questions,
+  plans, makes tasks, and hands real changes to subagents
+  (`spawn_agent`), then checks and reports what they bring back. It
+  works in the workspace's folder but never branches or edits there: its
+  tools are restricted to reading (`read_file`, `list_dir`, `git_log`,
+  `list_workspaces`), tasks, subagents and `ask_user`. The global lead
+  (no workspace) can see every workspace, sends work to one with
+  `spawn_agent(workspace=...)`, and is told to ask which workspace when
+  a request is ambiguous.
+
+  A lead is a conversation, not a run. Every session's model-facing
+  conversation is now saved after each turn (new `session_messages`
+  table, schema version 5). If agent-knots goes down, recovery marks a
+  lead *dormant* instead of ending it, and the next `POST /api/lead` for
+  that workspace resumes it with the same id, its conversation and its
+  transcript, with a "restarted" marker in between. Stopping a lead ends
+  it; the next request starts a fresh one.
+
+  New endpoints: `POST /api/lead` (`{"project_id": ...}`, omit for the
+  global lead) returns the running, resumed or newly started lead;
+  `GET /api/leads` lists running and dormant leads; `GET /api/lead?project=`
+  peeks without starting one. Talking to a lead uses the ordinary agent
+  endpoints. Long conversations rely on Strands' default sliding window
+  for now; summarising older context is still to do.
+- **Agents can start and supervise other agents, and hear back from
+  them.** `delegate_task` was fire-and-forget: it started the subagent
+  with no workspace (so it worked in an empty folder, not the parent's
+  repo), recorded no link to the parent, and told the parent to poll
+  `read_task` with no signal that anything had finished.
+
+  It's replaced by five tools for top-level sessions: `spawn_agent`,
+  `list_agents`, `check_agent`, `message_agent` and `stop_agent`.
+  `spawn_agent` creates a sub-task in the parent's workspace and starts
+  an agent on it, which in a git workspace gets its own branch and
+  worktree (named after the sub-task). It returns straight away, or with
+  `wait=true` blocks until the subagent's first turn is done.
+
+  When a subagent finishes a turn, its result is posted into the
+  parent's conversation as a new turn: state, task progress, criteria
+  met, files changed, branch, and its reply. When a subagent asks a
+  question, the parent hears it first and can answer with
+  `message_agent` or ask you. Messages that arrive while a session is
+  mid-turn queue up and are delivered when the turn ends, so a session
+  never runs two turns at once. Messages between agents carry a
+  `source` (`subagent`, `parent`, `inbox`) on their event so the UI can
+  tell them from yours.
+
+  Subagents can't spawn their own (one level keeps fan-out bounded), and
+  a parent can run at most four at once.
+- **Each agent works in its own git worktree, on a readable branch.**
+  Agents used to check their branch out in the workspace's repo itself:
+  your own checkout moved under you, a second agent in the same repo
+  had to share the first one's working tree, and after a restart a new
+  agent could pick up another agent's unreviewed files.
+
+  A writer session now gets a worktree under
+  `~/.agent-knots/worktrees/<repo>-<hash>/<branch>` and works there. Your
+  checkout stays on whatever you left it on, and agents on different
+  tasks in one repo never see each other's files. A task keeps one
+  branch and one worktree across sessions, so resuming it lands back on
+  the same uncommitted work; a second *live* writer on the same task is
+  still refused. Advisory sessions (the Reviewer) read the writer's
+  worktree.
+
+  Branch names are readable: a task's branch is its title
+  (`knots/persist-transcripts-as-they-stream`, with `-2` on a clash),
+  stored on the task as `Task.branch` and returned by the task API; a
+  session without a task uses the agent's name plus what it was asked
+  (`knots/witty-sparrow-write-a-proof-file`). Tasks from before this keep
+  resolving to their old hash-suffixed branch.
+
+  Review, approve and finish find a task's changes in its worktree.
+  Stopping a session removes its worktree only if it holds no work;
+  deleting it from the wastebin removes the worktree and its branch. If
+  `git worktree add` fails, sessions fall back to the old in-place
+  checkout.
+- **Sessions and their transcripts now survive a restart.** Sessions
+  lived only in memory: a stopped session left a wastebin tombstone, but
+  one that was never stopped, or anything running when the server was
+  restarted or killed, vanished along with its whole transcript.
+
+  Every session now has a row in a new `sessions` table (written when it
+  starts, after each turn, and when it ends) and every event it
+  broadcasts goes to a new `session_events` table. Writes are batched on
+  a background thread with their own SQLite connection, so the event
+  loop never waits on disk; `stop()` flushes before returning so a
+  replay straight after stopping sees the final events.
+
+  On `agent-knots launch`, any session still marked live whose process
+  is gone becomes a history entry with `ended_reason: "interrupted"` and
+  its full transcript, reopenable like any stopped session. Its end
+  marker says whether it left uncommitted changes on its branch. New
+  `GET /api/agents/history` lists ended sessions (stopped or
+  interrupted), newest first.
+
+  The wastebin now reads transcripts from the database (falling back to
+  the old `<id>.history.json` files) and deleting an entry removes its
+  stored transcript. Schema version 4.
+
 - **Approved work can now reach the mainline.** Approve committed onto
   the task's branch and stopped there — `git merge` was never invoked
   anywhere in the codebase — so a task could read `done` while its
@@ -127,6 +247,67 @@ All notable changes to agent-knots are documented here.
   poll, instead of a bare "working…"/"idle" word with no content.
 
 ### Fixed
+- **A local model's thinking shows up.** Models that send their reasoning
+  in a separate `reasoning_content` field (Qwen on llama.cpp, among
+  others) reach agent-knots as Strands reasoning events, which were
+  dropped: the agent could think for 40 seconds with nothing on screen.
+  They now appear as the usual collapsible "thinking" line. Found running
+  against a real local model.
+- **Audit fixes for the session, worktree and lead work above:**
+  - Deleting a session from history (or the retention sweep) no longer
+    removes a worktree that another session of the same task still uses.
+    It checks the branch checked out there now and any other history
+    entry pointing at it; only the last reference removes it.
+  - Two messages reaching an idle agent at the same moment (two subagent
+    reports, or a report and your message) no longer start two turns at
+    once: a send counts as busy from the moment it's requested, sends
+    take a per-session lock, and the end-of-turn flush reserves the
+    session before scheduling.
+  - A writer that can't get its own worktree or branch is refused with a
+    clear reason instead of starting in your checkout; choosing a branch
+    name and creating it is one locked step, so two same-titled tasks
+    get `knots/x` and `knots/x-2`.
+  - A worktree folder deleted by hand is pruned and recreated instead of
+    being reused as a working directory that doesn't exist.
+  - Queued lead messages are delivered one sender at a time (yours never
+    merge into an agent report), and every "queued" bubble a delivery
+    covers is cleared.
+  - Switching workspace drops the previous lead's event stream before
+    the next lead opens.
+  - `spawn_agent`: a slow start is reported as "starting" (it carries
+    on) rather than failed, and a timed-out wait stops polling.
+  - Saved agent conversations keep binary content (images, documents)
+    as base64, so it comes back intact on resume.
+- **Nothing on screen pretends to work any more.** Removed or hidden:
+  the dashboard's auto-assign toggle (no scheduler read it), policies
+  that weren't enforced (shown with a "not enforced" chip), the spend cap
+  and every cost figure (cost was a flat placeholder estimate), the
+  "Phone push" integration (nothing was ever sent), the MCP servers
+  section (servers were stored but never connected to agents), and
+  checkpoint/revert (reverting restored nothing). Token counts stay.
+- **The agent terminal renders properly.** Its font string contained a
+  CSS `var()`, which isn't valid where xterm measures characters, so it
+  measured one font and drew another: every letter sat in a too-wide
+  cell. It also waits for the font to load before measuring, re-fits
+  correctly after being hidden, and the side panel opens wider (about 60
+  columns) by default.
+- **Paths are readable.** Workspace paths show as `~/code/agent-knots`
+  or `/srv/…/repo` with the full path on hover, instead of overflowing.
+- **The top bar works on phones.** The nav gets its own row that
+  scrolls sideways; the page no longer scrolls horizontally.
+- **Done tasks no longer show "0/4" on the board.** Those dots count
+  plan steps, which aren't ticked off when a task finishes; they're now
+  only shown for tasks still in flight.
+- **A new session no longer picks up another session's unreviewed
+  files.** Agent work waits uncommitted on its branch until Review. After
+  a restart nothing owned the repo any more, so the next session ran
+  `git checkout -b` from base and git carried those files onto its new
+  branch. It now skips branching and says which earlier branch still has
+  uncommitted changes. Resuming the same task still lands on its own
+  branch as before. It still shares the working tree; per-session
+  worktrees are the full fix.
+- Tests no longer write into the real `~/.agent-knots`: every test gets
+  its own `AGENT_KNOTS_HOME` by default.
 - **Review hid the agent's actual work, then committed it unseen.**
   `_git_diff_stat` listed only tracked modifications (`git diff
   --numstat`), but approve stages with `git add -A`. So the single most

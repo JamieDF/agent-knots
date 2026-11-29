@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_knots.events import Event, EventType, ToolCall
+from agent_knots.events import Event, EventType
 from agent_knots.session.manager import Session, SessionManager
 
 
@@ -110,22 +110,27 @@ class TestChunkToEvent:
         })
         assert evt is None
 
-    def test_data_delta_incremental(self):
-        """data+delta only emits the new portion after first call."""
-        state = {}
-        # First chunk: full text.
-        evt = SessionManager._chunk_to_event("sid", {
-            "data": "hello", "delta": {"text": "hello"},
-        }, state)
-        assert evt is not None
-        assert evt.message == "hello"
+    def test_data_delta_is_emitted_as_is(self):
+        """Strands sends each text fragment once, as an increment. A
+        fragment equal to (or starting with) the one before is new text:
+        this used to drop it, turning "PINEAPPLE-77" into "PINEAPPLE-7"."""
+        state: dict = {}
+        out = []
+        for frag in ["PINEAPPLE-", "7", "7", " and ", "and", " the", " the", "re"]:
+            evt = SessionManager._chunk_to_event("sid", {"data": frag, "delta": {"text": frag}}, state)
+            out.append(evt.message)
+        assert "".join(out) == "PINEAPPLE-77 and and the there"
 
-        # Second chunk: same prefix + new text — only new emitted.
-        evt = SessionManager._chunk_to_event("sid", {
-            "data": "hello world", "delta": {"text": "hello world"},
-        }, state)
-        assert evt is not None
-        assert evt.message == " world"
+    def test_think_tag_split_across_fragments(self):
+        state: dict = {}
+        evts = []
+        for frag in ["<thi", "nk>pondering</th", "ink>", "Answer < 4"]:
+            e = SessionManager._chunk_to_event("sid", {"data": frag, "delta": {"text": frag}}, state)
+            evts += e if isinstance(e, list) else [e] if e else []
+        thinking = "".join(e.message for e in evts if e.type == EventType.THINKING)
+        reply = "".join(e.message for e in evts if e.type == EventType.MESSAGE)
+        assert thinking == "pondering"
+        assert reply == "Answer < 4"
 
     def test_message_chunk(self):
         """Real Strands chunk: final message."""
@@ -159,7 +164,7 @@ class TestChunkToEvent:
         # one THINKING blob (that used to leak real response text into
         # the thinking bubble) or one MESSAGE blob (which would show the
         # tail of the model's reasoning as if it were the actual reply).
-        full = "<think>\nThe user wants to know X.\n</think>\n\n"
+        full = " wants to know X.\n</think>\n\n"
         evt2 = SessionManager._chunk_to_event("sid", {
             "data": full, "delta": {"text": full},
         }, state)
@@ -170,7 +175,7 @@ class TestChunkToEvent:
         assert evt2[1].type == EventType.MESSAGE
 
         # A subsequent fragment with no tags at all is back to MESSAGE.
-        full2 = full + "The answer is 4."
+        full2 = "The answer is 4."
         evt3 = SessionManager._chunk_to_event("sid", {
             "data": full2, "delta": {"text": full2},
         }, state)
@@ -235,6 +240,23 @@ class TestChunkToEvent:
         assert evt.type == EventType.MESSAGE
         assert "actual answer" in evt.message
         assert "reasoning" not in evt.message  # thinking stripped
+
+    def test_streamed_tool_call_emits_only_when_args_change(self):
+        """Real-model finding: one TOOL_CALL per streamed argument fragment
+        (778 events for 7 calls), nearly all repeating the same args."""
+        state: dict = {}
+        start = SessionManager._chunk_to_event("sid", {"event": {"contentBlockStart": {
+            "start": {"toolUse": {"toolUseId": "t1", "name": "shell_tool"}}}}}, state)
+        assert start.type == EventType.TOOL_CALL
+        events = []
+        raw = '{"command": "ls -la"}'
+        for i in range(1, len(raw) + 1):
+            evt = SessionManager._chunk_to_event("sid", {"type": "tool_use_stream", "current_tool_use": {
+                "toolUseId": "t1", "name": "shell_tool", "input": raw[:i]}}, state)
+            if evt is not None:
+                events.append(evt)
+        assert len(events) == 1
+        assert events[0].tool_call.args == {"command": "ls -la"}
 
     def test_tool_result_success_populates_tool_result(self):
         """Regression: Event.tool_result used to be left unset entirely
@@ -583,7 +605,8 @@ class TestProviderResolution:
         wins (most specific)."""
         monkeypatch.setenv("AGENT_KNOTS_HOME", str(tmp_path))
         # Set up settings with two provider profiles.
-        from agent_knots.settings import AgentSettings, ProviderProfile, Settings, save as save_settings
+        from agent_knots.settings import AgentSettings, ProviderProfile, Settings
+        from agent_knots.settings import save as save_settings
         save_settings(Settings(
             agent=AgentSettings(api_key="global-key"),
             providers=[
@@ -611,7 +634,8 @@ class TestProviderResolution:
     def test_workspace_provider_used_when_no_role_override(self, tmp_path, monkeypatch):
         """No role provider set → workspace provider is used."""
         monkeypatch.setenv("AGENT_KNOTS_HOME", str(tmp_path))
-        from agent_knots.settings import AgentSettings, ProviderProfile, Settings, save as save_settings
+        from agent_knots.settings import AgentSettings, ProviderProfile, Settings
+        from agent_knots.settings import save as save_settings
         save_settings(Settings(
             agent=AgentSettings(api_key="global-key"),
             providers=[
@@ -632,7 +656,8 @@ class TestProviderResolution:
     def test_role_model_overrides_profile_model(self, tmp_path, monkeypatch):
         """A role can pick a provider profile but swap just the model."""
         monkeypatch.setenv("AGENT_KNOTS_HOME", str(tmp_path))
-        from agent_knots.settings import AgentSettings, ProviderProfile, Settings, save as save_settings
+        from agent_knots.settings import AgentSettings, ProviderProfile, Settings
+        from agent_knots.settings import save as save_settings
         save_settings(Settings(
             agent=AgentSettings(api_key="global-key"),
             providers=[
@@ -688,7 +713,7 @@ class TestSessionManagerStart:
         await mgr.stop(session.id)
 
     @pytest.mark.asyncio
-    async def test_delegate_task_reaches_the_agent(self, sessions_dir, agent_knots_home):
+    async def test_spawn_agent_reaches_the_agent(self, sessions_dir, agent_knots_home):
         """Regression test: make_delegate_tool() used to be appended to the
         tool list *after* Agent(...) was already constructed, so the tool
         never actually reached the agent. Assert on the constructed
@@ -698,7 +723,7 @@ class TestSessionManagerStart:
             model="fake/model", api_key="fake-key", base_url="http://fake",
             runtime_override="inprocess",
         )
-        assert "delegate_task" in session._agent.tool_names
+        assert "spawn_agent" in session._agent.tool_names
         await mgr.stop(session.id)
 
     @pytest.mark.asyncio
@@ -796,7 +821,7 @@ class TestSessionManagerStart:
     async def test_custom_tool_bound_to_session_workspace(self, sessions_dir, agent_knots_home, tmp_path):
         """Regression test: custom tools used to run subprocess.run() with
         no cwd at all, ignoring the session's workspace entirely."""
-        from agent_knots.tools.registry import ToolRegistry, CustomTool
+        from agent_knots.tools.registry import CustomTool, ToolRegistry
 
         workspace = tmp_path / "workspace"
         workspace.mkdir()
@@ -837,8 +862,8 @@ class TestSessionManagerStart:
         prompt instead) used to sit idle forever — 'agent' mode looked
         broken until the user manually intervened. task_id alone must be
         enough to kick off the first turn."""
-        from agent_knots.task.models import Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import Task, new_task_id
 
         task = Task(id=new_task_id(), title="Do the thing")
         task_store().create(task)
@@ -876,21 +901,6 @@ class TestSessionBranches:
     """Per-session git branches — see gitutil.ensure_session_branch."""
 
     @pytest.mark.asyncio
-    async def test_creates_branch_for_a_repo_working_dir(self, sessions_dir, git_repo):
-        from agent_knots.gitutil import current_branch
-
-        # No task attached — exercises the base mechanism without
-        # entangling title-based naming (covered separately below and
-        # in test_gitutil.py).
-        mgr = SessionManager(sessions_dir)
-        result = await mgr._ensure_branch(str(git_repo), None, None, "sess1", False)
-
-        assert result.skipped_reason is None
-        assert result.name == "knots/session-sess1"
-        assert result.created is True
-        assert current_branch(git_repo) == "knots/session-sess1"
-
-    @pytest.mark.asyncio
     async def test_skips_when_no_working_dir(self, sessions_dir):
         mgr = SessionManager(sessions_dir)
         result = await mgr._ensure_branch(None, None, "tsk-1", "sess1", False)
@@ -921,118 +931,6 @@ class TestSessionBranches:
         assert current_branch(git_repo) == "main"
 
     @pytest.mark.asyncio
-    async def test_second_writer_in_same_repo_skips(self, sessions_dir, git_repo):
-        """Two writers would fight over HEAD; the second leaves the
-        first's checkout alone."""
-        mgr = SessionManager(sessions_dir)
-        first = Session(id="sess1", working_dir=str(git_repo))
-        mgr._sessions["sess1"] = first
-        mgr._repo_writers[str(git_repo)] = "sess1"
-
-        result = await mgr._ensure_branch(str(git_repo), None, "tsk-2", "sess2", False)
-
-        assert result.name is None
-        assert "already checked out by session sess1" in result.skipped_reason
-
-    @pytest.mark.asyncio
-    async def test_existing_branch_is_reused_not_recreated(self, sessions_dir, git_repo):
-        mgr = SessionManager(sessions_dir)
-        await mgr._ensure_branch(str(git_repo), None, None, "sess1", False)
-        mgr._repo_writers.clear()
-
-        result = await mgr._ensure_branch(str(git_repo), None, None, "sess1", False)
-
-        assert result.created is False
-        assert result.name == "knots/session-sess1"
-
-    @pytest.mark.asyncio
-    async def test_resuming_a_task_reuses_its_branch_across_sessions(
-        self, sessions_dir, git_repo, agent_knots_home,
-    ):
-        """The whole point of task-scoped naming: a second, later session
-        on the same task must check out the SAME branch a first session
-        (now stopped) already left behind — not a fresh one off main
-        that orphans whatever the first session did."""
-        from agent_knots.gitutil import current_branch
-        from agent_knots.task.models import Task, new_task_id
-        from agent_knots.storage import task_store
-
-        task = task_store().create(Task(id=new_task_id(), title="Resume me"))
-        mgr = SessionManager(sessions_dir)
-
-        first = await mgr._ensure_branch(str(git_repo), None, task.id, "sess1", False)
-        assert first.created is True
-        mgr._repo_writers.clear()  # simulate the first session having stopped
-
-        second = await mgr._ensure_branch(str(git_repo), None, task.id, "sess2", False)
-
-        assert second.created is False
-        assert second.name == first.name
-        assert current_branch(git_repo) == first.name
-
-    @pytest.mark.asyncio
-    async def test_stop_deletes_branch_with_no_commits(self, sessions_dir, git_repo):
-        from agent_knots.gitutil import branch_exists, current_branch
-
-        mgr = SessionManager(sessions_dir)
-        await mgr._ensure_branch(str(git_repo), None, None, "sess1", False)
-        session = Session(
-            id="sess1", working_dir=str(git_repo),
-            branch="knots/session-sess1", branch_created=True, branch_base="main",
-        )
-        mgr._sessions[session.id] = session
-
-        await mgr.stop(session.id)
-
-        assert branch_exists(git_repo, "knots/session-sess1") is False
-        assert current_branch(git_repo) == "main"
-
-    @pytest.mark.asyncio
-    async def test_stop_keeps_branch_that_has_commits(self, sessions_dir, git_repo):
-        import subprocess
-
-        from agent_knots.gitutil import branch_exists
-
-        mgr = SessionManager(sessions_dir)
-        await mgr._ensure_branch(str(git_repo), None, None, "sess1", False)
-        (git_repo / "work.txt").write_text("real work\n")
-        subprocess.run(["git", "add", "work.txt"], cwd=str(git_repo), check=True,
-                       capture_output=True)
-        subprocess.run(["git", "commit", "-qm", "work"], cwd=str(git_repo), check=True,
-                       capture_output=True)
-
-        session = Session(
-            id="sess1", working_dir=str(git_repo),
-            branch="knots/session-sess1", branch_created=True, branch_base="main",
-        )
-        mgr._sessions[session.id] = session
-        await mgr.stop(session.id)
-
-        assert branch_exists(git_repo, "knots/session-sess1") is True
-
-    @pytest.mark.asyncio
-    async def test_stop_keeps_a_dirty_but_uncommitted_branch(self, sessions_dir, git_repo):
-        """The dirty-tree fix: zero commits but uncommitted changes must
-        survive teardown too — not just branches with real commits.
-        Otherwise auto-stop-on-review would delete the branch and carry
-        the agent's unreviewed, uncommitted work onto base."""
-        from agent_knots.gitutil import branch_exists
-
-        mgr = SessionManager(sessions_dir)
-        await mgr._ensure_branch(str(git_repo), None, None, "sess1", False)
-        (git_repo / "work.txt").write_text("uncommitted work\n")
-
-        session = Session(
-            id="sess1", working_dir=str(git_repo),
-            branch="knots/session-sess1", branch_created=True, branch_base="main",
-        )
-        mgr._sessions[session.id] = session
-        await mgr.stop(session.id)
-
-        assert branch_exists(git_repo, "knots/session-sess1") is True
-        assert (git_repo / "work.txt").read_text() == "uncommitted work\n"
-
-    @pytest.mark.asyncio
     async def test_stop_releases_the_repo_for_the_next_writer(self, sessions_dir, git_repo):
         mgr = SessionManager(sessions_dir)
         session = Session(id="sess1", working_dir=str(git_repo))
@@ -1044,29 +942,13 @@ class TestSessionBranches:
         assert str(git_repo) not in mgr._repo_writers
 
     @pytest.mark.asyncio
-    async def test_start_records_branch_on_the_session(
-        self, sessions_dir, git_repo, agent_knots_home,
-    ):
-        mgr = SessionManager(sessions_dir)
-        session = await mgr.start(
-            model="fake/model", api_key="fake-key", base_url="http://fake",
-            working_dir=str(git_repo), runtime_override="inprocess",
-        )
-
-        assert session.branch == f"knots/session-{session.id}"
-        assert session.branch_created is True
-        assert session.branch_base == "main"
-        assert mgr._repo_writers[str(git_repo)] == session.id
-        await mgr.stop(session.id)
-
-    @pytest.mark.asyncio
     async def test_start_logs_the_branch_to_the_task(
         self, sessions_dir, git_repo, agent_knots_home,
     ):
         """The task YAML is the only durable record of which branch a
         session's work went to — sessions themselves are in-memory."""
-        from agent_knots.task.models import Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import Task, new_task_id
 
         store = task_store()
         task = store.create(Task(id=new_task_id(), title="Branch me"))
@@ -1092,8 +974,8 @@ class TestVaultCredentialInjection:
         self, sessions_dir, git_repo, agent_knots_home,
     ):
         from agent_knots.config import vault_dir
-        from agent_knots.task.models import Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import Task, new_task_id
         from agent_knots.vault.store import Credential, InjectionTemplate, VaultStore
 
         vault = VaultStore(vault_dir())
@@ -1124,8 +1006,8 @@ class TestVaultCredentialInjection:
         self, sessions_dir, git_repo, agent_knots_home,
     ):
         from agent_knots.config import vault_dir
-        from agent_knots.task.models import Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import Task, new_task_id
         from agent_knots.vault.store import VaultStore
 
         vault = VaultStore(vault_dir())  # never unlocked
@@ -1151,8 +1033,8 @@ class TestVaultCredentialInjection:
         """SessionManager(vault=None) is the default every existing test
         and CLI vault command relies on — required_credentials must not
         crash a session that has no vault to resolve them from."""
-        from agent_knots.task.models import Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import Task, new_task_id
 
         task = task_store().create(Task(
             id=new_task_id(), title="Needs a credential", required_credentials=["gh"],
@@ -1207,8 +1089,8 @@ class TestAgentToolTriggeredLifecycle:
     async def test_marking_own_task_done_via_tool_stops_the_session(
         self, sessions_dir, agent_knots_home,
     ):
-        from agent_knots.task.models import ReviewGate, Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import ReviewGate, Task, new_task_id
 
         task = task_store().create(Task(
             id=new_task_id(), title="Self-stop test", review_gate=ReviewGate.NONE,
@@ -1244,8 +1126,8 @@ class TestAgentToolTriggeredLifecycle:
         before this was found — so this one reproduces the same
         off-thread execution context Strands actually uses.
         """
-        from agent_knots.task.models import ReviewGate, Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import ReviewGate, Task, new_task_id
 
         task = task_store().create(Task(
             id=new_task_id(), title="Off-thread self-stop", review_gate=ReviewGate.NONE,
@@ -1268,8 +1150,8 @@ class TestAgentToolTriggeredLifecycle:
     async def test_log_progress_status_change_also_triggers_auto_stop(
         self, sessions_dir, agent_knots_home,
     ):
-        from agent_knots.task.models import ReviewGate, Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import ReviewGate, Task, new_task_id
 
         task = task_store().create(Task(
             id=new_task_id(), title="Log-progress self-stop", review_gate=ReviewGate.NONE,
@@ -1292,8 +1174,8 @@ class TestAgentToolTriggeredLifecycle:
     async def test_non_terminal_status_does_not_stop_the_session(
         self, sessions_dir, agent_knots_home,
     ):
-        from agent_knots.task.models import Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import Task, new_task_id
 
         task = task_store().create(Task(id=new_task_id(), title="Still going"))
         mgr = SessionManager(sessions_dir)
@@ -1319,8 +1201,8 @@ class TestAgentToolTriggeredLifecycle:
         """An error result (e.g. 'done' refused for unmet criteria) must
         not schedule side effects for a status change that never
         actually happened."""
-        from agent_knots.task.models import Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import Task, new_task_id
 
         task = task_store().create(Task(
             id=new_task_id(), title="Has unmet criteria",
@@ -1345,8 +1227,8 @@ class TestAgentToolTriggeredLifecycle:
     async def test_setting_the_same_status_does_not_schedule_anything(
         self, sessions_dir, agent_knots_home,
     ):
-        from agent_knots.task.models import Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import Task, new_task_id
 
         task = task_store().create(Task(id=new_task_id(), title="No-op status set"))
         mgr = SessionManager(sessions_dir)
@@ -1373,8 +1255,8 @@ class TestAgentToolTriggeredLifecycle:
         """The same tool call that stops the writer must also be able to
         fire a newly-enabled advisory role — matching the HTTP PATCH
         path's behavior exactly."""
-        from agent_knots.task.models import Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import Task, new_task_id
         from agent_knots.workflows.store import RolesStore
 
         # The role-fired session resolves its own provider config from
@@ -1413,8 +1295,8 @@ class TestAgentToolTriggeredLifecycle:
         going through a session (e.g. tests, or a disabled-tool
         fallback) — the refactor only added a session-aware wrapper
         around them, it didn't change their own behavior."""
-        from agent_knots.task.models import Task, new_task_id
         from agent_knots.storage import task_store
+        from agent_knots.task.models import Task, new_task_id
         from agent_knots.task.tools import _log_progress_impl, _update_task_status_impl
 
         task = task_store().create(Task(id=new_task_id(), title="Direct call"))
@@ -1422,3 +1304,22 @@ class TestAgentToolTriggeredLifecycle:
         assert result["status"] == "blocked"
         result2 = _log_progress_impl(task.id, "did a thing", status="in_progress")
         assert result2["status"] == "in_progress"
+
+
+class TestReasoningEvents:
+    """Models that send reasoning in a separate field (Qwen via llama.cpp's
+    `reasoning_content`) reach us as Strands reasoning events; they used to
+    be dropped, so nothing showed while the model thought."""
+
+    def test_reasoning_chunk_becomes_a_thinking_event(self):
+        from agent_knots.events import EventType
+
+        chunk = {"reasoningText": "Let me look at color.ts first.", "delta": {}, "reasoning": True}
+        evt = SessionManager._chunk_to_event("s1", chunk, {})
+        assert evt is not None
+        assert evt.type == EventType.THINKING
+        assert evt.message == "Let me look at color.ts first."
+
+    def test_empty_reasoning_chunk_is_ignored(self):
+        chunk = {"reasoningText": "", "delta": {}, "reasoning": True}
+        assert SessionManager._chunk_to_event("s1", chunk, {}) is None

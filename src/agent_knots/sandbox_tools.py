@@ -15,12 +15,13 @@ that's plain path resolution rather than an arbitrary shell command.
 from __future__ import annotations
 
 import os
+import re
 import signal
 import subprocess
 import tempfile
 import uuid
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from strands.tools import tool as _tool_dec
 
@@ -283,6 +284,9 @@ def make_sandboxed_shell(
                 instead of waiting for it to finish — use this for dev
                 servers or anything else meant to outlive this tool call.
         """
+        refusal = _policy_refusal(command)
+        if refusal:
+            return {"stdout": "", "stderr": refusal, "exit_code": 1, "error": refusal}
         env = env_provider() if env_provider else None
         if background:
             result = run_background(command, cwd=workspace, session_id=session_id, env=env)
@@ -292,6 +296,26 @@ def make_sandboxed_shell(
         return run_confined(command, cwd=workspace, max_output=max_output, env=env)
 
     return shell_tool
+
+
+_SUDO = re.compile(r"(?:^|[\s;&|(`])sudo(?:\s|$)")
+
+
+def _policy_refusal(command: str) -> str:
+    """Why the agent's shell command is refused by an enabled policy, or "".
+    Read on every call so toggling a policy applies to running agents."""
+    try:
+        from agent_knots.policies.store import PolicyStore
+
+        no_sudo = PolicyStore().get("no_sudo")
+    except Exception:
+        return ""
+    if no_sudo is not None and no_sudo.enabled and _SUDO.search(command):
+        return (
+            "Refused by the No sudo policy: this command uses sudo. "
+            "Do it without sudo, or ask the user."
+        )
+    return ""
 
 
 def make_sandboxed_editor(workspace: str, max_file_size: int = 10 << 20):

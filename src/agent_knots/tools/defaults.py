@@ -7,15 +7,14 @@ shell commands, and manage their task progress.
 
 from __future__ import annotations
 
-# ── strands_tools ────────────────────────────────────────────────────────────
+from strands_tools.calculator import calculator
 
+# ── strands_tools ────────────────────────────────────────────────────────────
 from strands_tools.editor import editor
 from strands_tools.shell import shell
-from strands_tools.calculator import calculator
 from strands_tools.think import think
 
 # ── task tools ───────────────────────────────────────────────────────────────
-
 from agent_knots.task.tools import (
     add_step,
     create_task,

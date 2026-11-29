@@ -260,7 +260,7 @@ class FocusScreen(Screen):
                 if len(self._events) > 500:
                     self._events = self._events[-500:]
                 static.update("\n".join(self._events))
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 continue
             except asyncio.CancelledError:
                 break

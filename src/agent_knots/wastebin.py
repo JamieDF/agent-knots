@@ -1,16 +1,15 @@
 """Tombstone records for stopped agent sessions.
 
-Sessions are never persisted anywhere — SessionManager._sessions is pure
-in-memory, and stop() simply pops one out. Without this, a session
-leaves zero trace once it ends: no history, and no way to find (let
-alone clean up) whatever git branch or auto-provisioned working
-directory it left behind. Every stop() now writes one entry here
-instead, giving the app its first real session history plus a place to
-browse/delete leftovers by hand, with an optional age-based sweep.
+Every ended session gets one entry here: stop() writes it, and startup
+recovery (session/persist.py) writes one with ended_reason="interrupted"
+for any session that was still live when agent-knots went down. That
+makes this both the session history and the place to browse/delete
+leftover branches and workdirs by hand, with an optional age-based sweep.
 
 Metadata lives in state.db (indexed session_id / task_id / stopped_at).
 The session's full event history is deliberately NOT in that row — it
-is written to a sibling <id>.history.json under wastebin_dir(). list()
+lives in the session_events table, recorded while the session ran (older
+entries have a sibling <id>.history.json under wastebin_dir()). list()
 (Task Detail's "Past sessions", the Settings Wastebin card, the Review
 task list) only ever needs the small metadata fields; a real session's
 history can run to tens of thousands of events, and loading that on
@@ -33,7 +32,13 @@ from pathlib import Path
 from typing import Any
 
 from agent_knots.config import wastebin_dir
-from agent_knots.gitutil import delete_branch_force, is_repo
+from agent_knots.gitutil import (
+    current_branch,
+    delete_branch_force,
+    is_linked_worktree,
+    is_repo,
+    remove_worktree_force,
+)
 from agent_knots.storage.db import get_connection
 
 
@@ -58,6 +63,9 @@ class WastebinEntry:
     cost_usd: float = 0.0
     started_at: float = 0.0
     stopped_at: float = field(default_factory=time.time)
+    # Why it ended: "stopped" (someone pressed Stop) or "interrupted"
+    # (agent-knots went down while it was live; see session/persist.py).
+    ended_reason: str = "stopped"
 
 
 def _entry_from_dict(d: dict[str, Any]) -> WastebinEntry:
@@ -79,6 +87,7 @@ def _entry_from_dict(d: dict[str, Any]) -> WastebinEntry:
         cost_usd=d.get("cost_usd", 0.0),
         started_at=d.get("started_at", 0.0),
         stopped_at=d.get("stopped_at", 0.0),
+        ended_reason=d.get("ended_reason", "stopped"),
     )
 
 
@@ -88,6 +97,7 @@ class WastebinStore:
     _write_lock = threading.RLock()
 
     def __init__(self, db_path: Path, history_dir: Path | None = None) -> None:
+        self._db_path = Path(db_path)
         self._conn = get_connection(db_path)
         self._history_dir = Path(history_dir) if history_dir is not None else wastebin_dir()
         self._history_dir.mkdir(parents=True, exist_ok=True)
@@ -134,7 +144,19 @@ class WastebinStore:
         """The session's full event transcript — a separate, potentially
         large read from the metadata get()/list() above. Only call this
         for the one session actually being reopened, never in a loop
-        over list()'s results."""
+        over list()'s results.
+
+        Reads the session_events table first (where sessions record their
+        transcript as they run, see session/persist.py); falls back to the
+        legacy <id>.history.json for sessions stopped before that existed."""
+        from agent_knots.session.persist import get_events
+
+        try:
+            events = get_events(self._db_path, session_id)
+        except Exception:
+            events = []
+        if events:
+            return events
         path = self._history_path(session_id)
         if not path.exists():
             return []
@@ -219,7 +241,25 @@ class WastebinStore:
         if entry is None:
             raise ValueError(f"wastebin entry {session_id!r} not found")
 
-        if entry.branch and entry.branch not in protected_branches and entry.working_dir:
+        if entry.working_dir and is_linked_worktree(Path(entry.working_dir)):
+            # A task's sessions all share one worktree, so another entry
+            # (or a live session, via protected_branches) may still own
+            # this one and the unreviewed work in it. Only the last
+            # reference removes it, and its branch with it.
+            # The branch checked out there *now*: an older entry may have
+            # recorded none (its empty branch was deleted at stop) while a
+            # later session recreated it in the same folder.
+            live_branch = current_branch(Path(entry.working_dir))
+            in_use = (
+                bool(protected_branches & {entry.branch, live_branch} - {None})
+                or self._others_using(entry.session_id, entry.working_dir)
+            )
+            if not in_use:
+                try:
+                    remove_worktree_force(Path(entry.working_dir), live_branch or entry.branch)
+                except Exception:
+                    pass
+        elif entry.branch and entry.branch not in protected_branches and entry.working_dir:
             try:
                 repo = Path(entry.working_dir)
                 if is_repo(repo):
@@ -239,6 +279,23 @@ class WastebinStore:
             )
             self._conn.commit()
         self._history_path(session_id).unlink(missing_ok=True)
+        try:
+            from agent_knots.session.persist import delete_session
+
+            delete_session(self._db_path, session_id)
+        except Exception:
+            pass
+
+    def _others_using(self, session_id: str, working_dir: str) -> bool:
+        """Does any other entry point at this working directory?"""
+        rows = self._conn.execute(
+            "SELECT data FROM wastebin WHERE session_id != ?", (session_id,),
+        ).fetchall()
+        for (raw,) in rows:
+            other = self._load_json(raw)
+            if other is not None and other.working_dir == working_dir:
+                return True
+        return False
 
     def _load_json(self, raw: str) -> WastebinEntry | None:
         try:

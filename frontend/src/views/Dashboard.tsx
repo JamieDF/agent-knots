@@ -4,16 +4,17 @@ import SetupWizard from '../components/SetupWizard'
 import NewSessionDialog from '../components/NewSessionDialog'
 import WorkspaceDialog from '../components/WorkspaceDialog'
 import DeskLayout from '../components/DeskLayout'
-import { Card, Toggle } from '../components/primitives'
+import { Card } from '../components/primitives'
 import { priorityColor } from '../lib/priorityColors'
 import { computeAgentState, AGENT_STATE_TOKENS } from '../lib/agentState'
 import { useStages, enabledStages, stageForStatus, type Stage } from '../lib/stages'
 import { useWorkspaceScope } from '../lib/workspaceContext'
 import {
   fetchAgents, fetchSettings, fetchTasks, fetchTask, fetchWorkspaces, deleteAgent, sendMessage,
-  updateTask, createSession, updateWorkspace, answerAgent, createPlayground,
+  updateTask, createSession, answerAgent, createPlayground,
   type AgentInfo, type TaskSummary, type Workspace,
 } from '../lib/api'
+import { shortPath } from '../lib/format'
 
 const UNASSIGNED = '__unassigned__'
 
@@ -199,8 +200,8 @@ function WorkspaceCluster({ workspace, agents, tasks, onChanged, onNewSession, a
         }}>{wsInitial}</div>
         <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink)', lineHeight: 1.2 }}>{wsName}</div>
-          <div style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--mut)', lineHeight: 1.3 }}>
-            {workspace?.repository ? `${workspace.repository}` : ''}
+          <div title={workspace?.repository || undefined} style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--mut)', lineHeight: 1.3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {workspace?.repository ? shortPath(workspace.repository) : ''}
             {workspace?.repository && workspace?.runtime ? ' · ' : ''}
             {workspace?.runtime}
           </div>
@@ -251,16 +252,11 @@ function WorkspaceCluster({ workspace, agents, tasks, onChanged, onNewSession, a
         {/* Queue */}
         <div style={{ flex: 1, padding: '14px 20px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+            {/* The auto-assign toggle that sat here did nothing: no
+                scheduler reads it. It comes back with routines. */}
             <span style={{ flex: 1, fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--mut2)' }}>
-              Up next {workspace && `· auto-assign · max ${workspace.max_concurrent}`}
+              Up next
             </span>
-            {workspace && (
-              <Toggle
-                small
-                checked={workspace.auto_assign}
-                onChange={checked => updateWorkspace(workspace.id, { auto_assign: checked }).then(onChanged)}
-              />
-            )}
           </div>
           {upNext.length === 0 && <div style={{ fontSize: 12, color: 'var(--mut2)', padding: '4px 0' }}>Nothing queued</div>}
           {upNext.map(t => (
@@ -463,10 +459,10 @@ function RunningAgentCard({ agent, task, onDeleted }: { agent: AgentInfo; task?:
         </div>
       )}
 
-      {/* Footer — state + tokens + cost + open */}
+      {/* Footer — state + tokens + open */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 10.5, color: 'var(--mut)' }}>
         <span style={{ fontWeight: 700, fontSize: 11, color: st.color }}>{stateLabel}</span>
-        <span>{agent.tokens_used.toLocaleString()} tok · ${agent.cost_usd.toFixed(3)}</span>
+        <span>{agent.tokens_used.toLocaleString()} tok</span>
         <button onClick={() => deleteAgent(agent.id).then(onDeleted)} style={{ color: 'var(--mut)', background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, padding: 0 }}>✕</button>
         <button onClick={() => navigate(`/agent/${agent.id}`)} style={{ marginLeft: 'auto', color: 'var(--acc)', fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer', fontSize: 10.5, fontFamily: 'inherit' }}>Open →</button>
       </div>

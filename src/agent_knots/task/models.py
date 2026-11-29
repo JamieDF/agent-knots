@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import StrEnum
 
 
@@ -130,6 +130,11 @@ class Task:
     # commits sat somewhere nothing pointed at. Also carries the PR URL
     # when the workspace finishes tasks that way instead.
     merged_into: str = ""
+    # The git branch this task's work is on, chosen when its first
+    # session starts (gitutil.task_branch_name) and reused on resume.
+    # "" for tasks that predate this; they resolve to the legacy
+    # gitutil.session_branch_name() instead (see task_branch()).
+    branch: str = ""
     pull_request_url: str = ""
 
     # Timestamps.
@@ -169,7 +174,7 @@ class Task:
 def new_task_id(project_id: str = "") -> str:
     """Generate a unique task ID. Format: T-YYYY-MM-DD-HHMMSS-xxxx[-project]."""
     import secrets
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     rand = secrets.token_hex(2)  # 4-char random hex
     base = f"T-{now.strftime('%Y-%m-%d-%H%M%S')}-{rand}"
     if project_id:

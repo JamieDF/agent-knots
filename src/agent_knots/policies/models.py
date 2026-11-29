@@ -43,6 +43,12 @@ DEFAULT_POLICIES: list[Policy] = [
         label="No sudo",
         description="Refuse to run commands that invoke sudo.",
         enabled=False,
-        enforced=False,
+        enforced=True,  # sandbox_tools.make_sandboxed_shell checks it per command
     ),
 ]
+
+
+# Which policies have a real enforcement hook. Decided by the code, not by
+# whatever a saved copy of the list says, so shipping an enforcement hook
+# (or removing one) takes effect for existing installs too.
+ENFORCED_KEYS: frozenset[str] = frozenset(p.key for p in DEFAULT_POLICIES if p.enforced)

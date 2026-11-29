@@ -19,3 +19,17 @@ export function timeAgo(ts: number, emptyLabel?: string): string {
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`
   return `${Math.floor(s / 86400)}d ago`
 }
+
+/** A filesystem path short enough to read: the home directory becomes
+ * "~", and anything deeper than three segments keeps its first segment
+ * and last one ("~/…/agent-knots"). Show the full path as a tooltip
+ * (title) wherever this is used. Raw absolute paths used to overflow
+ * their cards on the Agents screen and in Settings. */
+export function shortPath(path: string): string {
+  if (!path) return path
+  const p = path.replace(/^\/(home|Users)\/[^/]+(?=\/|$)/, '~').replace(/^\/root(?=\/|$)/, '~')
+  const absolute = p.startsWith('/')
+  const segs = p.split('/').filter(Boolean)
+  if (segs.length <= 3) return p
+  return `${absolute ? '/' : ''}${segs[0]}/…/${segs[segs.length - 1]}`
+}

@@ -24,7 +24,6 @@ from agent_knots.cockpit.web.models import (
     UpdateWorkspaceRequest,
 )
 from agent_knots.config import workspaces_root as _workspaces_root
-from agent_knots.storage import project_store, task_store
 from agent_knots.gitutil import (
     clone_into_async,
     init_repo,
@@ -35,6 +34,7 @@ from agent_knots.gitutil import (
 from agent_knots.playground import ManifestError, has_manifest, read_manifest
 from agent_knots.project.models import Project
 from agent_knots.project.store import ProjectStore
+from agent_knots.storage import project_store, task_store
 
 
 def _workspace_to_response(w: Project) -> dict:

@@ -5,6 +5,7 @@ import {
   createPlayground, fetchPlayground, resetPlayground, type PlaygroundStatus,
 } from '../../lib/api'
 import { accentTextBtnStyle } from './shared'
+import { shortPath } from '../../lib/format'
 
 const STATUS_ORDER = ['done', 'review', 'in_progress', 'open', 'planned', 'draft', 'blocked']
 
@@ -88,8 +89,8 @@ export function PlaygroundCard() {
             {counts.map(([s, n]) => <Chip key={s} mono soft>{n} {s.replace('_', ' ')}</Chip>)}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--mut)', flex: 1, wordBreak: 'break-all' }}>
-              {status.repository}
+            <span title={status.repository} style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--mut)', flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {shortPath(status.repository)}
             </span>
             <button
               onClick={() => setConfirmReset(true)}

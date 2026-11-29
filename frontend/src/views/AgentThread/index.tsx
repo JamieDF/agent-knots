@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import {
-  setAutonomous, sendMessage, checkpointAgent, revertAgent, interruptAgent,
+  setAutonomous, sendMessage, interruptAgent,
   fetchTask, fetchAgent, deleteAgent, type AgentInfo, type TaskDetail,
 } from '../../lib/api'
 import { subscribeToAgent, type SSEEvent } from '../../lib/sse'
@@ -53,7 +53,8 @@ function AgentThread() {
   const [activeBrowserTabId, setActiveBrowserTabId] = useState(() => browserTabs[0].id)
   const [railWidth, setRailWidth] = useState(() => {
     const stored = Number(localStorage.getItem(RAIL_WIDTH_KEY))
-    return stored > 0 && stored < window.innerWidth ? stored : 290
+    // Wide enough for a usable terminal (~60 columns) by default.
+    return stored > 0 && stored < window.innerWidth ? stored : Math.min(480, Math.round(window.innerWidth * 0.35))
   })
   const [resizing, setResizing] = useState(false)
 
@@ -123,7 +124,7 @@ function AgentThread() {
   const handleDelete = useCallback(async () => {
     if (!id) return
     await deleteAgent(id)
-    navigate('/')
+    navigate('/agents')
   }, [id, navigate])
   // Cancels the current turn only — the session stays open (unlike
   // Delete). Only shown while the agent is actually running, since
@@ -147,11 +148,6 @@ function AgentThread() {
       setDraft(text)
     }
   }, [id, draft, agent, task])
-  const handleCheckpoint = useCallback(async () => {
-    if (!id) return
-    const label = window.prompt('Checkpoint label', 'checkpoint') || 'checkpoint'
-    await checkpointAgent(id, label)
-  }, [id])
   // A URL the agent mentions in chat (e.g. a dev server it just started)
   // opens in a brand-new Browser tab — like clicking a link in a real
   // browser, it doesn't clobber whatever the user already has open there.
@@ -242,7 +238,7 @@ function AgentThread() {
     }}>
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 16px', borderBottom: '1px solid var(--line)', background: 'var(--card)', flexShrink: 0 }}>
-        <button onClick={() => navigate('/')} style={{ fontSize: 16, color: 'var(--ink2)' }}>←</button>
+        <button onClick={() => navigate('/agents')} title="All agents" style={{ fontSize: 16, color: 'var(--ink2)' }}>←</button>
         <span style={{ width: 7, height: 7, borderRadius: '50%', background: agent?.running ? 'var(--ok)' : 'var(--mut2)' }} />
         <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>{task?.title || agent?.name || id}</span>
         <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--mut)' }}>{agent?.name || id}</span>
@@ -265,7 +261,7 @@ function AgentThread() {
         {task && <button onClick={() => setRailCollapsed(r => !r)} title="Toggle rail (⌘B)" style={{ fontSize: 11, color: 'var(--mut)', fontFamily: 'var(--font-mono)' }}>⌘B</button>}
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 12 }}>
           <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--mut)' }}>
-            {agent?.tokens_used.toLocaleString() ?? 0} tok · ${agent?.cost_usd.toFixed(3) ?? '0.000'} · {uptime}
+            {agent?.tokens_used.toLocaleString() ?? 0} tok · {uptime}
           </span>
           <button onClick={() => setConfirmDelete(true)} title="Delete this session" style={pillBtn('var(--card2)', 'var(--err)')}>✕ Delete</button>
         </div>
@@ -338,7 +334,6 @@ function AgentThread() {
                 onToggleCollapse={() => setCollapsedThinks(s => toggle(s, evt.id))}
                 delegateOpen={openDelegates.has(evt.id)}
                 onToggleDelegate={() => setOpenDelegates(s => toggle(s, evt.id))}
-                onRevert={label => id && revertAgent(id, label)}
                 onOpenPreview={openInNewBrowserTab}
                 agentId={id}
                 sessionEnded={ended}
@@ -377,7 +372,6 @@ function AgentThread() {
                   style={{ flex: 1, padding: '8px 12px', borderRadius: 8, border: '1px solid var(--line2)', background: 'var(--card2)', color: 'var(--ink)', fontSize: 13, outline: 'none' }}
                 />
                 <button onClick={handleSend} style={{ padding: '8px 16px', borderRadius: 8, fontSize: 13, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)' }}>Send</button>
-                <button onClick={handleCheckpoint} title="Checkpoint" style={{ padding: '8px 12px', borderRadius: 8, fontSize: 13, color: 'var(--mut)', background: 'var(--card2)' }}>⚑</button>
                 {/* Only shown while the agent is actually running — cancels
                     the current turn only, session stays open (type + Send
                     to continue), unlike Delete in the header. */}

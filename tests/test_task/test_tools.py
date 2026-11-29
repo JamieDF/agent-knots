@@ -12,7 +12,13 @@ from pathlib import Path
 
 import pytest
 
-from agent_knots.task.tools import create_task, log_progress, update_task, update_task_status, validate_task_output
+from agent_knots.task.tools import (
+    create_task,
+    log_progress,
+    update_task,
+    update_task_status,
+    validate_task_output,
+)
 
 
 @pytest.fixture(autouse=True)
