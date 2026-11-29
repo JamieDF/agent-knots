@@ -74,9 +74,9 @@ export interface WastebinEntry {
 export interface TaskSummary {
   id: string; title: string; status: string; priority: string
   tags: string[]; project: string; assigned_to: string
-  created_at: number; updated_at: number
+  created_at: number; updated_at: number; created_by: string
   progress_count: number; steps_count: number; steps_done: number
-  criteria_count: number
+  criteria_count: number; criteria_met_count: number; waiting_on_you: boolean
   blocked_by_deps: boolean
   // Writer session's live state, joined in by /api/tasks so a board card
   // can show the same green/amber/red dot as Task Detail without a second
@@ -87,7 +87,7 @@ export interface TaskSummary {
 export interface TaskDetail {
   id: string; title: string; description: string
   status: string; priority: string; tags: string[]; project: string
-  review_gate: string
+  review_gate: string; branch: string
   assigned_to: string; created_at: number; updated_at: number; created_by: string
   acceptance_criteria: string[]; criteria_met: string[]; out_of_scope: string[]; dependencies: string[]
   unmet_dependencies: { id: string; title: string }[]
@@ -210,7 +210,7 @@ export async function fetchTaskHistory(id: string): Promise<{ sessions: PastSess
 export async function createTask(data: {
   title: string; description?: string; priority?: string; tags?: string[]
   acceptance_criteria?: string[]; review_gate?: string; project?: string
-  dependencies?: string[]
+  dependencies?: string[]; out_of_scope?: string[]; steps?: string[]; status?: string
 }): Promise<TaskDetail> {
   return apiFetch('/api/tasks', jsonInit('POST', data))
 }
@@ -218,7 +218,7 @@ export async function createTask(data: {
 export async function updateTask(id: string, data: {
   status?: string; priority?: string; title?: string; description?: string; assign?: string
   tags?: string[]; acceptance_criteria?: string[]; steps?: string[]; review_gate?: string
-  dependencies?: string[]
+  dependencies?: string[]; out_of_scope?: string[]
 }): Promise<TaskDetail> {
   return apiFetch(`/api/tasks/${id}`, jsonInit('PATCH', data))
 }

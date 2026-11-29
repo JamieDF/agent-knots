@@ -11,14 +11,14 @@ export interface StatusStyle {
 }
 
 export const STATUS_STYLES: Record<string, StatusStyle> = {
-  draft: { color: 'var(--mut2)', glyph: '○', label: 'Draft' },
+  draft: { color: 'var(--mut)', glyph: '○', label: 'Draft' },
   open: { color: 'var(--ink2)', glyph: '◌', label: 'Open' },
   planned: { color: 'var(--acc)', glyph: '◔', label: 'Planned' },
   in_progress: { color: 'var(--ok)', glyph: '●', label: 'In progress' },
   blocked: { color: 'var(--warn-ink)', glyph: '⚠', label: 'Blocked' },
-  review: { color: '#a06be0', glyph: '◉', label: 'Review' },
+  review: { color: 'var(--acc)', glyph: '◉', label: 'Review' },
   done: { color: 'var(--ok)', glyph: '✓', label: 'Done' },
-  abandoned: { color: 'var(--mut2)', glyph: '✕', label: 'Abandoned' },
+  abandoned: { color: 'var(--mut)', glyph: '✕', label: 'Abandoned' },
 }
 
 export function statusStyle(status: string): StatusStyle {

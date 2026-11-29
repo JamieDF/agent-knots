@@ -55,6 +55,8 @@ class CreateTaskRequest(BaseModel):
     acceptance_criteria: list = []
     review_gate: str = "manual"
     dependencies: list = []
+    out_of_scope: list = []
+    steps: list = []  # step title strings
 
 
 class UpdateTaskRequest(BaseModel):
@@ -68,6 +70,7 @@ class UpdateTaskRequest(BaseModel):
     steps: list | None = None  # list of step title strings
     review_gate: str | None = None
     dependencies: list | None = None
+    out_of_scope: list | None = None
 
 
 class ToggleCriterionRequest(BaseModel):

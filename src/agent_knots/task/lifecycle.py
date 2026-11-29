@@ -99,3 +99,37 @@ def maybe_fire_role_triggers(
                 allowed_tools=role.tools if role.advisory else None,
                 role=role.key,
             ))
+
+
+def describe_task_edit(before: Task, after: Task) -> str:
+    """What changed in a task, written for the agent working on it.
+    "" when nothing an agent would act on changed."""
+    lines: list[str] = []
+
+    def listed(label: str, old: list[str], new: list[str]) -> None:
+        for item in new:
+            if item not in old:
+                lines.append(f"- {label} added: {item}")
+        for item in old:
+            if item not in new:
+                lines.append(f"- {label} removed: {item}")
+
+    if before.title != after.title:
+        lines.append(f'- title: "{before.title}" → "{after.title}"')
+    if before.description != after.description:
+        lines.append("- the description changed")
+    listed("acceptance criterion", before.acceptance_criteria, after.acceptance_criteria)
+    listed("out of scope", before.out_of_scope, after.out_of_scope)
+    listed("step", [s.title for s in before.steps], [s.title for s in after.steps])
+    listed("dependency", before.dependencies, after.dependencies)
+    if before.priority != after.priority:
+        lines.append(f"- priority: {before.priority.value} → {after.priority.value}")
+    if before.review_gate != after.review_gate:
+        lines.append(f"- review: {before.review_gate.value} → {after.review_gate.value}")
+    if not lines:
+        return ""
+    return (
+        f'[task edited] The user changed task {after.id} "{after.title}" while you were '
+        "working on it:\n" + "\n".join(lines) + "\n"
+        "Carry on against the task as it now stands; read_task has the full current version."
+    )

@@ -18,6 +18,32 @@ All notable changes to agent-knots are documented here.
   without a flash. The default is still Atelier · Violet, now following
   the system's light or dark setting. This replaces the Accessibility
   section and the light/dark-only toggle's local setting.
+- **Task screens, redesigned.**
+  - **The list is the default view.** It has search (title, tags, agent,
+    id), filters for Active / All / By you / By the lead and agents, and a
+    priority filter. Each row shows who created the task, its criteria
+    count, status, priority, agent and when it changed. Tasks waiting on
+    you sort first. On a phone, rows stack.
+  - **The task page** puts anything waiting on you first, then the
+    description (rendered Markdown), acceptance criteria, steps and the
+    activity log. Next to that is a details column: status, priority,
+    review, branch, dependencies, credentials, who created it, the agents
+    on it (current and earlier) and what's out of scope. Status moves are
+    in its ⋯ menu.
+  - **New task is a page** (`/tasks/new`) with the full form: workspace,
+    description with preview, criteria, out of scope, priority, review,
+    tags, dependencies and steps. There's also "have it written for you",
+    which drafts the fields from one sentence. You can create and start
+    an agent straight away, or save it as a draft.
+  - **Edit mode** (`/tasks/:id/edit`) marks each criterion as new, edited
+    or removed (removals can be undone), warns when editing a met
+    criterion will un-mark it, and keeps a save bar pinned with a summary
+    of the changes.
+  - **An agent working a task is told what you changed.** Its next turn
+    starts with a note listing added and removed criteria, changed scope,
+    priority and so on. If it's mid-turn, the note waits in its queue.
+  - The API accepts `out_of_scope` (and `steps` on create). Tasks record
+    who made them: `lead` or `agent:<name>` instead of always `user`.
 - **Settings is split into pages**: Appearance, Models, Workspaces, Tools
   (tools, policies, integrations), Vault and System (usage, wastebin), at
   `/settings/<page>`, instead of one long scrolling page. Old links

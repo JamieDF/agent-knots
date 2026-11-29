@@ -71,6 +71,7 @@ def _create_task_impl(
     priority: str,
     acceptance_criteria: list[str] | None,
     project: str,
+    created_by: str = "user",
 ) -> dict:
     validation = validate_task_output({"title": title, "priority": priority})
     if not validation["valid"]:
@@ -84,6 +85,7 @@ def _create_task_impl(
         priority=Priority(priority),
         acceptance_criteria=acceptance_criteria or [],
         project=project,
+        created_by=created_by,
     )
     store.create(task)
     return {
@@ -518,7 +520,11 @@ def make_session_aware_task_tools(session_manager: Any, session_id: str, project
             The created task with its ID, or an error if title/priority are
             invalid.
         """
-        result = _create_task_impl(title, description, priority, acceptance_criteria, project=project_id)
+        sess = session_manager.get(session_id)
+        # "lead" or "agent:<name>": the Tasks list filters on who made a task.
+        who = "lead" if sess is not None and sess.role == "lead" else f"agent:{sess.name}" if sess else "agent"
+        result = _create_task_impl(title, description, priority, acceptance_criteria,
+                                   project=project_id, created_by=who)
         if "id" in result:
             session_manager.maybe_adopt_task(session_id, result["id"])
         return result

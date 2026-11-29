@@ -478,25 +478,24 @@ test.describe('task UI', () => {
     await page.request.delete(`${BASE}/api/tasks/${id}`)
   })
 
-  test('create task via dialog', async ({ page }) => {
+  test('create a task on the New task page', async ({ page }) => {
     await page.goto(`${BASE}/tasks`)
     await page.waitForTimeout(1000)
 
-    // Click "+ New task" button.
-    await page.locator('text=New task').click()
+    await page.locator('button:has-text("+ New task")').click()
     await page.waitForTimeout(300)
+    expect(page.url()).toContain('/tasks/new')
 
-    // Fill in the form. Only Priority + Review gate selects exist in
-    // create mode (Status is edit-only), so target Priority by label.
-    await page.locator('input[placeholder="What needs to be done?"]').fill('Dialog test task')
-    await page.getByLabel('Priority').selectOption('high')
-
-    // Submit.
-    await page.locator('text=Create task').click()
+    await page.getByLabel('Title').fill('Dialog test task')
+    await page.getByRole('radio', { name: 'High' }).click()
+    await page.locator('button:has-text("＋ Add criterion")').click()
+    await page.getByLabel('Criterion 1').fill('It works')
+    await page.locator('button:has-text("Save as draft")').click()
     await page.waitForTimeout(1000)
 
-    // Should appear in the list.
-    await expect(page.locator('text=Dialog test task')).toBeVisible({ timeout: 5000 })
+    // Lands on the new task's page.
+    await expect(page.locator('h1:has-text("Dialog test task")')).toBeVisible({ timeout: 5000 })
+    await expect(page.locator('text=It works')).toBeVisible()
 
     // Cleanup — find and delete via API.
     const list = await (await page.request.get(`${BASE}/api/tasks`)).json()
@@ -530,15 +529,10 @@ test.describe('task UI', () => {
     // and workspace chips; the id lives in the URL.
     expect(page.url()).toContain(id)
 
-    // Status change — status is edit-only now (no inline dropdown on the
-    // detail page itself), via the Edit dialog. Edit moved behind the
-    // header's "⋯ More" kebab so it can't be mis-clicked next to Start.
-    await page.locator('button[title="More"]').click()
+    // Status moves live in the header's ⋯ menu.
+    await page.locator('button[aria-label="More actions"]').click()
     await page.waitForTimeout(200)
-    await page.locator('text=Edit task').first().click()
-    await page.waitForTimeout(300)
-    await page.getByLabel('Status').selectOption('review')
-    await page.locator('text=Save changes').click()
+    await page.locator('button:has-text("Review")').last().click()
     await page.waitForTimeout(500)
 
     // Verify via API.
@@ -558,9 +552,9 @@ test.describe('task UI', () => {
     await page.goto(`${BASE}/tasks/${id}`)
     await page.waitForTimeout(1000)
 
-    // Delete lives behind the header's "⋯ More" kebab, deliberately
-    // kept away from Start.
-    await page.locator('button[title="More"]').click()
+    // Delete lives behind the header's ⋯ menu, deliberately kept away
+    // from Start.
+    await page.locator('button[aria-label="More actions"]').click()
     await page.waitForTimeout(200)
     await page.locator('text=Delete task').first().click()
     await page.waitForTimeout(500)
@@ -1050,7 +1044,7 @@ test.describe('task editing', () => {
   test.beforeEach(async ({ page }) => {
     await authPage(page)
   })
-  test('change status via edit dialog', async ({ page }) => {
+  test('move a task to another status from its page', async ({ page }) => {
     const res = await page.request.post(`${BASE}/api/tasks`, {
       data: { title: 'Status change test' },
     })
@@ -1059,14 +1053,9 @@ test.describe('task editing', () => {
     await page.goto(`${BASE}/tasks/${id}`)
     await page.waitForTimeout(1000)
 
-    // Status is edit-only (no inline dropdown on the detail page), and
-    // Edit sits behind the header's "⋯ More" kebab.
-    await page.locator('button[title="More"]').click()
+    await page.locator('button[aria-label="More actions"]').click()
     await page.waitForTimeout(200)
-    await page.locator('text=Edit task').first().click()
-    await page.waitForTimeout(300)
-    await page.getByLabel('Status').selectOption('review')
-    await page.locator('text=Save changes').click()
+    await page.locator('button:has-text("Review")').last().click()
     await page.waitForTimeout(500)
 
     // Verify.
@@ -1109,15 +1098,16 @@ test.describe('task editing', () => {
     await page.waitForTimeout(500)
     expect(page.url()).toContain('/tasks')
 
-    // Target the tab buttons by role — a plain `text=Board` locator also
-    // matches the "Dashboard" nav link ("board" is a substring of it).
-    await page.getByRole('button', { name: 'list' }).click()
-    await page.waitForTimeout(300)
-    expect(page.url()).toContain('view=list')
+    // List is the default view.
+    await expect(page.locator('input[aria-label="Search tasks"]')).toBeVisible()
 
-    await page.getByRole('button', { name: 'board' }).click()
+    await page.getByRole('radio', { name: 'board' }).click()
     await page.waitForTimeout(300)
     expect(page.url()).toContain('view=board')
+
+    await page.getByRole('radio', { name: 'list' }).click()
+    await page.waitForTimeout(300)
+    expect(page.url()).toContain('view=list')
   })
 
 })
@@ -1125,28 +1115,34 @@ test.describe('task editing', () => {
 test.describe('task modal editing', () => {
   test.beforeEach(async ({ page }) => { await authPage(page) })
 
-  test('edit task via modal', async ({ page }) => {
+  test('edit a task on its edit page, with change markers', async ({ page }) => {
     test.setTimeout(30000)
-    const res = await page.request.post(`${BASE}/api/tasks`, { data: { title: 'Modal test', priority: 'low' } })
+    const res = await page.request.post(`${BASE}/api/tasks`, { data: {
+      title: 'Modal test', priority: 'low', acceptance_criteria: ['Old criterion', 'Kept'],
+    } })
     const { id } = await res.json()
+    await page.request.post(`${BASE}/api/tasks/${id}/criteria/toggle`, { data: { criterion: 'Old criterion', met: true } })
     await page.goto(`${BASE}/tasks/${id}`)
     await page.waitForTimeout(1000)
 
-    await page.locator('button[title="More"]').click()
-    await page.waitForTimeout(200)
-    await page.locator('text=Edit task').first().click()
+    await page.locator('button:has-text("✎ Edit")').click()
     await page.waitForTimeout(500)
+    expect(page.url()).toContain(`/tasks/${id}/edit`)
 
-    // Fill in the modal — title has a distinctive placeholder, priority
-    // is targeted by its aria-label (multiple selects exist in edit mode).
-    await page.locator('input[placeholder="What needs to be done?"]').fill('Updated via modal')
-    await page.getByLabel('Priority').selectOption('urgent')
-    await page.locator('text=Save changes').click()
+    await page.getByLabel('Title').fill('Updated via modal')
+    await page.getByRole('radio', { name: 'Urgent' }).click()
+    await page.getByLabel('Criterion 1').fill('New wording')
+    await expect(page.locator('text=was met · editing it un-marks it')).toBeVisible()
+    await expect(page.locator('.save-bar')).toContainText('1 met criterion goes back to unmet')
+    await page.locator('button:has-text("Save changes")').click()
     await page.waitForTimeout(500)
+    expect(page.url()).toMatch(new RegExp(`/tasks/${id}$`))
 
     const updated = await (await page.request.get(`${BASE}/api/tasks/${id}`)).json()
     expect(updated.title).toBe('Updated via modal')
     expect(updated.priority).toBe('urgent')
+    expect(updated.acceptance_criteria).toEqual(['New wording', 'Kept'])
+    expect(updated.criteria_met).toEqual([])
     await page.request.delete(`${BASE}/api/tasks/${id}`)
   })
 })
@@ -2288,8 +2284,9 @@ test.describe('task creation and workflow protocol', () => {
 
       await page.click('button:has-text("+ New task")')
       await page.waitForTimeout(300)
-      await page.fill('input[placeholder="What needs to be done?"]', 'Scoped task E2E')
-      await page.click('button:has-text("Create task")')
+      await expect(page.getByLabel('Workspace')).toHaveValue('task-scope-e2e')
+      await page.getByLabel('Title').fill('Scoped task E2E')
+      await page.click('button:has-text("Save as draft")')
       await page.waitForTimeout(600)
 
       const tasks = await (await page.request.get(`${BASE}/api/tasks`)).json()
@@ -2375,11 +2372,10 @@ test.describe('task to agent thread lifecycle', () => {
       await page.waitForTimeout(500)
       const detailUrl = page.url()
 
-      // Headless start is behind the header kebab now — open it, then
-      // click the revealed "Start headless" menu item.
-      await page.click('button[title="More"]')
+      // Background start is in the header's ⋯ menu.
+      await page.click('button[aria-label="More actions"]')
       await page.waitForTimeout(200)
-      await page.click('button:has-text("Start headless")')
+      await page.click('button:has-text("Start in the background")')
       await page.waitForTimeout(1000)
 
       // Stayed on Task Detail — no redirect to the thread.

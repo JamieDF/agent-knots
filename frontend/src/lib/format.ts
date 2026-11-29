@@ -33,3 +33,11 @@ export function shortPath(path: string): string {
   if (segs.length <= 3) return p
   return `${absolute ? '/' : ''}${segs[0]}/…/${segs[segs.length - 1]}`
 }
+
+/** Who made a task, in words. created_by is "user", "lead", or
+ * "agent:<name>". */
+export function createdByLabel(createdBy: string): string {
+  if (!createdBy || createdBy === 'user') return 'you'
+  if (createdBy === 'lead') return 'the lead'
+  return createdBy.replace(/^agent:/, '')
+}

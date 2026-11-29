@@ -3,6 +3,7 @@ agent-assisted drafting. Also owns the role-trigger auto-start logic
 that fires when a task's status transition crosses a workflow stage
 boundary (Workflows screen)."""
 
+import copy
 import secrets
 from pathlib import Path
 
@@ -33,6 +34,7 @@ from agent_knots.project.models import resolve_finish
 from agent_knots.session.manager import SessionManager
 from agent_knots.storage import project_store, task_store
 from agent_knots.task.lifecycle import (
+    describe_task_edit,
     maybe_fire_role_triggers,
     maybe_pause_or_stop_finished_sessions,
 )
@@ -318,6 +320,11 @@ def create_router(session_manager: SessionManager) -> APIRouter:
                 "assigned_to": t.assigned_to,
                 "created_at": t.created_at,
                 "updated_at": t.updated_at,
+                "created_by": t.created_by,
+                "criteria_met_count": len(t.criteria_met),
+                # Waiting on you: the latest progress entry is a blocker.
+                "waiting_on_you": bool(t.progress and t.progress[-1].blocker
+                                       and t.status.value == "blocked"),
                 "progress_count": len(t.progress),
                 "steps_count": len(t.steps),
                 "steps_done": sum(1 for s in t.steps if s.status.value == "done"),
@@ -395,6 +402,8 @@ def create_router(session_manager: SessionManager) -> APIRouter:
             acceptance_criteria=body.acceptance_criteria,
             review_gate=ReviewGate(body.review_gate),
             dependencies=body.dependencies,
+            out_of_scope=[str(x) for x in body.out_of_scope],
+            steps=[Step(id=f"s-{secrets.token_hex(3)}", title=str(t)) for t in body.steps],
         )
         store.create(task)
         return _task_to_response(task, store)
@@ -417,6 +426,17 @@ def create_router(session_manager: SessionManager) -> APIRouter:
         task/lifecycle.py and task/tools.py's
         make_session_aware_task_tools."""
         maybe_fire_role_triggers(session_manager, old_status, new_status, task)
+
+    async def _tell_working_agents(before: Task, after: Task) -> None:
+        """An agent working a task learns about your edits on its next
+        turn (queued if it's mid-turn), rather than carrying on against
+        a task that no longer says what it read."""
+        note = describe_task_edit(before, after)
+        if not note:
+            return
+        for s in list(session_manager.active):
+            if s.task_id == after.id and not s.advisory:
+                await session_manager.deliver(s.id, note, source="user")
 
     @router.patch("/api/tasks/{task_id}")
     async def update_task(task_id: str, body: UpdateTaskRequest):
@@ -451,6 +471,7 @@ def create_router(session_manager: SessionManager) -> APIRouter:
             await _maybe_pause_or_stop_finished_sessions(task.status.value, task)
             _maybe_fire_role_triggers(old_status, task.status.value, task)
 
+        before = copy.deepcopy(task)
         dirty = False
         if body.priority:
             task.priority = Priority(body.priority)
@@ -469,6 +490,9 @@ def create_router(session_manager: SessionManager) -> APIRouter:
             dirty = True
         if body.dependencies is not None:
             task.dependencies = [d for d in body.dependencies if d != task_id]
+            dirty = True
+        if body.out_of_scope is not None:
+            task.out_of_scope = [str(x) for x in body.out_of_scope]
             dirty = True
         if body.acceptance_criteria is not None:
             # criteria_met is keyed by criterion text, so preserving it
@@ -489,6 +513,7 @@ def create_router(session_manager: SessionManager) -> APIRouter:
             dirty = True
         if dirty:
             task = store.update(task)
+            await _tell_working_agents(before, task)
 
         if body.assign is not None:
             task = store.assign(task_id, body.assign)

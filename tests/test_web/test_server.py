@@ -536,6 +536,68 @@ class TestTaskAPI:
         assert resp.status_code == 404
 
 
+class TestTaskEdits:
+    """The task page's edit mode: out-of-scope round-trips, and an agent
+    working the task hears about what changed."""
+
+    @pytest.mark.asyncio
+    async def test_out_of_scope_and_steps_round_trip(self, authed_client):
+        created = (await authed_client.post("/api/tasks", json={
+            "title": "Scoped", "out_of_scope": ["Webhooks"], "steps": ["Plan", "Build"],
+        })).json()
+        assert created["out_of_scope"] == ["Webhooks"]
+        assert [s["title"] for s in created["steps"]] == ["Plan", "Build"]
+        resp = await authed_client.patch(f"/api/tasks/{created['id']}", json={"out_of_scope": ["Webhooks", "Email"]})
+        assert resp.json()["out_of_scope"] == ["Webhooks", "Email"]
+
+    @pytest.mark.asyncio
+    async def test_editing_a_task_tells_the_agent_working_it(self, authed_client, session_manager, monkeypatch):
+        monkeypatch.setenv("AGENT_KNOTS_API_KEY", "sk-fake")
+        monkeypatch.setenv("AGENT_KNOTS_MODEL", "fake/model")
+        monkeypatch.setenv("AGENT_KNOTS_BASE_URL", "http://fake-does-not-exist.invalid")
+        task_id = (await authed_client.post("/api/tasks", json={
+            "title": "Persist events", "acceptance_criteria": ["Events are written", "Restart loses nothing"],
+        })).json()["id"]
+        session_id = (await authed_client.post(
+            "/api/sessions", json={"prompt": "", "mode": "agent", "task_id": task_id},
+        )).json()["id"]
+        delivered: list[tuple[str, str, str]] = []
+
+        async def fake_deliver(sid, message, *, source):
+            delivered.append((sid, message, source))
+            return "queued"
+
+        monkeypatch.setattr(session_manager, "deliver", fake_deliver)
+        await authed_client.patch(f"/api/tasks/{task_id}", json={
+            "acceptance_criteria": ["Events are written in batches", "Restart loses nothing"],
+            "priority": "high",
+        })
+
+        assert len(delivered) == 1
+        sid, note, source = delivered[0]
+        assert sid == session_id and source == "user"
+        assert "criterion added: Events are written in batches" in note
+        assert "criterion removed: Events are written" in note
+        assert "priority: medium → high" in note
+
+    @pytest.mark.asyncio
+    async def test_a_status_only_change_sends_no_note(self, authed_client, session_manager, monkeypatch):
+        monkeypatch.setenv("AGENT_KNOTS_API_KEY", "sk-fake")
+        monkeypatch.setenv("AGENT_KNOTS_MODEL", "fake/model")
+        monkeypatch.setenv("AGENT_KNOTS_BASE_URL", "http://fake-does-not-exist.invalid")
+        task_id = (await authed_client.post("/api/tasks", json={"title": "Quiet"})).json()["id"]
+        await authed_client.post("/api/sessions", json={"prompt": "", "mode": "agent", "task_id": task_id})
+        delivered = []
+
+        async def fake_deliver(sid, message, *, source):
+            delivered.append(message)
+            return "queued"
+
+        monkeypatch.setattr(session_manager, "deliver", fake_deliver)
+        await authed_client.patch(f"/api/tasks/{task_id}", json={"title": "Quiet"})
+        assert delivered == []
+
+
 class TestTaskDependencyGate:
     """Ticket dependencies: task A can declare it depends on task B, and
     can't be started (moved to in_progress) until B is done."""

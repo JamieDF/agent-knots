@@ -7,6 +7,7 @@ import LeadChat from './views/LeadChat'
 import AgentThread from './views/AgentThread'
 import Tasks from './views/Tasks'
 import TaskDetail from './views/TaskDetail'
+import TaskForm from './views/tasks/TaskForm'
 import Review from './views/Review'
 import Workflows from './views/Workflows'
 import SettingsPage from './views/Settings'
@@ -46,7 +47,9 @@ createRoot(document.getElementById('root')!).render(
               redirect so old bookmarks/links still land somewhere real. */}
           <Route path="board" element={<Navigate to="/tasks?view=board" replace />} />
           <Route path="tasks" element={<Tasks />} />
+          <Route path="tasks/new" element={<TaskForm />} />
           <Route path="tasks/:id" element={<TaskDetail />} />
+          <Route path="tasks/:id/edit" element={<TaskForm />} />
           <Route path="review" element={<Review />} />
           <Route path="review/:id" element={<Review />} />
           <Route path="workflows" element={<Workflows />} />

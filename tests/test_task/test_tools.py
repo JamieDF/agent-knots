@@ -119,3 +119,29 @@ class TestStatusValidation:
         result = log_progress(created["id"], entry="did stuff", status="in_progress")
         assert "error" not in result
         assert result["progress_entries"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_lead_creating_a_task_is_recorded_as_the_lead(tmp_path, monkeypatch):
+    """The Tasks list filters on who made a task; the lead's create_task
+    used to record "user"."""
+    from types import SimpleNamespace
+
+    from agent_knots.storage import reset_stores, task_store
+    from agent_knots.task.tools import make_session_aware_task_tools
+
+    monkeypatch.setenv("AGENT_KNOTS_HOME", str(tmp_path))
+    reset_stores()
+
+    class Mgr:
+        def __init__(self, role):
+            self.s = SimpleNamespace(role=role, name="quiet-heron")
+        def get(self, _sid):
+            return self.s
+        def maybe_adopt_task(self, *_a):
+            pass
+
+    for role, expected in (("lead", "lead"), ("", "agent:quiet-heron")):
+        tools = {t.__name__: t for t in make_session_aware_task_tools(Mgr(role), "sid", "")}
+        result = tools["create_task"](title=f"made by {role or 'agent'}")
+        assert task_store().get(result["id"]).created_by == expected
