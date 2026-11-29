@@ -1617,55 +1617,69 @@ test.describe('workflows screen', () => {
     await authPage(page)
   })
 
-  test('shows default stages and roles, all roles disabled', async ({ page }) => {
+  test('lists workflows; the default has its agents off', async ({ page }) => {
     await page.goto(`${BASE}/workflows`)
     await page.waitForTimeout(800)
+    await expect(page.locator('h2:has-text("Code change")')).toBeVisible()
+    await expect(page.locator('text=★ default').first()).toBeVisible()
 
-    await expect(page.locator('text=Current workflow')).toBeVisible()
-    await expect(page.locator('text=Board stages')).toBeVisible()
-    await expect(page.locator('text=Default agents')).toBeVisible()
-    // "Planner"/"Builder"/"Reviewer" also appear inside the pipeline
-    // template descriptions further down — .first() targets the role row.
-    await expect(page.locator('text=Planner').first()).toBeVisible()
-    await expect(page.locator('text=Builder').first()).toBeVisible()
-    await expect(page.locator('text=Reviewer').first()).toBeVisible()
-
-    // Auto-firing a real agent costs real API money — must be opt-in.
-    const roleSwitches = await page.getByRole('switch').all()
-    const roleStates = await Promise.all(roleSwitches.slice(-3).map(s => s.getAttribute('aria-checked')))
-    expect(roleStates.every(s => s === 'false')).toBe(true)
+    await page.goto(`${BASE}/workflows/code-change`)
+    await page.waitForTimeout(800)
+    for (const role of ['Planner', 'Builder', 'Reviewer']) await expect(page.locator(`text=${role}`).first()).toBeVisible()
+    // Auto-starting a real agent is opt-in: every role starts off.
+    const wf = await (await page.request.get(`${BASE}/api/workflows/code-change`)).json()
+    expect(wf.roles.every((r: any) => !r.enabled)).toBe(true)
   })
 
-  test('toggling a stage persists via the API', async ({ page }) => {
-    await page.goto(`${BASE}/workflows`)
-    await page.waitForTimeout(800)
+  test('create a workflow, change it, and apply it to a workspace', async ({ page }) => {
+    await page.request.post(`${BASE}/api/workspaces`, { data: { id: 'wf-e2e', name: 'WF E2E' } })
+    try {
+      await page.goto(`${BASE}/workflows`)
+      await page.waitForTimeout(600)
+      await page.locator('button:has-text("＋ New workflow")').click()
+      await page.getByLabel('New workflow name').fill('E2E flow')
+      await page.locator('button:text-is("Create")').click()
+      await page.waitForTimeout(800)
+      expect(page.url()).toContain('/workflows/e2e-flow')
 
-    await page.getByRole('switch').nth(5).click() // Abandoned — 6th stage switch
-    await page.waitForTimeout(300)
+      // Abandoned on, the Planner's model set, the workspace ticked.
+      const abandoned = page.locator('.stage-pipe > div', { has: page.locator('input[aria-label="Stage abandoned name"]') })
+      await abandoned.getByRole('switch').click()
+      await page.getByLabel('Planner model').fill('gpt-4o')
+      await page.getByLabel('WF E2E').check()
+      await page.locator('button:text-is("Save")').click()
+      await page.waitForTimeout(800)
+      await expect(page.locator('text=✓ Saved')).toBeVisible()
 
-    const resp = await page.request.get(`${BASE}/api/stages`)
-    const abandoned = (await resp.json()).stages.find((s: any) => s.key === 'abandoned')
-    expect(abandoned.enabled).toBe(true)
-
-    // Cleanup — restore default.
-    await page.request.post(`${BASE}/api/stages/abandoned/toggle`, { data: { enabled: false } })
+      const wf = await (await page.request.get(`${BASE}/api/workflows/e2e-flow`)).json()
+      expect(wf.stages.find((s: any) => s.key === 'abandoned').enabled).toBe(true)
+      expect(wf.roles.find((r: any) => r.key === 'planner').model).toBe('gpt-4o')
+      expect(wf.used_by).toEqual(['wf-e2e'])
+      const stages = await (await page.request.get(`${BASE}/api/stages?project=wf-e2e`)).json()
+      expect(stages.workflow).toBe('e2e-flow')
+    } finally {
+      await page.request.delete(`${BASE}/api/workflows/e2e-flow`)
+      await page.request.delete(`${BASE}/api/workspaces/wf-e2e`)
+    }
   })
 
-  test('configure dialog edits a role', async ({ page }) => {
-    await page.goto(`${BASE}/workflows`)
-    await page.waitForTimeout(800)
-
-    await page.locator('button:has-text("Configure")').first().click()
-    await page.waitForTimeout(300)
-    await expect(page.locator('text=Configure Planner')).toBeVisible()
-
-    await page.getByLabel('Model').fill('gpt-4o')
-    await page.locator('button:has-text("Save")').click()
-    await page.waitForTimeout(300)
-
-    const resp = await page.request.get(`${BASE}/api/roles`)
-    const planner = (await resp.json()).roles.find((r: any) => r.key === 'planner')
-    expect(planner.model).toBe('gpt-4o')
+  test('deleting a workflow uses the themed dialog and moves its workspaces back', async ({ page }) => {
+    await page.request.post(`${BASE}/api/workspaces`, { data: { id: 'wf-del-e2e', name: 'WF Del E2E' } })
+    await page.request.post(`${BASE}/api/workflows`, { data: { name: 'Doomed flow' } })
+    await page.request.put(`${BASE}/api/workflows/doomed-flow/workspaces`, { data: { workspaces: ['wf-del-e2e'] } })
+    try {
+      await page.goto(`${BASE}/workflows/doomed-flow`)
+      await page.waitForTimeout(800)
+      await page.locator('button:text-is("Delete")').first().click()
+      await page.getByRole('dialog').locator('button:text-is("Delete")').click()
+      await page.waitForTimeout(800)
+      expect(page.url()).toMatch(/\/workflows$/)
+      const ws = await (await page.request.get(`${BASE}/api/workspaces/wf-del-e2e`)).json()
+      expect(ws.workflow).toBe('')
+    } finally {
+      await page.request.delete(`${BASE}/api/workflows/doomed-flow`)
+      await page.request.delete(`${BASE}/api/workspaces/wf-del-e2e`)
+    }
   })
 
 })

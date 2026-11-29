@@ -981,7 +981,8 @@ class TestWorkspaceAPI:
             "source": "", "managed": False,
             # "" on both = inherit the global finish defaults.
             "finish_action": "", "finish_when": "",
-            "runtime": "", "provider": "", "tags": [], "auto_assign": False, "max_concurrent": 2, "archived": False,
+            "runtime": "", "provider": "", "tags": [], "auto_assign": False, "max_concurrent": 2,
+            "workflow": "", "archived": False,
             "created_at": resp.json()["created_at"],
         }
 
@@ -1330,6 +1331,46 @@ class TestStagesAPI:
     async def test_toggle_required_stage_off_400s(self, authed_client):
         resp = await authed_client.post("/api/stages/draft/toggle", json={"enabled": False})
         assert resp.status_code == 400
+
+
+class TestWorkflowsAPI:
+    @pytest.mark.asyncio
+    async def test_create_assign_and_board_stages_follow_the_workspace(self, authed_client):
+        await authed_client.post("/api/workspaces", json={"id": "ws1", "name": "WS1"})
+        await authed_client.post("/api/workspaces", json={"id": "ws2", "name": "WS2"})
+        wf = (await authed_client.post("/api/workflows", json={"name": "Research spike"})).json()
+        assert wf["id"] == "research-spike" and not wf["is_default"]
+
+        stages = wf["stages"]
+        next(s for s in stages if s["key"] == "review")["enabled"] = False
+        saved = await authed_client.put(f"/api/workflows/{wf['id']}", json={
+            "name": "Research spike", "description": "no review", "stages": stages, "roles": wf["roles"],
+        })
+        assert saved.status_code == 200
+
+        assigned = (await authed_client.put(f"/api/workflows/{wf['id']}/workspaces", json={"workspaces": ["ws1"]})).json()
+        assert assigned["used_by"] == ["ws1"]
+        ws1 = (await authed_client.get("/api/stages", params={"project": "ws1"})).json()
+        ws2 = (await authed_client.get("/api/stages", params={"project": "ws2"})).json()
+        assert ws1["workflow"] == "research-spike" and ws2["workflow"] == "code-change"
+        assert not next(s for s in ws1["stages"] if s["key"] == "review")["enabled"]
+        assert next(s for s in ws2["stages"] if s["key"] == "review")["enabled"]
+
+        listed = (await authed_client.get("/api/workflows")).json()["workflows"]
+        assert {w["id"]: w["used_by"] for w in listed} == {"code-change": ["ws2"], "research-spike": ["ws1"]}
+
+        # Deleting it moves ws1 back to the default.
+        assert (await authed_client.delete(f"/api/workflows/{wf['id']}")).status_code == 200
+        assert (await authed_client.get("/api/workspaces/ws1")).json()["workflow"] == ""
+
+    @pytest.mark.asyncio
+    async def test_the_default_workflow_cant_be_deleted_and_required_stages_stay_on(self, authed_client):
+        assert (await authed_client.delete("/api/workflows/code-change")).status_code == 400
+        wf = (await authed_client.get("/api/workflows/code-change")).json()
+        for s in wf["stages"]:
+            s["enabled"] = False
+        resp = await authed_client.put("/api/workflows/code-change", json={**wf, "stages": wf["stages"]})
+        assert resp.status_code == 422
 
 
 class TestRolesAPI:

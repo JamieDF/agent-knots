@@ -9,8 +9,16 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from agent_knots.storage.blobs import KEY_ROLES, KEY_STAGES, get_blob, set_blob
-from agent_knots.workflows.models import DEFAULT_ROLES, DEFAULT_STAGES, Role, Stage, Trigger
+from agent_knots.storage.blobs import KEY_ROLES, KEY_STAGES, KEY_WORKFLOWS, get_blob, set_blob
+from agent_knots.workflows.models import (
+    DEFAULT_ROLES,
+    DEFAULT_STAGES,
+    DEFAULT_WORKFLOW_ID,
+    Role,
+    Stage,
+    Trigger,
+    Workflow,
+)
 
 
 def _stage_to_dict(s: Stage) -> dict[str, Any]:
@@ -107,3 +115,96 @@ class RolesStore:
 
     def enabled_for_trigger(self, trigger: Trigger) -> list[Role]:
         return [r for r in self.list() if r.enabled and r.trigger == trigger]
+
+
+def _workflow_to_dict(w: Workflow) -> dict[str, Any]:
+    return {
+        "id": w.id, "name": w.name, "description": w.description,
+        "stages": [_stage_to_dict(s) for s in w.stages],
+        "roles": [_role_to_dict(r) for r in w.roles],
+    }
+
+
+def _workflow_from_dict(d: dict[str, Any]) -> Workflow:
+    return Workflow(
+        id=d["id"], name=d.get("name", d["id"]), description=d.get("description", ""),
+        stages=[_stage_from_dict(s) for s in d.get("stages", [])] or copy.deepcopy(DEFAULT_STAGES),
+        roles=[_role_from_dict(r) for r in d.get("roles", [])] or copy.deepcopy(DEFAULT_ROLES),
+    )
+
+
+def _slug(name: str) -> str:
+    out = "".join(c if c.isalnum() else "-" for c in name.lower())
+    return "-".join(p for p in out.split("-") if p)[:40] or "workflow"
+
+
+class WorkflowStore:
+    """Every workflow, as one blob. The first read migrates the old
+    single global stage/role config into the default workflow, so an
+    existing install keeps its setup."""
+
+    def list(self) -> list[Workflow]:
+        data = get_blob(KEY_WORKFLOWS)
+        if isinstance(data, list) and data:
+            try:
+                return [_workflow_from_dict(d) for d in data]
+            except (KeyError, ValueError):
+                pass
+        default = Workflow(
+            id=DEFAULT_WORKFLOW_ID, name="Code change",
+            description="Draft → Open → In progress → Review → Done, with a human approving review.",
+            stages=StagesStore().list(), roles=RolesStore().list(),
+        )
+        self.save([default])
+        return [default]
+
+    def save(self, workflows: list[Workflow]) -> None:
+        set_blob(KEY_WORKFLOWS, [_workflow_to_dict(w) for w in workflows])
+
+    def get(self, workflow_id: str) -> Workflow | None:
+        return next((w for w in self.list() if w.id == workflow_id), None)
+
+    def default(self) -> Workflow:
+        workflows = self.list()
+        return next((w for w in workflows if w.id == DEFAULT_WORKFLOW_ID), workflows[0])
+
+    def for_project(self, project_id: str | None) -> Workflow:
+        """The workflow a workspace's tasks follow; the default for no
+        workspace, an unknown one, or one pointing at a deleted workflow."""
+        if project_id:
+            from agent_knots.storage import project_store
+
+            project = project_store().get(project_id)
+            if project is not None and project.workflow:
+                found = self.get(project.workflow)
+                if found is not None:
+                    return found
+        return self.default()
+
+    def create(self, name: str, copy_from: str = "") -> Workflow:
+        workflows = self.list()
+        base = next((w for w in workflows if w.id == copy_from), None) or self.default()
+        taken = {w.id for w in workflows}
+        wid, n = _slug(name), 2
+        while wid in taken:
+            wid, n = f"{_slug(name)}-{n}", n + 1
+        new = Workflow(id=wid, name=name.strip() or wid, description=base.description,
+                       stages=copy.deepcopy(base.stages), roles=copy.deepcopy(base.roles))
+        self.save([*workflows, new])
+        return new
+
+    def update(self, workflow: Workflow) -> Workflow:
+        for s in workflow.stages:
+            if s.required and not s.enabled:
+                raise ValueError(f"stage {s.key!r} is required and can't be turned off")
+        workflows = self.list()
+        if not any(w.id == workflow.id for w in workflows):
+            raise ValueError(f"workflow {workflow.id!r} not found")
+        self.save([workflow if w.id == workflow.id else w for w in workflows])
+        return workflow
+
+    def delete(self, workflow_id: str) -> None:
+        """Workspaces on it fall back to the default workflow."""
+        if workflow_id == self.default().id:
+            raise ValueError("the default workflow can't be deleted")
+        self.save([w for w in self.list() if w.id != workflow_id])

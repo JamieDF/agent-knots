@@ -355,8 +355,9 @@ export interface StageInfo {
   key: string; label: string; statuses: string[]; enabled: boolean; required: boolean
 }
 
-export async function fetchStages(): Promise<{ stages: StageInfo[] }> {
-  return apiFetch('/api/stages')
+/** The stages of the workflow this workspace uses ("" = the default workflow). */
+export async function fetchStages(project = ''): Promise<{ stages: StageInfo[]; workflow: string }> {
+  return apiFetch(`/api/stages${project ? `?project=${encodeURIComponent(project)}` : ''}`)
 }
 
 export async function toggleStage(key: string, enabled: boolean): Promise<{ stages: StageInfo[] }> {
@@ -366,6 +367,31 @@ export async function toggleStage(key: string, enabled: boolean): Promise<{ stag
 export interface RoleInfo {
   key: string; name: string; icon: string; description: string
   model: string; provider: string; trigger: string; prompt: string; tools: string[]; enabled: boolean
+  advisory: boolean
+}
+
+export interface WorkflowInfo {
+  id: string; name: string; description: string; is_default: boolean
+  stages: StageInfo[]; roles: RoleInfo[]; used_by: string[]
+}
+
+export async function fetchWorkflows(): Promise<{ workflows: WorkflowInfo[] }> {
+  return apiFetch('/api/workflows')
+}
+export async function fetchWorkflow(id: string): Promise<WorkflowInfo> {
+  return apiFetch(`/api/workflows/${encodeURIComponent(id)}`)
+}
+export async function createWorkflow(name: string, copyFrom = ''): Promise<WorkflowInfo> {
+  return apiFetch('/api/workflows', jsonInit('POST', { name, copy_from: copyFrom }))
+}
+export async function saveWorkflow(id: string, w: { name: string; description: string; stages: StageInfo[]; roles: RoleInfo[] }): Promise<WorkflowInfo> {
+  return apiFetch(`/api/workflows/${encodeURIComponent(id)}`, jsonInit('PUT', w))
+}
+export async function deleteWorkflow(id: string): Promise<void> {
+  await apiFetch(`/api/workflows/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+export async function assignWorkflow(id: string, workspaces: string[]): Promise<WorkflowInfo> {
+  return apiFetch(`/api/workflows/${encodeURIComponent(id)}/workspaces`, jsonInit('PUT', { workspaces }))
 }
 
 export async function fetchRoles(): Promise<{ roles: RoleInfo[] }> {

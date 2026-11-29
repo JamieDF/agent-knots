@@ -52,6 +52,7 @@ def _workspace_to_response(w: Project) -> dict:
         "tags": w.tags,
         "auto_assign": w.auto_assign,
         "max_concurrent": w.max_concurrent,
+        "workflow": w.workflow,
         "archived": w.archived,
         "created_at": w.created_at,
     }

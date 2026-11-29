@@ -1804,9 +1804,9 @@ class SessionManager:
         # Role tier — a role-triggered session (Planner/Builder/Reviewer)
         # can specify its own provider for e.g. a cheaper review model.
         if role_key:
-            from agent_knots.workflows.store import RolesStore
+            from agent_knots.workflows.store import WorkflowStore
 
-            roles = RolesStore().list()
+            roles = WorkflowStore().for_project(project_id).roles
             role = next((r for r in roles if r.key == role_key), None)
             if role and role.provider:
                 cfg = resolve_provider_profile(role.provider)

@@ -325,3 +325,14 @@ code {
   .task-page { flex-direction: column; }
   .task-side { width: 100%; }
 }
+
+/* Workflows */
+.workflow-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr)); gap: 14px; }
+.stage-pipe { display: flex; gap: 8px; align-items: center; overflow-x: auto; padding-bottom: 6px; }
+.stage-arrow { color: var(--mut); flex: none; }
+.role-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 12px; }
+@media (max-width: 760px) {
+  .stage-pipe { flex-direction: column; align-items: stretch; overflow-x: visible; }
+  .stage-pipe > div > div { width: 100% !important; }
+  .stage-arrow { text-align: center; transform: rotate(90deg); }
+}

@@ -30,7 +30,7 @@ function Dashboard() {
   const [playgroundBusy, setPlaygroundBusy] = useState(false)
   const [playgroundError, setPlaygroundError] = useState('')
   const { workspace: scope } = useWorkspaceScope()
-  const allStages = useStages()
+  const allStages = useStages(scope)
 
   useEffect(() => {
     fetchSettings().then(s => {

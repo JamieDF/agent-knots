@@ -37,6 +37,15 @@ function Board({ reloadSignal }: { reloadSignal?: number } = {}) {
   const stages = enabledStages(allStages)
   const tasksForStage = (stageKey: string) =>
     tasks.filter(t => stageForStatus(allStages, t.status)?.key === stageKey)
+  // A workflow can turn a stage off, or a workspace can switch workflow:
+  // tasks keep their status either way, so ones whose stage isn't shown
+  // get a column of their own rather than vanishing. (Abandoned tasks
+  // are hidden on purpose when that stage is off.)
+  const strays = tasks.filter(t => {
+    if (t.status === 'abandoned') return false
+    const st = stageForStatus(allStages, t.status)
+    return !st || !st.enabled
+  })
 
   if (loading) {
     return (
@@ -104,6 +113,30 @@ function Board({ reloadSignal }: { reloadSignal?: number } = {}) {
           </div>
         )
       })}
+
+      {strays.length > 0 && (
+        <div style={{ flex: '1 1 0', minWidth: 260, maxWidth: 290, display: 'flex', flexDirection: 'column' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px', marginBottom: 8, borderRadius: 'var(--r)', background: 'var(--warn-soft)' }}
+            title="These tasks' status has no stage in this workspace's workflow. Drag one into a column to move it.">
+            <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink)' }}>Not in this workflow</span>
+            <span style={{ fontSize: 11, color: 'var(--mut)', fontFamily: 'var(--font-mono)' }}>{strays.length}</span>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 4 }}>
+            {strays.map(task => (
+              <TaskCard
+                key={task.id}
+                task={task}
+                dragging={draggingId === task.id}
+                onDragStart={() => setDraggingId(task.id)}
+                onDragEnd={() => { setDraggingId(null); setDragOverStage(null) }}
+                onOpen={() => navigate(`/tasks/${task.id}`)}
+                onStart={(headless: boolean) => handleStart(task, headless)}
+                onOpenAgent={() => navigate(`/agent/${task.assigned_to}`)}
+              />
+            ))}
+          </div>
+        </div>
+      )}
 
       {dialogStatus !== null && (
         <TaskDialog

@@ -18,7 +18,8 @@ export function useTaskList(reloadSignal?: number) {
   // flash a spinner over content that's already there.
   const [loading, setLoading] = useState(true)
   const { workspace } = useWorkspaceScope()
-  const allStages: Stage[] = useStages()
+  // Each workspace's board follows its own workflow's stages.
+  const allStages: Stage[] = useStages(workspace)
 
   const load = useCallback(async () => {
     try {

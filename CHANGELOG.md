@@ -18,6 +18,27 @@ All notable changes to agent-knots are documented here.
   without a flash. The default is still Atelier · Violet, now following
   the system's light or dark setting. This replaces the Accessibility
   section and the light/dark-only toggle's local setting.
+- **Several workflows, one per workspace.**
+  - A workflow is a named set of board stages and agent roles (Planner,
+    Builder, Reviewer). Workflows has a list page and an editor
+    (`/workflows/:id`). In the editor you rename the workflow, turn
+    stages on or off, relabel them, and set each role's trigger,
+    provider profile, model override and prompt. You also choose which
+    workspaces use the workflow.
+  - New workflows start as a copy of an existing one.
+  - Your current stages and roles become the default "Code change"
+    workflow the first time it's read, so nothing changes until you make
+    another.
+  - Role triggers, a role's provider and the board's columns now follow
+    the task's workspace.
+  - Switching a workspace's workflow, or turning a stage off, never
+    changes a task's status. Tasks whose status has no stage get a "Not
+    in this workflow" column on the board instead of vanishing.
+  - Deleting a workflow moves its workspaces back to the default.
+  - API: `GET`/`POST /api/workflows`, `GET`/`PUT`/`DELETE
+    /api/workflows/{id}`, `PUT /api/workflows/{id}/workspaces`, and
+    `GET /api/stages?project=`. `/api/roles` and `/api/stages/{key}/toggle`
+    act on the default workflow, or on `?workflow=`.
 - **Task screens, redesigned.**
   - **The list is the default view.** It has search (title, tags, agent,
     id), filters for Active / All / By you / By the lead and agents, and a

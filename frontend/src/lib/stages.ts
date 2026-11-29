@@ -31,11 +31,11 @@ export const DEFAULT_STAGES: Stage[] = [
 
 /** Fetches the real stage config on mount; components share the same
  * shape whether they got the fallback or the real data. */
-export function useStages(): Stage[] {
+export function useStages(workspace = ''): Stage[] {
   const [stages, setStages] = useState<Stage[]>(DEFAULT_STAGES)
   useEffect(() => {
-    fetchStages().then(d => setStages(d.stages)).catch(() => {})
-  }, [])
+    fetchStages(workspace).then(d => setStages(d.stages)).catch(() => {})
+  }, [workspace])
   return stages
 }
 

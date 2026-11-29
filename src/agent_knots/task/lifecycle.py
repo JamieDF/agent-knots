@@ -18,7 +18,7 @@ from typing import Any
 
 from agent_knots.task.models import Task
 from agent_knots.workflows.models import Trigger, stage_for_status
-from agent_knots.workflows.store import RolesStore, StagesStore
+from agent_knots.workflows.store import WorkflowStore
 
 
 async def maybe_pause_or_stop_finished_sessions(
@@ -62,8 +62,10 @@ def maybe_fire_role_triggers(
     session_manager: Any, old_status: str, new_status: str, task: Task,
 ) -> None:
     """Auto-start a session for any enabled default-agent role whose
-    trigger matches this status transition (Workflows screen)."""
-    stages = StagesStore().list()
+    trigger matches this status transition, in the workflow the task's
+    workspace uses (Workflows screen)."""
+    workflow = WorkflowStore().for_project(task.project)
+    stages = workflow.stages
     old_stage = stage_for_status(stages, old_status)
     new_stage = stage_for_status(stages, new_status)
     if old_stage is None or new_stage is None or old_stage.key == new_stage.key:
@@ -82,7 +84,7 @@ def maybe_fire_role_triggers(
         triggers.append(Trigger.ENTERS_REVIEW)
 
     for trigger in triggers:
-        for role in RolesStore().enabled_for_trigger(trigger):
+        for role in [r for r in workflow.roles if r.enabled and r.trigger == trigger]:
             asyncio.create_task(session_manager.start(
                 mode="agent",
                 model=role.model,
