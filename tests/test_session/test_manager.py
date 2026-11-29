@@ -110,22 +110,27 @@ class TestChunkToEvent:
         })
         assert evt is None
 
-    def test_data_delta_incremental(self):
-        """data+delta only emits the new portion after first call."""
-        state = {}
-        # First chunk: full text.
-        evt = SessionManager._chunk_to_event("sid", {
-            "data": "hello", "delta": {"text": "hello"},
-        }, state)
-        assert evt is not None
-        assert evt.message == "hello"
+    def test_data_delta_is_emitted_as_is(self):
+        """Strands sends each text fragment once, as an increment. A
+        fragment equal to (or starting with) the one before is new text:
+        this used to drop it, turning "PINEAPPLE-77" into "PINEAPPLE-7"."""
+        state: dict = {}
+        out = []
+        for frag in ["PINEAPPLE-", "7", "7", " and ", "and", " the", " the", "re"]:
+            evt = SessionManager._chunk_to_event("sid", {"data": frag, "delta": {"text": frag}}, state)
+            out.append(evt.message)
+        assert "".join(out) == "PINEAPPLE-77 and and the there"
 
-        # Second chunk: same prefix + new text — only new emitted.
-        evt = SessionManager._chunk_to_event("sid", {
-            "data": "hello world", "delta": {"text": "hello world"},
-        }, state)
-        assert evt is not None
-        assert evt.message == " world"
+    def test_think_tag_split_across_fragments(self):
+        state: dict = {}
+        evts = []
+        for frag in ["<thi", "nk>pondering</th", "ink>", "Answer < 4"]:
+            e = SessionManager._chunk_to_event("sid", {"data": frag, "delta": {"text": frag}}, state)
+            evts += e if isinstance(e, list) else [e] if e else []
+        thinking = "".join(e.message for e in evts if e.type == EventType.THINKING)
+        reply = "".join(e.message for e in evts if e.type == EventType.MESSAGE)
+        assert thinking == "pondering"
+        assert reply == "Answer < 4"
 
     def test_message_chunk(self):
         """Real Strands chunk: final message."""
@@ -159,7 +164,7 @@ class TestChunkToEvent:
         # one THINKING blob (that used to leak real response text into
         # the thinking bubble) or one MESSAGE blob (which would show the
         # tail of the model's reasoning as if it were the actual reply).
-        full = "<think>\nThe user wants to know X.\n</think>\n\n"
+        full = " wants to know X.\n</think>\n\n"
         evt2 = SessionManager._chunk_to_event("sid", {
             "data": full, "delta": {"text": full},
         }, state)
@@ -170,7 +175,7 @@ class TestChunkToEvent:
         assert evt2[1].type == EventType.MESSAGE
 
         # A subsequent fragment with no tags at all is back to MESSAGE.
-        full2 = full + "The answer is 4."
+        full2 = "The answer is 4."
         evt3 = SessionManager._chunk_to_event("sid", {
             "data": full2, "delta": {"text": full2},
         }, state)

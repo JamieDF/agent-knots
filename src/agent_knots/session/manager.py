@@ -1143,59 +1143,66 @@ class SessionManager:
                 timestamp=now,
             )
 
-        # Accumulated text delta — only emit the new portion.
+        # Text delta. Strands sends each fragment once, as an increment
+        # (streaming.py's TextStreamEvent), so emit it as is. This used to
+        # treat it as the text so far and drop a fragment equal to the one
+        # before it: "77" came out as "7".
         if 'data' in chunk and 'delta' in chunk:
             delta = chunk['delta'].get('text', '')
             if delta:
-                prev = _state.get('last_data_text', '')
-                if delta != prev:
-                    # Find the new text: delta = prev + new
-                    new_text = delta
-                    if delta.startswith(prev):
-                        new_text = delta[len(prev):]
-                    _state['last_data_text'] = delta
+                # A <think> tag can be split across fragments; hold back a
+                # trailing piece that could be the start of one.
+                new_text = _state.pop('tag_carry', '') + delta
+                for tag in ('<think>', '</think>'):
+                    for n in range(len(tag) - 1, 0, -1):
+                        if new_text.endswith(tag[:n]):
+                            _state['tag_carry'] = tag[:n]
+                            new_text = new_text[:-n]
+                            break
+                    if 'tag_carry' in _state:
+                        break
 
-                    # <think>...</think> markers can arrive split across
-                    # multiple deltas, and a single delta can itself
-                    # straddle the boundary (e.g. "...done thinking</think>
-                    # Hello!" all in one fragment) — classifying that whole
-                    # fragment as one type either leaks real response text
-                    # into a THINKING bubble or vice versa. Split at every
-                    # tag boundary found in this fragment instead, carrying
-                    # in_think across calls for boundaries split across
-                    # separate deltas.
-                    in_think = _state.get('in_think', False)
-                    segments: list[tuple[bool, str]] = []
-                    remaining = new_text
-                    cur = in_think
-                    while remaining:
-                        tag = '</think>' if cur else '<think>'
-                        idx = remaining.find(tag)
-                        if idx == -1:
-                            segments.append((cur, remaining))
-                            remaining = ''
-                        else:
-                            before = remaining[:idx]
-                            if before:
-                                segments.append((cur, before))
-                            cur = not cur
-                            remaining = remaining[idx + len(tag):]
-                    _state['in_think'] = cur
+                # <think>...</think> markers can arrive split across
+                # multiple deltas, and a single delta can itself
+                # straddle the boundary (e.g. "...done thinking</think>
+                # Hello!" all in one fragment) — classifying that whole
+                # fragment as one type either leaks real response text
+                # into a THINKING bubble or vice versa. Split at every
+                # tag boundary found in this fragment instead, carrying
+                # in_think across calls for boundaries split across
+                # separate deltas.
+                in_think = _state.get('in_think', False)
+                segments: list[tuple[bool, str]] = []
+                remaining = new_text
+                cur = in_think
+                while remaining:
+                    tag = '</think>' if cur else '<think>'
+                    idx = remaining.find(tag)
+                    if idx == -1:
+                        segments.append((cur, remaining))
+                        remaining = ''
+                    else:
+                        before = remaining[:idx]
+                        if before:
+                            segments.append((cur, before))
+                        cur = not cur
+                        remaining = remaining[idx + len(tag):]
+                _state['in_think'] = cur
 
-                    events = [
-                        Event(
-                            type=EventType.THINKING if is_think else EventType.MESSAGE,
-                            session_id=session_id,
-                            message=text,
-                            timestamp=now,
-                        )
-                        for is_think, text in segments if text
-                    ]
-                    if events:
-                        _state['streamed_any'] = True
-                    if not events:
-                        return None
-                    return events if len(events) > 1 else events[0]
+                events = [
+                    Event(
+                        type=EventType.THINKING if is_think else EventType.MESSAGE,
+                        session_id=session_id,
+                        message=text,
+                        timestamp=now,
+                    )
+                    for is_think, text in segments if text
+                ]
+                if events:
+                    _state['streamed_any'] = True
+                if not events:
+                    return None
+                return events if len(events) > 1 else events[0]
             return None
 
         # Final message — check for tool results.
