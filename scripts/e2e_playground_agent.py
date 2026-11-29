@@ -111,13 +111,32 @@ def repo_work_vs_main(repo: Path, branch: str, base: str = "main") -> tuple[bool
     if diff.returncode == 0 and diff.stdout.strip():
         return True, f"committed diff {base}...{branch}: {diff.stdout.strip()[:240]}"
 
-    head = _git(repo, "symbolic-ref", "--short", "HEAD")
-    if head.returncode == 0 and head.stdout.strip() == branch:
-        wt = _git(repo, "diff", base, "--stat")
-        if wt.returncode == 0 and wt.stdout.strip():
-            return True, f"working tree diff vs {base}: {wt.stdout.strip()[:240]}"
+    # Uncommitted work sits wherever the branch is checked out: the agent's
+    # own worktree (since agents got one each), or the main checkout for
+    # sessions from before that.
+    where = _branch_checkout(repo, branch)
+    if where is not None:
+        wt = _git(where, "diff", base, "--stat")
+        untracked = _git(where, "ls-files", "--others", "--exclude-standard")
+        if wt.returncode == 0 and (wt.stdout.strip() or untracked.stdout.strip()):
+            detail = wt.stdout.strip() or untracked.stdout.strip()
+            return True, f"uncommitted work in {where.name}: {detail[:240]}"
 
     return False, "no commits or diff yet"
+
+
+def _branch_checkout(repo: Path, branch: str) -> Path | None:
+    """Where `branch` is checked out: a linked worktree or the main checkout."""
+    out = _git(repo, "worktree", "list", "--porcelain")
+    if out.returncode != 0:
+        return None
+    path = None
+    for line in out.stdout.splitlines():
+        if line.startswith("worktree "):
+            path = Path(line[len("worktree "):])
+        elif line == f"branch refs/heads/{branch}" and path is not None:
+            return path
+    return None
 
 
 def all_criteria_met(task: dict) -> bool:
