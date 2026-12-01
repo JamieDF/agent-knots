@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { subscribeToAgent, type SSEEvent } from '../../lib/sse'
 import { answerAgent } from '../../lib/api'
 import Markdown from '../../components/Markdown'
+import { Badge } from '../../components/primitives'
 import { type EventItem, reduceEvent } from './types'
 
-export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onToggleDelegate, onOpenPreview, agentId, sessionEnded }: {
+export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onToggleDelegate, onOpenPreview, agentId, sessionEnded, agentName = 'agent' }: {
   evt: EventItem
+  agentName?: string
   collapsed: boolean
   onToggleCollapse: () => void
   delegateOpen: boolean
@@ -19,9 +21,9 @@ export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onTog
 
   if (evt.type === 'message') {
     return (
-      <Bubble align="left" bg="var(--card2)" ts={tsStr}>
+      <AgentMessage name={agentName} ts={tsStr}>
         <Markdown onLinkClick={onOpenPreview}>{evt.message}</Markdown>
-      </Bubble>
+      </AgentMessage>
     )
   }
 
@@ -36,21 +38,7 @@ export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onTog
   }
 
   if (evt.type === 'tool_call' && evt.tool_call) {
-    const args = Object.entries(evt.tool_call.args).map(([k, v]) => `${k}=${truncate(String(v), 60)}`).join(', ')
-    return (
-      <div data-testid="tool-card" style={{ margin: '6px 0 6px 36px', background: 'var(--card2)', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r-sm)', padding: '8px 10px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: args ? 4 : 0 }}>
-          <span style={{ width: 16, height: 16, borderRadius: 'var(--r-xs)', background: 'var(--card)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 9, fontWeight: 700, color: 'var(--acc)' }}>$</span>
-          <span style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--ink2)' }}>{evt.tool_call.name}</span>
-        </div>
-        {args && <div style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--mut)', whiteSpace: 'pre-wrap' }}>{args}</div>}
-        {evt.result && (
-          <div style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: evt.result.tool_result?.error ? 'var(--err)' : 'var(--ok)', marginTop: 4, whiteSpace: 'pre-wrap' }}>
-            {truncate(evt.result.message, 300)}
-          </div>
-        )}
-      </div>
-    )
+    return <ToolRow name={evt.tool_call.name} args={evt.tool_call.args} result={evt.result} />
   }
 
   if (evt.type === 'auto_log') {
@@ -117,8 +105,59 @@ export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onTog
     return <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--mut)', padding: '12px 0', borderTop: 'var(--bw) solid var(--line)', margin: '8px 0' }}>session ended</div>
   }
 
-  // state_change / default — subtle info line.
-  return <div style={{ fontSize: 11.5, color: 'var(--mut)', padding: '4px 0 4px 36px' }}>{evt.message}</div>
+  // state_change / default: a quiet centred system line, as in the lab.
+  return <div style={{ textAlign: 'center', fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--mut)', padding: '4px 0' }}>{evt.message}</div>
+}
+
+/** The lab's agent message: an initial, the agent's name and the time,
+ * then the text, with no bubble. */
+function AgentMessage({ name, ts, children }: { name: string; ts: string; children: React.ReactNode }) {
+  return (
+    <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', margin: '14px 0' }}>
+      <span aria-hidden="true" style={{
+        width: 30, height: 30, flex: 'none', borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+        background: 'var(--card)', border: 'var(--bw) solid var(--line)', fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: 13, color: 'var(--ink)',
+      }}>{name.charAt(0)}</span>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', marginBottom: 4 }}>
+          <span style={{ fontWeight: 700, color: 'var(--ink)', fontFamily: 'var(--font-mono)', fontSize: 13 }}>{name}</span>
+          <span style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--mut)' }}>{ts}</span>
+        </div>
+        <div style={{ fontSize: 14, lineHeight: 1.55, color: 'var(--ink)' }}>{children}</div>
+      </div>
+    </div>
+  )
+}
+
+// The argument most worth showing on one line, per common tool shape.
+const MAIN_ARG = ['command', 'cmd', 'path', 'file_path', 'file', 'url', 'query', 'pattern', 'title', 'task_id', 'name']
+
+/** One tool call as a compact card: "$ name", its main argument, and
+ * ok / failed / running. Output shows only when the call failed; click
+ * to see it otherwise. */
+function ToolRow({ name, args, result }: { name: string; args: Record<string, unknown>; result?: EventItem['result'] }) {
+  const [open, setOpen] = useState(false)
+  const key = MAIN_ARG.find(k => typeof args[k] === 'string' && args[k])
+  const summary = key ? String(args[key])
+    : Object.entries(args).map(([k, v]) => `${k}=${truncate(typeof v === 'string' ? v : JSON.stringify(v), 60)}`).join(', ')
+  const failed = !!result?.tool_result?.error
+  const output = result?.message ?? ''
+  const showOutput = output && (failed || open)
+  return (
+    <div data-testid="tool-card" style={{ margin: '8px 0 8px 42px', background: 'var(--card)', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r)', padding: 10 }}>
+      <button onClick={() => setOpen(o => !o)} aria-expanded={open} title={output ? (open ? 'Hide output' : 'Show output') : undefined}
+        style={{ display: 'flex', gap: 8, alignItems: 'center', width: '100%', minHeight: 28, textAlign: 'left', cursor: output ? 'pointer' : 'default' }}>
+        <Badge tone="mut">$ {name}</Badge>
+        <span style={{ flex: 1, minWidth: 0, fontFamily: 'var(--font-mono)', fontSize: 12.5, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={summary}>{summary}</span>
+        {!result ? <Badge tone="acc">● running</Badge> : failed ? <Badge tone="err">✕ failed</Badge> : <Badge tone="ok">ok</Badge>}
+      </button>
+      {showOutput && (
+        <pre style={{ margin: '8px 0 0', padding: '8px 10px', background: 'var(--card2)', color: failed ? 'var(--err)' : 'var(--ink)', borderRadius: 'var(--r-sm)', fontFamily: 'var(--font-mono)', fontSize: 11.5, whiteSpace: 'pre-wrap', lineHeight: 1.5, maxHeight: 260, overflow: 'auto' }}>
+          {truncate(output, 4000)}
+        </pre>
+      )}
+    </div>
+  )
 }
 
 /** Interactive blocker card — the agent asked a question via ask_user().

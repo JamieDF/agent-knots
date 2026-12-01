@@ -401,3 +401,45 @@ code {
   .agent-row > .agent-time, .agent-row > .agent-go { display: none; }
   .agent-row-head { display: none; }
 }
+
+.btn-small { min-height: 36px; padding: 0 12px; font-size: 12.5px; }
+.btn-ghost {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; min-width: 44px; justify-content: center;
+  padding: 0 10px; border-radius: var(--r-sm); color: var(--acc); font-size: 13.5px; font-weight: 600; white-space: nowrap;
+}
+.btn-ghost:hover { background: var(--card2); }
+.btn-danger {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--err) 14%, var(--card)); color: var(--err); font-size: 13.5px; font-weight: 600; white-space: nowrap;
+  border: var(--bw) solid color-mix(in srgb, var(--err) 35%, var(--card));
+}
+@media (max-width: 759px) { .hide-phone { display: none !important; } }
+
+/* Agent thread: header, then transcript beside a tools panel (below it on narrow screens). */
+.thread-page { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+.thread-head {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; flex: none;
+  padding: 12px var(--page-pad-x); border-bottom: 1px solid var(--line);
+}
+.thread-row { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+.thread-side {
+  flex: none; display: flex; flex-direction: column; gap: 10px; padding: 12px; min-width: 0;
+  background: var(--card); border-left: var(--bw) solid var(--line);
+}
+.thread-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.thread-main .md-content, .thread-main p, .thread-main li, .thread-main code { overflow-wrap: anywhere; }
+.show-phone { display: none; }
+@media (max-width: 1099px) {
+  .thread-row { flex-direction: column; }
+  .thread-side { width: auto !important; height: 42vh; border-left: none; border-top: var(--bw) solid var(--line); }
+  .thread-side-handle { display: none; }
+}
+@media (max-width: 759px) {
+  .show-phone { display: inline-flex; align-items: center; justify-content: center; }
+  .thread-side { order: -1; height: auto; padding: 8px var(--page-pad-x); border-top: none; border-bottom: var(--bw) solid var(--line); }
+  .thread-row[data-pane="transcript"] .thread-side-body { display: none; }
+  .thread-row[data-pane="tools"] .thread-main { display: none; }
+  .thread-row[data-pane="tools"] .thread-side { flex: 1; }
+  .thread-row[data-pane="transcript"] .thread-tool-tab[aria-selected="true"] { background: transparent !important; color: var(--mut) !important; font-weight: 500 !important; box-shadow: none !important; }
+  .thread-head .btn-small { min-height: 44px; }
+}
