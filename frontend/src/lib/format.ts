@@ -1,7 +1,7 @@
 /** Shared display-formatting helpers.
  *
  * timeAgo() was independently reimplemented in TaskDetail.tsx (as
- * `rel`), NotificationBell.tsx, and Settings.tsx — found in a
+ * `rel`), and Settings.tsx — found in a
  * full-codebase review. priorityColors.ts/statusColors.ts already went
  * through this exact consolidation; this is the one that got missed.
  */

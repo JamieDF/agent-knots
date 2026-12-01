@@ -31,7 +31,7 @@ function TaskDetail() {
   const [task, setTask] = useState<TDetail | null>(null)
   const [loading, setLoading] = useState(true)
   // The kebab menu in the header. useRef + useClickOutside mirrors the
-  // pattern in NotificationBell/WorkspaceSwitcher so it closes on an
+  // pattern in WorkspaceSwitcher so it closes on an
   // outside mousedown without each call site re-rolling the listener.
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)

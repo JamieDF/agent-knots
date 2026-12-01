@@ -616,3 +616,15 @@ export async function fetchFsBrowse(path?: string): Promise<{ path: string; pare
 export async function fetchGitInfo(path: string): Promise<{ is_git: boolean; github_url: string | null }> {
   return apiFetch(`/api/fs/git-info?path=${encodeURIComponent(path)}`)
 }
+
+export interface ModelHealth {
+  name: string; host: string; model: string; is_default: boolean
+  state: 'online' | 'offline' | 'key rejected' | 'error'
+  latency_ms: number
+}
+
+/** Each configured model provider and whether it answered just now.
+ * The server caches the probe for 30s. */
+export async function fetchModelHealth(): Promise<{ models: ModelHealth[] }> {
+  return apiFetch('/api/models/health')
+}

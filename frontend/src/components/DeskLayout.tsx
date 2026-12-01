@@ -19,8 +19,9 @@ interface Props {
   scale?: Scale
 }
 
-/** The dotted-grid "desk" background + centered-column page scaffold used
- * by every Atelier screen. Width is driven by the --content-width CSS
+/** The dotted-grid "desk" background + page scaffold used by every
+ * screen. Pages start at the left edge after a gutter, as in the design
+ * lab, rather than sitting in a centred column. Width is driven by the --content-width CSS
  * variable (responsive + customizable) times a per-view scale factor.
  * Forwards a ref to the scrollable outer div so pages with in-page
  * navigation (Settings) can scroll-spy / scrollIntoView within it. */
@@ -42,8 +43,7 @@ const DeskLayout = forwardRef<HTMLDivElement, Props>(function DeskLayout({ child
       <div
         style={{
           maxWidth,
-          margin: '0 auto',
-          padding: '28px 20px 60px',
+          padding: 'var(--page-pad-y) var(--page-pad-x) 60px',
         }}
       >
         {children}

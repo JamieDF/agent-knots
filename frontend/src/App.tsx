@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Outlet } from 'react-router-dom'
-import Topbar from './components/Topbar'
+import Shell from './components/Shell'
 import { ThemeProvider } from './theme/ThemeContext'
 import { WorkspaceProvider } from './lib/workspaceContext'
 import { fetchAgents, type AgentInfo } from './lib/api'
@@ -25,10 +25,9 @@ function App() {
   return (
     <ThemeProvider>
       <WorkspaceProvider>
-        <Topbar agents={agents} />
-        <main className="canvas">
+        <Shell agents={agents}>
           <Outlet />
-        </main>
+        </Shell>
       </WorkspaceProvider>
     </ThemeProvider>
   )

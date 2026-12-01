@@ -2036,60 +2036,6 @@ test.describe('setup wizard', () => {
 
 })
 
-// ── notification bell ────────────────────────────────────────────────────────
-
-test.describe('notification bell', () => {
-
-  test.beforeEach(async ({ page }) => {
-    await authPage(page)
-  })
-
-  test('badge count and dropdown row reflect a blocked task, and deep-links to it', async ({ page }) => {
-    const createRes = await page.request.post(`${BASE}/api/tasks`, { data: { title: 'Bell E2E task' } })
-    const task = await createRes.json()
-    await page.request.patch(`${BASE}/api/tasks/${task.id}`, { data: { status: 'blocked' } })
-
-    try {
-      await page.goto(`${BASE}/`)
-      await page.waitForTimeout(6000) // 5s notification poll interval
-
-      const badge = page.locator('button[title="Notifications"] span')
-      await expect(badge).toBeVisible()
-
-      await page.click('button[title="Notifications"]')
-      await page.waitForTimeout(300)
-      // Scoped to the topbar — a blocked task also surfaces as a card on
-      // the Dashboard itself, so an unscoped locator matches both.
-      const dropdown = page.getByRole('banner')
-      await expect(dropdown.getByText('Bell E2E task')).toBeVisible()
-      await expect(dropdown.getByText('blocked · ')).toBeVisible()
-
-      await dropdown.getByText('Bell E2E task').click()
-      await page.waitForTimeout(500)
-      expect(page.url()).toContain(`/tasks/${task.id}`)
-    } finally {
-      await page.request.delete(`${BASE}/api/tasks/${task.id}`)
-    }
-  })
-
-  test('phone-push toggle in the dropdown footer persists via the API', async ({ page }) => {
-    await page.goto(`${BASE}/`)
-    await page.waitForTimeout(600)
-
-    await page.click('button[title="Notifications"]')
-    await page.waitForTimeout(300)
-    await page.locator('text=Push blockers to phone').locator('..').getByRole('switch').click()
-    await page.waitForTimeout(300)
-
-    const settings = await (await page.request.get(`${BASE}/api/settings`)).json()
-    expect(settings.integrations.phone_push).toBe(true)
-
-    // Cleanup — restore default.
-    await page.request.put(`${BASE}/api/integrations`, { data: { phone_push: false } })
-  })
-
-})
-
 // ── workspace creation UI ────────────────────────────────────────────────────
 
 test.describe('workspace creation UI', () => {
