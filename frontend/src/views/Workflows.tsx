@@ -4,7 +4,7 @@ import ConfirmDialog from '../components/ConfirmDialog'
 import DeskLayout from '../components/DeskLayout'
 import { Card, Dialog, Spinner, Toggle, inputStyle } from '../components/primitives'
 import {
-  assignWorkflow, createWorkflow, deleteWorkflow, fetchSettings, fetchWorkflow, fetchWorkflows, fetchWorkspaces, saveWorkflow,
+  assignWorkflow, createWorkflow, deleteWorkflow, fetchSettings, fetchTasks, fetchWorkflow, fetchWorkflows, fetchWorkspaces, saveWorkflow,
   type ProviderInfo, type RoleInfo, type StageInfo, type WorkflowInfo, type Workspace,
 } from '../lib/api'
 
@@ -29,10 +29,12 @@ function WorkflowList() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
   const [error, setError] = useState('')
   const [naming, setNaming] = useState<{ copyFrom: string; name: string } | null>(null)
+  const [taskProjects, setTaskProjects] = useState<string[]>([])
 
   useEffect(() => {
     fetchWorkflows().then(d => setWorkflows(d.workflows)).catch(e => setError(String(e)))
     fetchWorkspaces().then(d => setWorkspaces(d.workspaces)).catch(() => {})
+    fetchTasks({ limit: 500 }).then(d => setTaskProjects(d.tasks.map(t => t.project || ''))).catch(() => {})
   }, [])
 
   const create = (copyFrom = '') => {
@@ -48,6 +50,10 @@ function WorkflowList() {
   }
 
   const nameOf = (wsId: string) => workspaces.find(w => w.id === wsId)?.name ?? wsId
+  // A task follows its workspace's workflow; tasks with no workspace, or
+  // a workspace with none set, follow the default.
+  const tasksIn = (w: WorkflowInfo) => taskProjects.filter(p =>
+    w.used_by.includes(p) || (w.is_default && !workflows?.some(o => o.used_by.includes(p)))).length
 
   return (
     <DeskLayout scale="wide">
@@ -68,17 +74,26 @@ function WorkflowList() {
                 <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <h2 style={{ ...headStyle(16), overflowWrap: 'anywhere' }}>{w.name}</h2>
-                    <div style={{ fontSize: 12, color: 'var(--mut)', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
-                      {w.used_by.length ? `used by ${w.used_by.map(nameOf).join(', ')}` : 'not used by any workspace'}
+                    <div style={{ fontSize: 12, color: 'var(--mut)', fontFamily: 'var(--font-mono)', marginTop: 2 }}
+                      title={w.used_by.length ? `Used by ${w.used_by.map(nameOf).join(', ')}` : undefined}>
+                      {w.used_by.length} workspace{w.used_by.length === 1 ? '' : 's'} · {tasksIn(w)} task{tasksIn(w) === 1 ? '' : 's'}
                     </div>
                   </div>
                   {w.is_default && <Pill tone="acc">★ default</Pill>}
                 </div>
                 {w.description && <div style={{ fontSize: 13, color: 'var(--ink2)' }}>{w.description}</div>}
                 <MiniPipeline stages={w.stages} />
-                <div style={{ fontSize: 12.5, color: 'var(--ink2)', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <span style={{ color: 'var(--mut)' }}>Agents:</span>
-                  {on.length ? on.map(r => <Pill key={r.key} tone="ok">● {r.name}</Pill>) : <span style={{ color: 'var(--mut)' }}>none start on their own; tasks wait for you</span>}
+                <div>
+                  <CardRow label="Agents">
+                    {w.roles.length ? w.roles.map(r => <Pill key={r.key} tone={r.enabled ? 'ok' : undefined}>{r.enabled ? '●' : '○'} {r.name}</Pill>)
+                      : <span style={{ color: 'var(--mut)' }}>None; tasks wait for you</span>}
+                  </CardRow>
+                  <CardRow label="Review">
+                    {on.some(r => r.trigger === 'enters_review') ? 'Reviewer agent, then you approve' : 'You review'}
+                  </CardRow>
+                  <CardRow label="Used by" last>
+                    {w.used_by.length ? w.used_by.map(nameOf).join(', ') : <span style={{ color: 'var(--mut)' }}>No workspace yet</span>}
+                  </CardRow>
                 </div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <Btn onClick={() => navigate(`/workflows/${w.id}`)}>Edit</Btn>
@@ -331,10 +346,11 @@ function Labeled({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-function Pill({ tone, children }: { tone: 'acc' | 'ok'; children: ReactNode }) {
+function Pill({ tone, children }: { tone?: 'acc' | 'ok'; children: ReactNode }) {
   return (
     <span style={{ fontSize: 11.5, fontWeight: 600, padding: '2px 8px', borderRadius: 99, whiteSpace: 'nowrap',
-      color: tone === 'acc' ? 'var(--acc)' : 'var(--ok)', background: tone === 'acc' ? 'var(--acc-soft)' : 'var(--ok-soft)' }}>{children}</span>
+      color: tone === 'acc' ? 'var(--acc)' : tone === 'ok' ? 'var(--ok)' : 'var(--mut)',
+      background: tone === 'acc' ? 'var(--acc-soft)' : tone === 'ok' ? 'var(--ok-soft)' : 'var(--card2)' }}>{children}</span>
   )
 }
 
@@ -355,3 +371,12 @@ function Btn({ kind, children, onClick, disabled, style }: { kind?: 'primary' | 
 }
 
 export default Workflows
+
+function CardRow({ label, children, last }: { label: string; children: ReactNode; last?: boolean }) {
+  return (
+    <div style={{ display: 'flex', gap: 12, alignItems: 'center', minHeight: 40, padding: '4px 0', borderBottom: last ? undefined : '1px solid var(--line)', fontSize: 13 }}>
+      <span style={{ width: 70, flex: 'none', color: 'var(--mut)' }}>{label}</span>
+      <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', color: 'var(--ink)', minWidth: 0 }}>{children}</span>
+    </div>
+  )
+}

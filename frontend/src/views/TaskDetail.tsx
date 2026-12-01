@@ -2,15 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import {
   fetchTask, updateTask, deleteTask, toggleCriterion, createSession, fetchTaskAgents, fetchTaskHistory, answerAgent,
-  mergeTask, openTaskPullRequest, pushWorkspaceBranch,
-  type TaskDetail as TDetail, type AgentInfo, type PastSession,
+  mergeTask, openTaskPullRequest, pushWorkspaceBranch, fetchWorkflows,
+  type TaskDetail as TDetail, type WorkflowInfo, type AgentInfo, type PastSession,
 } from '../lib/api'
 import { useWorkspaceScope } from '../lib/workspaceContext'
-import { statusStyle } from '../lib/statusColors'
+import { priorityBadge, statusBadge, statusStyle } from '../lib/statusColors'
 import { computeAgentState, AGENT_STATE_TOKENS } from '../lib/agentState'
 import { createdByLabel, shortTaskId, timeAgo } from '../lib/format'
 import { useClickOutside } from '../lib/useClickOutside'
-import { Card, Chip, Spinner } from '../components/primitives'
+import { Badge, Card, Spinner } from '../components/primitives'
 import DeskLayout from '../components/DeskLayout'
 import Markdown from '../components/Markdown'
 
@@ -34,6 +34,8 @@ function TaskDetail() {
   // pattern in WorkspaceSwitcher so it closes on an
   // outside mousedown without each call site re-rolling the listener.
   const [menuOpen, setMenuOpen] = useState(false)
+  const [workflows, setWorkflows] = useState<WorkflowInfo[]>([])
+  useEffect(() => { fetchWorkflows().then(d => setWorkflows(d.workflows)).catch(() => {}) }, [])
   const menuRef = useRef<HTMLDivElement>(null)
   useClickOutside(menuRef, menuOpen, () => setMenuOpen(false))
   const [agents, setAgents] = useState<AgentInfo[]>([])
@@ -145,26 +147,17 @@ function TaskDetail() {
   const stageIndex = LIFECYCLE.indexOf(task.status === 'blocked' ? 'in_progress' : task.status === 'planned' ? 'open' : task.status)
 
   const blocked = task.unmet_dependencies.length > 0
+  const workflow = workflows.find(w => task.project && w.used_by.includes(task.project)) ?? workflows.find(w => w.is_default)
   const menuItem: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, width: '100%', minHeight: 40, padding: '0 10px', border: 'none', background: 'transparent', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, fontWeight: 500, color: 'var(--ink2)', borderRadius: 'var(--r-sm)', textAlign: 'left' }
   const writerFirst = [...agents].sort((a, b) => Number(a.advisory) - Number(b.advisory))
 
   return (
     <DeskLayout scale="wide">
-      {/* Header: back, the title in full, its state, and the one action
-          you most likely want (start it, or watch the agent on it). */}
-      <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', marginBottom: 14, flexWrap: 'wrap' }}>
-        <button onClick={() => navigate('/tasks')} aria-label="Back to tasks"
-          style={{ minWidth: 44, minHeight: 44, borderRadius: 'var(--r-sm)', color: 'var(--ink2)', fontSize: 18 }}>←</button>
-        <div style={{ flex: '1 1 300px', minWidth: 0 }}>
-          <h1 style={{ fontSize: 22, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', color: 'var(--ink)', overflowWrap: 'anywhere', lineHeight: 1.25 }}>{task.title}</h1>
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 6 }}>
-            <Chip color={statusStyle(task.status).color} soft>{statusStyle(task.status).label}</Chip>
-            <Chip color={`var(--${task.priority === 'urgent' ? 'err' : task.priority === 'high' ? 'warn-ink' : 'mut'})`}>{task.priority}</Chip>
-            {task.project && <Chip mono>{task.project}</Chip>}
-            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--mut)' }}>#{shortTaskId(task.id)}</span>
-          </div>
-        </div>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+      {/* Breadcrumb with the actions, then the title and its badges. */}
+      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6 }}>
+        <button onClick={() => navigate('/tasks')} className="btn-ghost" aria-label="Back to tasks">← Tasks</button>
+        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12.5, color: 'var(--mut)', marginRight: 'auto' }}>#{shortTaskId(task.id)}</span>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           {activeWriter && st ? (
             <button
               onClick={() => navigate(`/agent/${activeWriter.id}`)}
@@ -212,22 +205,37 @@ function TaskDetail() {
           </div>
         </div>
       </div>
+      <h1 className="page-title" style={{ overflowWrap: 'anywhere', marginBottom: 8 }}>{task.title}</h1>
+      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
+        <Badge tone={statusBadge(task.status)[1]}>{statusBadge(task.status)[0]}</Badge>
+        <Badge tone={priorityBadge(task.priority)[1]}>{priorityBadge(task.priority)[0]}</Badge>
+        {task.tags.map(tag => <Badge key={tag} tone="mut">#{tag}</Badge>)}
+        {workflow && <span style={{ fontSize: 12.5, color: 'var(--ink)' }}>⇄ {workflow.name}</span>}
+        {task.project && <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--mut)' }}>{task.project}</span>}
+      </div>
 
-      {/* Where the task is in its lifecycle. */}
-      <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap', marginBottom: 16, fontSize: 12 }}>
+      {/* Where the task is in its lifecycle: done stages ticked, the
+          current one filled, the rest quiet. */}
+      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 18 }}>
         {LIFECYCLE.map((stage, i) => {
           const past = i < stageIndex, current = i === stageIndex
-          const color = current ? (task.status === 'blocked' ? 'var(--warn-ink)' : 'var(--acc)') : past ? 'var(--ok)' : 'var(--mut)'
+          const label = stage === 'in_progress' ? 'In progress' : stage[0].toUpperCase() + stage.slice(1)
           return (
-            <span key={stage} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-              <span style={{ width: 7, height: 7, borderRadius: '50%', background: color }} />
-              <span style={{ fontWeight: current ? 700 : 500, color }}>{stage.replace('_', ' ')}</span>
-              {i < LIFECYCLE.length - 1 && <span style={{ color: 'var(--mut)', margin: '0 4px' }} aria-hidden="true">→</span>}
+            <span key={stage} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <span style={{
+                display: 'inline-flex', alignItems: 'center', gap: 4, minHeight: 30, padding: '0 10px', borderRadius: 'var(--r-sm)', fontSize: 13,
+                fontWeight: current ? 600 : 500,
+                background: current ? (task.status === 'blocked' ? 'var(--warn-soft)' : 'var(--acc)') : past ? 'var(--ok-soft)' : 'var(--card2)',
+                color: current ? (task.status === 'blocked' ? 'var(--warn-ink)' : 'var(--acc-ink)') : past ? 'var(--ok)' : 'var(--mut)',
+              }}>
+                {past ? '✓ ' : current ? (task.status === 'blocked' ? '▲ ' : '● ') : ''}{label}
+              </span>
+              {i < LIFECYCLE.length - 1 && <span style={{ color: 'var(--mut)' }} aria-hidden="true">→</span>}
             </span>
           )
         })}
         {(task.status === 'blocked' || task.status === 'planned' || task.status === 'abandoned') && (
-          <span style={{ color: 'var(--mut)', marginLeft: 6 }}>({task.status})</span>
+          <span style={{ color: 'var(--mut)', marginLeft: 6, fontSize: 12.5 }}>({task.status})</span>
         )}
       </div>
 
@@ -268,11 +276,6 @@ function TaskDetail() {
             {task.description
               ? <div style={{ maxWidth: '68ch' }}><Markdown>{task.description}</Markdown></div>
               : <span style={{ fontSize: 13, color: 'var(--mut)' }}>No description.</span>}
-            {task.tags.length > 0 && (
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
-                {task.tags.map(tag => <Chip key={tag}>{tag}</Chip>)}
-              </div>
-            )}
           </Panel>
 
           <Panel title="Acceptance criteria" meta={task.acceptance_criteria.length ? `${metSet.size}/${task.acceptance_criteria.length} met` : undefined}>
@@ -348,8 +351,9 @@ function TaskDetail() {
 
         <div className="task-side">
           <Panel title="Details">
-            <Row l="Status" v={statusStyle(task.status).label} />
-            <Row l="Priority" v={task.priority} />
+            <Row l="Status" v={<Badge tone={statusBadge(task.status)[1]}>{statusBadge(task.status)[0]}</Badge>} />
+            <Row l="Priority" v={<Badge tone={priorityBadge(task.priority)[1]}>{priorityBadge(task.priority)[0]}</Badge>} />
+            {workflow && <Row l="Workflow" v={<a href={`/workflows/${workflow.id}`} onClick={e => { e.preventDefault(); navigate(`/workflows/${workflow.id}`) }}>⇄ {workflow.name}</a>} />}
             <Row l="Review" v={REVIEW_GATE_LABELS[task.review_gate] || task.review_gate} />
             {task.branch && <Row l="Branch" v={task.branch} mono />}
             {related.length > 0 && (
@@ -447,11 +451,11 @@ function StepRow({ title, status, nested, first }: { title: string; status: stri
   )
 }
 
-function Row({ l, v, mono }: { l: string; v: string; mono?: boolean }) {
+function Row({ l, v, mono }: { l: string; v: React.ReactNode; mono?: boolean }) {
   return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 12.5, marginBottom: 8 }}>
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, fontSize: 13, minHeight: 36, borderBottom: '1px solid var(--line)' }}>
       <span style={{ color: 'var(--mut)', flexShrink: 0 }}>{l}</span>
-      <span style={{ color: 'var(--ink2)', fontFamily: mono ? 'var(--font-mono)' : undefined, textAlign: 'right', minWidth: 0, overflowWrap: 'anywhere' }}>{v}</span>
+      <span style={{ color: 'var(--ink)', fontFamily: mono ? 'var(--font-mono)' : undefined, textAlign: 'right', minWidth: 0, overflowWrap: 'anywhere' }}>{v}</span>
     </div>
   )
 }

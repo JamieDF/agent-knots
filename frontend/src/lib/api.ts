@@ -625,6 +625,6 @@ export interface ModelHealth {
 
 /** Each configured model provider and whether it answered just now.
  * The server caches the probe for 30s. */
-export async function fetchModelHealth(): Promise<{ models: ModelHealth[] }> {
-  return apiFetch('/api/models/health')
+export async function fetchModelHealth(refresh = false): Promise<{ models: ModelHealth[] }> {
+  return apiFetch(`/api/models/health${refresh ? '?refresh=true' : ''}`)
 }

@@ -4,8 +4,8 @@ import DeskLayout from '../../components/DeskLayout'
 import Markdown from '../../components/Markdown'
 import { Card, Spinner, inputStyle } from '../../components/primitives'
 import {
-  createSession, createTask, draftTask, fetchTask, fetchTaskAgents, fetchTasks, fetchWorkspaces, updateTask,
-  type AgentInfo, type TaskDetail, type TaskSummary, type Workspace,
+  createSession, createTask, draftTask, fetchTask, fetchTaskAgents, fetchTasks, fetchWorkflows, fetchWorkspaces, updateTask,
+  type AgentInfo, type TaskDetail, type TaskSummary, type WorkflowInfo, type Workspace,
 } from '../../lib/api'
 import { useWorkspaceScope } from '../../lib/workspaceContext'
 import { shortTaskId } from '../../lib/format'
@@ -38,6 +38,8 @@ function TaskForm() {
   const [agents, setAgents] = useState<AgentInfo[]>([])
   const [loading, setLoading] = useState(isEdit)
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
+  const [workflows, setWorkflows] = useState<WorkflowInfo[]>([])
+  useEffect(() => { fetchWorkflows().then(d => setWorkflows(d.workflows)).catch(() => {}) }, [])
   const [candidates, setCandidates] = useState<TaskSummary[]>([])
 
   const [title, setTitle] = useState('')
@@ -150,25 +152,43 @@ function TaskForm() {
   if (loading) return <DeskLayout><div style={{ display: 'flex', justifyContent: 'center', padding: 60 }}><Spinner /></div></DeskLayout>
   if (isEdit && !task) return <DeskLayout><div style={{ padding: 40, color: 'var(--mut)' }}>{error || 'Task not found.'}</div></DeskLayout>
 
+  // The workflow comes from the workspace; it isn't chosen per task.
+  const wsForWorkflow = isEdit ? task?.project ?? '' : project
+  const workflow = workflows.find(w => wsForWorkflow && w.used_by.includes(wsForWorkflow)) ?? workflows.find(w => w.is_default)
   const depOptions = candidates.filter(c => c.id !== task?.id && !deps.includes(c.id))
   const titleFor = (tid: string) => candidates.find(c => c.id === tid)?.title || tid
 
-  const form = (
-    <Card style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 18 }}>
+  const titleField = (
+    <>
       <Labeled label="Title">
         <input aria-label="Title" value={title} onChange={e => setTitle(e.target.value)} placeholder="What needs to be done?"
           style={{ ...inputStyle, fontSize: 16, fontWeight: 600, minHeight: 44, ...(isEdit && task && title.trim() !== task.title ? changedInput : {}) }} />
       </Labeled>
 
+    </>
+  )
+  const workspaceField = (
+    <>
       {!isEdit && (
-        <Labeled label="Workspace" hint={project ? undefined : 'No workspace: the agent gets an empty folder of its own.'}>
-          <select aria-label="Workspace" value={project} onChange={e => setProject(e.target.value)} style={{ ...inputStyle, minHeight: 44 }}>
-            <option value="">No workspace</option>
-            {workspaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
-          </select>
-        </Labeled>
+        <div className="form-2col">
+          <Labeled label="Workspace" hint={project ? undefined : 'No workspace: the agent gets an empty folder of its own.'}>
+            <select aria-label="Workspace" value={project} onChange={e => setProject(e.target.value)} style={{ ...inputStyle, minHeight: 44 }}>
+              <option value="">No workspace</option>
+              {workspaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
+            </select>
+          </Labeled>
+          <Labeled label="Workflow" hint={workflow ? workflow.stages.filter(st => st.enabled).map(st => st.label).join(' → ') : undefined}>
+            <div aria-label="Workflow" style={{ ...inputStyle, minHeight: 44, display: 'flex', alignItems: 'center', color: 'var(--ink)' }}>
+              ⇄ {workflow?.name ?? '…'}<span style={{ color: 'var(--mut)', marginLeft: 6 }}>· set by the workspace</span>
+            </div>
+          </Labeled>
+        </div>
       )}
 
+    </>
+  )
+  const descriptionField = (
+    <>
       <Labeled label="Description" hint="Markdown works.">
         <Segmented value={preview ? 'preview' : 'write'} onChange={v => setPreview(v === 'preview')} label="Description view"
           options={[['write', 'Write'], ['preview', 'Preview']]} />
@@ -178,6 +198,10 @@ function TaskForm() {
               style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.5, ...(isEdit && task && description !== task.description ? changedInput : {}) }} />}
       </Labeled>
 
+    </>
+  )
+  const criteriaField = (
+    <>
       <Labeled label="Acceptance criteria" hint="What “done” means. Agents mark these; you approve.">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {criteria.map((r, i) => {
@@ -215,11 +239,26 @@ function TaskForm() {
         </div>
       </Labeled>
 
+    </>
+  )
+  const scopeField = (
+    <>
       <Labeled label="Out of scope" hint="Things the agent should leave alone.">
         <ChipList items={outOfScope} onChange={setOutOfScope} placeholder="Add, then Enter" label="out of scope" />
       </Labeled>
 
-      <div className="form-2col">
+    </>
+  )
+  const stepsField = (
+    <>
+      <Labeled label="Steps" hint="Optional. The agent keeps them up to date as it works.">
+        <ChipList items={steps} onChange={setSteps} placeholder="Add a step" label="step" ordered />
+      </Labeled>
+
+    </>
+  )
+  const priorityReviewFields = (
+    <>
         <Labeled label="Priority">
           <Segmented value={priority} onChange={setPriority} label="Priority"
             options={PRIORITIES.map(p => [p, p[0].toUpperCase() + p.slice(1)] as [string, string])} />
@@ -227,9 +266,10 @@ function TaskForm() {
         <Labeled label="Review" hint={REVIEW.find(r => r[0] === review)?.[2]}>
           <Segmented value={review} onChange={setReview} label="Review" options={REVIEW.map(([v, l]) => [v, l] as [string, string])} />
         </Labeled>
-      </div>
-
-      <div className="form-2col">
+    </>
+  )
+  const tagsDepsFields = (
+    <>
         <Labeled label="Tags">
           <ChipList items={tags} onChange={setTags} placeholder="Add a tag" label="tag" />
         </Labeled>
@@ -242,19 +282,31 @@ function TaskForm() {
             </select>
           </div>
         </Labeled>
-      </div>
-
-      <Labeled label="Steps" hint="Optional. The agent keeps them up to date as it works.">
-        <ChipList items={steps} onChange={setSteps} placeholder="Add a step" label="step" ordered />
-      </Labeled>
-
+    </>
+  )
+  const errorLine = (
+    <>
       {error && <div role="alert" style={{ color: 'var(--err)', fontSize: 13 }}>{error}</div>}
+    </>
+  )
+  // New task: one card, in the lab's order.
+  const form = (
+    <Card style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 18 }}>
+      {titleField}
+      {workspaceField}
+      {descriptionField}
+      {criteriaField}
+      {scopeField}
+      <div className="form-2col">{priorityReviewFields}</div>
+      <div className="form-2col">{tagsDepsFields}</div>
+      {stepsField}
+      {errorLine}
     </Card>
   )
 
   if (isEdit && task) {
     return (
-      <DeskLayout scale="normal">
+      <DeskLayout scale="full">
         {writer && (
           <div style={{ marginBottom: 12, padding: '10px 14px', borderRadius: 'var(--r-sm)', background: 'var(--acc-soft)', color: 'var(--ink)', fontSize: 13, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
             <Marker tone="acc">✎ editing</Marker>
@@ -262,7 +314,34 @@ function TaskForm() {
           </div>
         )}
         <PageHead title={`Edit: ${task.title}`} sub={`#${shortTaskId(task.id)}${task.project ? ` · ${task.project}` : ''}`} onBack={() => navigate(`/tasks/${task.id}`)} />
-        <div style={{ maxWidth: 820, paddingBottom: 90 }}>{form}</div>
+        {/* Edit in place, as in the lab: the task's content on the left,
+            its details on the right. */}
+        <div className="task-page" style={{ paddingBottom: 90 }}>
+          <div className="task-main">
+            <Card style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 18 }}>
+              {titleField}
+              {criteriaField}
+            </Card>
+            <Card style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 18 }}>
+              {descriptionField}
+              {scopeField}
+              {stepsField}
+              {errorLine}
+            </Card>
+          </div>
+          <div className="task-side">
+            <Card style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div style={{ fontSize: 15, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', color: 'var(--ink)' }}>Details</div>
+              {priorityReviewFields}
+              {workflow && (
+                <Labeled label="Workflow" hint="Set per workspace. If the workspace switches workflow, this task keeps its stage.">
+                  <div style={{ ...inputStyle, minHeight: 44, display: 'flex', alignItems: 'center', color: 'var(--ink)' }}>⇄ {workflow.name}</div>
+                </Labeled>
+              )}
+              {tagsDepsFields}
+            </Card>
+          </div>
+        </div>
         <div className="save-bar">
           <div style={{ flex: 1, minWidth: 180 }}>
             <div style={{ fontSize: 13.5, color: 'var(--ink)' }}>{changes.length ? `Unsaved: ${changes.join(', ')}` : 'No changes yet'}</div>
@@ -301,10 +380,31 @@ function TaskForm() {
               </Button>
             </div>
           </Card>
+          {workflow && (
+            <Card style={{ padding: 16 }}>
+              <div style={{ fontSize: 15, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', color: 'var(--ink)' }}>What happens next</div>
+              <div style={{ fontSize: 13, color: 'var(--mut)', margin: '4px 0 8px' }}>From the {workflow.name} workflow:</div>
+              {workflow.roles.map(r => (
+                <div key={r.key} style={{ display: 'flex', gap: 10, alignItems: 'center', minHeight: 40, borderTop: '1px solid var(--line)', fontSize: 13 }}>
+                  <span style={{ flex: 1, color: 'var(--ink)' }}>{r.name} <span style={{ color: 'var(--mut)' }}>· {TRIGGER_WORDS[r.trigger] ?? r.trigger}</span></span>
+                  <span style={{ fontSize: 11.5, fontWeight: 600, padding: '2px 8px', borderRadius: 'var(--r-sm)', background: r.enabled ? 'var(--ok-soft)' : 'var(--card2)', color: r.enabled ? 'var(--ok)' : 'var(--mut)' }}>{r.enabled ? 'on' : 'off'}</span>
+                </div>
+              ))}
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', minHeight: 40, borderTop: '1px solid var(--line)', fontSize: 13 }}>
+                <span style={{ flex: 1, color: 'var(--ink)' }}>Done <span style={{ color: 'var(--mut)' }}>· only you, once every criterion is met</span></span>
+              </div>
+              <a href={`/workflows/${workflow.id}`} onClick={e => { e.preventDefault(); navigate(`/workflows/${workflow.id}`) }}
+                style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, fontSize: 13, fontWeight: 600 }}>↗ Edit workflow</a>
+            </Card>
+          )}
         </div>
       </div>
     </DeskLayout>
   )
+}
+
+const TRIGGER_WORDS: Record<string, string> = {
+  leaves_draft: 'when it leaves Draft', is_started: 'when it starts', enters_review: 'when it enters Review', manual: 'when you ask',
 }
 
 const changedInput: CSSProperties = { borderColor: 'var(--acc)', boxShadow: '0 0 0 1px var(--acc)' }

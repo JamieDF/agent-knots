@@ -24,3 +24,26 @@ export const STATUS_STYLES: Record<string, StatusStyle> = {
 export function statusStyle(status: string): StatusStyle {
   return STATUS_STYLES[status] ?? { color: 'var(--mut)', glyph: '○', label: status }
 }
+
+/** The design lab's badge for a task status: text (with a glyph where
+ * the state needs attention) and a tone. */
+export function statusBadge(status: string, waitingOnYou = false): [string, 'ok' | 'acc' | 'warn' | 'err' | 'mut'] {
+  if (waitingOnYou) return ['▲ Waiting on you', 'warn']
+  switch (status) {
+    case 'open': return ['Open', 'acc']
+    case 'planned': return ['Planned', 'acc']
+    case 'in_progress': return ['In progress', 'acc']
+    case 'blocked': return ['▲ Blocked', 'warn']
+    case 'review': return ['Review', 'warn']
+    case 'done': return ['✓ Done', 'ok']
+    case 'abandoned': return ['Abandoned', 'mut']
+    case 'draft': return ['Draft', 'mut']
+    default: return [statusStyle(status).label, 'mut']
+  }
+}
+
+/** Priority as a badge: high and urgent get the warning tone and a ▲. */
+export function priorityBadge(priority: string): [string, 'warn' | 'mut'] {
+  const label = priority ? priority[0].toUpperCase() + priority.slice(1) : 'Medium'
+  return priority === 'high' || priority === 'urgent' ? [`▲ ${label}`, 'warn'] : [label, 'mut']
+}

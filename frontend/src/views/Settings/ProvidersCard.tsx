@@ -1,18 +1,25 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Card, Chip, Field, SectionLabel, Spinner, inputStyle } from '../../components/primitives'
-import { addProvider, deleteProvider, fetchSettings, setDefaultProvider, updateProviderModel, fetchProviderModels, type ProviderInfo, type ProviderModel } from '../../lib/api'
+import { Badge, Card, Chip, Field, Spinner, inputStyle } from '../../components/primitives'
+import { addProvider, deleteProvider, fetchModelHealth, fetchSettings, setDefaultProvider, updateProviderModel, fetchProviderModels, type ModelHealth, type ProviderInfo, type ProviderModel } from '../../lib/api'
 import { PROVIDER_PRESETS } from '../../lib/providerPresets'
-import { accentTextBtnStyle, deleteBtnStyle, FormDialog } from './shared'
+import { FormDialog } from './shared'
 
 export function ProvidersCard() {
   const [providers, setProviders] = useState<ProviderInfo[]>([])
+  const [health, setHealth] = useState<ModelHealth[]>([])
+  const [testing, setTesting] = useState(false)
   const [showAdd, setShowAdd] = useState(false)
   const [expandedProvider, setExpandedProvider] = useState<string | null>(null)
 
   const load = useCallback(() => { fetchSettings().then(s => setProviders(s.providers)).catch(() => {}) }, [])
-  useEffect(() => { load() }, [load])
+  const check = useCallback(async (refresh = false) => {
+    setTesting(refresh)
+    try { setHealth((await fetchModelHealth(refresh)).models) } catch { /* keep the last answer */ }
+    setTesting(false)
+  }, [])
+  useEffect(() => { load(); check() }, [load, check])
 
-  const handleSetDefault = async (name: string) => { await setDefaultProvider(name); load() }
+  const handleSetDefault = async (name: string) => { await setDefaultProvider(name); load(); check(true) }
   const handleDelete = async (name: string) => {
     try {
       await deleteProvider(name)
@@ -21,41 +28,69 @@ export function ProvidersCard() {
     }
     load()
   }
+  // With no saved providers, agents run on the one set in the
+  // environment; health reports it as "primary".
+  const fromEnv = providers.length === 0 ? health : []
 
   return (
-    <Card>
-      <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10 }}>
-        <SectionLabel>Model providers</SectionLabel>
-        <button onClick={() => setShowAdd(true)} style={accentTextBtnStyle({ marginLeft: 'auto' })}>+ Add provider</button>
-      </div>
-
-      {providers.length === 0 && (
-        <div style={{ textAlign: 'center', padding: 16, color: 'var(--mut)', fontSize: 13 }}>No providers configured yet.</div>
-      )}
-
+    <div className="provider-grid">
+      {fromEnv.map(m => (
+        <Card key={m.name} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontWeight: 600, fontSize: 15, color: 'var(--ink)', flex: 1 }}>{m.name}</span>
+            <HealthBadge h={m} />
+          </div>
+          <Mono>{m.host}</Mono>
+          <Mono>{m.model}</Mono>
+          <div style={{ fontSize: 12.5, color: 'var(--mut)', marginTop: 4 }}>Set by environment variables. Add a provider here to manage it in the app.</div>
+          <div><button className="btn-ghost btn-small" onClick={() => check(true)} disabled={testing}>{testing ? 'Testing…' : 'Test'}</button></div>
+        </Card>
+      ))}
       {providers.map(p => (
         <ProviderRow
           key={p.name}
           provider={p}
+          health={health.find(h => h.name === p.name)}
+          testing={testing}
+          onTest={() => check(true)}
           expanded={expandedProvider === p.name}
           onToggleExpand={() => setExpandedProvider(expandedProvider === p.name ? null : p.name)}
           onSetDefault={() => handleSetDefault(p.name)}
           onDelete={() => handleDelete(p.name)}
-          onModelChanged={load}
+          onModelChanged={() => { load(); check(true) }}
         />
       ))}
+      <Card style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <span style={{ fontWeight: 600, fontSize: 15, color: 'var(--ink)' }}>Add a provider</span>
+        <span style={{ fontSize: 13, color: 'var(--mut)', lineHeight: 1.5 }}>
+          Anything that speaks the OpenAI API: llama.cpp, vLLM, LM Studio, Ollama, OpenRouter… Add as many as you like.
+        </span>
+        <div><button className="btn-secondary btn-small" onClick={() => setShowAdd(true)}>+ Add provider</button></div>
+      </Card>
 
-      <AddProviderDialog open={showAdd} onClose={() => setShowAdd(false)} onSaved={() => { setShowAdd(false); load() }} />
-    </Card>
+      <AddProviderDialog open={showAdd} onClose={() => setShowAdd(false)} onSaved={() => { setShowAdd(false); load(); check(true) }} />
+    </div>
   )
+}
+
+function HealthBadge({ h }: { h?: ModelHealth }) {
+  if (!h) return <Badge tone="mut">not checked</Badge>
+  return h.state === 'online' ? <Badge tone="ok">● online</Badge> : <Badge tone={h.state === 'offline' ? 'err' : 'warn'}>✕ {h.state}</Badge>
+}
+
+function Mono({ children }: { children: React.ReactNode }) {
+  return <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--mut)', overflowWrap: 'anywhere' }}>{children}</span>
 }
 
 /** A single provider row with an expandable model browser beneath it.
  *  Clicking the chevron fetches the provider's available models from its
  *  API (GET /v1/models) and lists them inline — click "Use" to set that
  *  model as the provider's active model. */
-function ProviderRow({ provider: p, expanded, onToggleExpand, onSetDefault, onDelete, onModelChanged }: {
+function ProviderRow({ provider: p, health, testing, onTest, expanded, onToggleExpand, onSetDefault, onDelete, onModelChanged }: {
   provider: ProviderInfo
+  health?: ModelHealth
+  testing: boolean
+  onTest: () => void
   expanded: boolean
   onToggleExpand: () => void
   onSetDefault: () => void
@@ -89,31 +124,25 @@ function ProviderRow({ provider: p, expanded, onToggleExpand, onSetDefault, onDe
   }
 
   return (
-    <>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderBottom: 'var(--bw) solid var(--line)' }}>
-        {/* Expand toggle — only show if the provider has a key (can't query without one) */}
-        {p.key_set ? (
-          <button
-            onClick={handleExpand}
-            title="Browse available models"
-            style={{ fontSize: 10, color: 'var(--mut)', width: 18, height: 18, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'none', border: 'none', cursor: 'pointer', transition: 'transform 0.15s', transform: expanded ? 'rotate(90deg)' : 'none' }}
-          >▸</button>
-        ) : (
-          <span style={{ width: 18 }} />
-        )}
-        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)', minWidth: 90 }}>{p.name}</span>
-        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--ink2)', flex: 1 }}>{p.model}</span>
-        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--mut)', flex: 1 }}>{p.base_url || '—'}</span>
-        <span style={{ width: 8, height: 8, borderRadius: '50%', background: p.key_set ? 'var(--ok)' : 'var(--mut)' }} title={p.key_set ? 'key set' : 'no key'} />
-        {p.is_default ? <Chip color="var(--acc)" soft>DEFAULT</Chip> : (
-          <button onClick={onSetDefault} style={{ fontSize: 11, fontWeight: 600, color: 'var(--acc)' }}>Set default</button>
-        )}
-        <button onClick={onDelete} style={deleteBtnStyle}>✕</button>
+    <Card style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <span style={{ fontWeight: 600, fontSize: 15, color: 'var(--ink)', flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{p.name}</span>
+        {p.is_default && <Badge tone="acc">default</Badge>}
+        <HealthBadge h={health} />
+      </div>
+      <Mono>{p.base_url || 'https://api.openai.com/v1'}</Mono>
+      <Mono>{p.model}</Mono>
+      {!p.key_set && <span style={{ fontSize: 12, color: 'var(--warn-ink)' }}>No API key set</span>}
+      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center', marginTop: 4 }}>
+        {p.key_set && <button className="btn-secondary btn-small" onClick={handleExpand} aria-expanded={expanded} title="Browse and switch this provider's models">{expanded ? 'Close' : 'Change model'}</button>}
+        <button className="btn-ghost btn-small" onClick={onTest} disabled={testing}>{testing ? 'Testing…' : 'Test'}</button>
+        {!p.is_default && <button className="btn-ghost btn-small" onClick={onSetDefault}>Set default</button>}
+        <button className="btn-ghost btn-small" onClick={onDelete} aria-label={`Remove ${p.name}`} title="Remove this provider" style={{ color: 'var(--err)', marginLeft: 'auto' }}>✕</button>
       </div>
 
       {/* Expanded model browser */}
       {expanded && (
-        <div style={{ padding: '8px 0 12px 28px', borderBottom: 'var(--bw) solid var(--line)', background: 'var(--card2)' }}>
+        <div style={{ padding: 10, borderRadius: 'var(--r-sm)', background: 'var(--card2)' }}>
           {loadingModels && <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0' }}><Spinner /> <span style={{ fontSize: 12, color: 'var(--mut)' }}>Fetching models…</span></div>}
           {modelError && <div style={{ fontSize: 12, color: 'var(--err)', padding: '4px 0' }}>{modelError}</div>}
           {models && models.length > 0 && (
@@ -138,7 +167,7 @@ function ProviderRow({ provider: p, expanded, onToggleExpand, onSetDefault, onDe
           )}
         </div>
       )}
-    </>
+    </Card>
   )
 }
 

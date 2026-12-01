@@ -8,6 +8,7 @@ import {
 import { subscribeToAgent, type SSEEvent } from '../../lib/sse'
 import { useWorkspaceScope } from '../../lib/workspaceContext'
 import Markdown from '../../components/Markdown'
+import { Badge, type Tone } from '../../components/primitives'
 import SetupWizard from '../../components/SetupWizard'
 import ConfirmDialog from '../../components/ConfirmDialog'
 import { EventRow } from '../AgentThread/EventRow'
@@ -257,6 +258,8 @@ export default function LeadChat() {
                   onToggleDelegate={() => setOpenDelegates(prev => toggle(prev, evt.id))}
                   onOpenPreview={url => window.open(url, '_blank', 'noopener')}
                   agentId={lead?.id}
+                  agentName="Lead"
+                  isLead
                 />
               )
             })}
@@ -365,24 +368,24 @@ function AgentReport({ evt, indent }: { evt: EventItem; indent: boolean }) {
 }
 
 function Rail({ lead, subagents, waiting }: { lead: AgentInfo | null; subagents: AgentInfo[]; waiting: AgentInfo[] }) {
-  const running = subagents.filter(c => c.running || c.pending_question)
-  const done = subagents.filter(c => !c.running && !c.pending_question)
+  const active = subagents.filter(c => c.running || c.pending_question)
+  const rest = subagents.filter(c => !c.running && !c.pending_question)
   return (
-    <aside aria-label="Agents" style={{ width: 300, flexShrink: 0, borderLeft: 'var(--bw) solid var(--line)', background: 'var(--card2)', overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 18 }}>
+    <aside aria-label="Agents" style={{ width: 300, flexShrink: 0, borderLeft: 'var(--bw) solid var(--line)', background: 'var(--card)', overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 18 }}>
       <div>
-        <RailLabel>Agents the lead started{subagents.length ? ` · ${subagents.length}` : ''}</RailLabel>
+        <RailLabel>Agents{subagents.length ? ` · ${active.length} active` : ''}</RailLabel>
         {subagents.length === 0 && (
           <div style={muted}>{lead ? 'None yet. When the lead hands work off, its agents show up here.' : ''}</div>
         )}
-        {[...running, ...done].map(a => <AgentCard key={a.id} a={a} />)}
+        {[...active, ...rest].map(a => <AgentCard key={a.id} a={a} />)}
       </div>
       {waiting.length > 0 && (
         <div>
-          <RailLabel>Waiting on you</RailLabel>
+          <RailLabel>Needs you</RailLabel>
           {waiting.map(a => (
-            <Link key={a.id} to={`/agent/${a.id}`} style={{ display: 'block', padding: '9px 10px', borderRadius: 'var(--r-sm)', background: 'var(--warn-soft)', marginBottom: 6, textDecoration: 'none', minHeight: 44 }}>
-              <div style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: 'var(--warn-ink)', fontWeight: 600 }}>{a.name}</div>
-              <div style={{ fontSize: 12.5, color: 'var(--ink)', marginTop: 2 }}>{a.pending_question?.question}</div>
+            <Link key={a.id} to={`/agent/${a.id}`} title={a.pending_question?.question}
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 44, padding: '6px 10px', marginBottom: 6, borderRadius: 'var(--r-sm)', border: 'var(--bw) solid var(--line)', background: 'var(--card2)', color: 'var(--ink)', fontSize: 13, fontWeight: 600, textAlign: 'center', textDecoration: 'none' }}>
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}: {a.pending_question?.question}</span>
             </Link>
           ))}
         </div>
@@ -392,15 +395,16 @@ function Rail({ lead, subagents, waiting }: { lead: AgentInfo | null; subagents:
 }
 
 function AgentCard({ a }: { a: AgentInfo }) {
-  const state = a.pending_question ? 'needs an answer' : a.running ? 'working' : a.error ? 'error' : 'done for now'
-  const color = a.pending_question ? 'var(--warn-ink)' : a.running ? 'var(--acc)' : a.error ? 'var(--err)' : 'var(--ink2)'
+  const [label, tone]: [string, Tone] = a.pending_question ? ['▲ needs you', 'warn'] : a.running ? ['● running', 'acc'] : a.error ? ['✕ failed', 'err'] : ['✓ done', 'ok']
+  const mins = Math.max(0, Math.round((Date.now() / 1000 - a.started_at) / 60))
   return (
-    <Link to={`/agent/${a.id}`} style={{ display: 'block', padding: '9px 10px', borderRadius: 'var(--r-sm)', background: 'var(--card)', border: 'var(--bw) solid var(--line)', marginBottom: 6, textDecoration: 'none', minHeight: 44 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-        <span style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: 'var(--ink)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</span>
-        <span style={{ fontSize: 11, color, fontWeight: 600, whiteSpace: 'nowrap' }}>{state}</span>
+    <Link to={`/agent/${a.id}`} style={{ display: 'block', padding: 10, borderRadius: 'var(--r-sm)', background: 'var(--card2)', marginBottom: 8, textDecoration: 'none', minHeight: 44 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <Badge tone={tone}>{label}</Badge>
+        <span style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--mut)' }}>{mins < 60 ? `${mins} min` : `${Math.round(mins / 60)} h`}</span>
       </div>
-      {a.branch && <div style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--ink2)', marginTop: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={a.branch}>⎇ {a.branch}</div>}
+      <div style={{ fontSize: 13, fontFamily: 'var(--font-mono)', color: 'var(--ink)', marginTop: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={a.name}>{a.name}</div>
+      {a.branch && <div style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--mut)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={a.branch}>⎇ {a.branch}</div>}
     </Link>
   )
 }
@@ -449,7 +453,7 @@ function LeadMark() {
 }
 
 function RailLabel({ children }: { children: React.ReactNode }) {
-  return <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--mut)', marginBottom: 8 }}>{children}</div>
+  return <div className="section-label" style={{ marginBottom: 8 }}>{children}</div>
 }
 
 const muted: React.CSSProperties = { fontSize: 12.5, color: 'var(--mut)', lineHeight: 1.5 }

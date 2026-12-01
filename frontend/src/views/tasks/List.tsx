@@ -1,12 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import type { TaskSummary } from '../../lib/api'
-import { statusStyle } from '../../lib/statusColors'
-import { priorityColor } from '../../lib/priorityColors'
+import { fetchWorkflows, type TaskSummary, type WorkflowInfo } from '../../lib/api'
+import { priorityBadge, statusBadge } from '../../lib/statusColors'
 import { computeAgentState, AGENT_STATE_TOKENS } from '../../lib/agentState'
 import { useTaskList } from '../../lib/useTaskList'
 import { createdByLabel, shortTaskId, timeAgo } from '../../lib/format'
-import { Card, Spinner } from '../../components/primitives'
+import { Badge, Card, Seg, Spinner } from '../../components/primitives'
 
 type Scope = 'active' | 'all' | 'mine' | 'agents'
 
@@ -27,6 +26,16 @@ function List({ reloadSignal }: { reloadSignal?: number } = {}) {
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState<Scope>('active')
   const [priority, setPriority] = useState('')
+  const [workflow, setWorkflow] = useState('')
+  const [workflows, setWorkflows] = useState<WorkflowInfo[]>([])
+  useEffect(() => {
+    fetchWorkflows().then(d => setWorkflows(d.workflows)).catch(() => {})
+  }, [])
+  // Which workflow a task follows: its workspace's, else the default.
+  const workflowOf = useMemo(() => {
+    const def = workflows.find(w => w.is_default)
+    return (t: TaskSummary) => workflows.find(w => t.project && w.used_by.includes(t.project)) ?? def
+  }, [workflows])
 
   const counts = useMemo(() => ({
     active: tasks.filter(t => !FINISHED.has(t.status)).length,
@@ -41,13 +50,15 @@ function List({ reloadSignal }: { reloadSignal?: number } = {}) {
       : scope === 'mine' ? createdByLabel(t.created_by) === 'you'
       : createdByLabel(t.created_by) !== 'you')
     .filter(t => !priority || t.priority === priority)
+    .filter(t => !workflow || workflowOf(t)?.id === workflow)
     .filter(t => matches(t, query))
     .sort((a, b) => Number(b.waiting_on_you) - Number(a.waiting_on_you) || b.updated_at - a.updated_at)
 
-  const scopes: [Scope, string][] = [
-    ['active', `Active ${counts.active}`], ['all', `All ${counts.all}`],
-    ['mine', 'By you'], ['agents', 'By the lead and agents'],
+  const scopes: { value: Scope; label: string }[] = [
+    { value: 'active', label: `Active ${counts.active}` }, { value: 'all', label: `All ${counts.all}` },
+    { value: 'mine', label: 'Mine' }, { value: 'agents', label: 'By the lead' },
   ]
+  const linkSelect = { minHeight: 44, padding: '0 8px', fontSize: 13, fontWeight: 600, color: 'var(--acc)', background: 'transparent', border: 'none', cursor: 'pointer', appearance: 'none', WebkitAppearance: 'none' } as const
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -60,22 +71,15 @@ function List({ reloadSignal }: { reloadSignal?: number } = {}) {
             background: 'var(--card)', color: 'var(--ink)', border: 'var(--bw) solid var(--line2)', borderRadius: 'var(--r-sm)',
           }}
         />
-        <div role="radiogroup" aria-label="Which tasks" style={{ display: 'inline-flex', gap: 2, padding: 3, borderRadius: 'var(--r-sm)', background: 'var(--card2)', flexWrap: 'wrap' }}>
-          {scopes.map(([k, label]) => (
-            <button key={k} role="radio" aria-checked={scope === k} onClick={() => setScope(k)}
-              style={{
-                minHeight: 34, padding: '0 12px', borderRadius: 'var(--r-xs)', fontSize: 12.5, fontWeight: 600,
-                background: scope === k ? 'var(--card)' : 'transparent',
-                color: scope === k ? 'var(--ink)' : 'var(--ink2)',
-                boxShadow: scope === k ? 'var(--shadow)' : undefined,
-              }}>
-              {label}
-            </button>
-          ))}
-        </div>
-        <select aria-label="Priority" value={priority} onChange={e => setPriority(e.target.value)}
-          style={{ minHeight: 40, padding: '0 10px', fontSize: 13, background: 'var(--card)', color: 'var(--ink)', border: 'var(--bw) solid var(--line2)', borderRadius: 'var(--r-sm)' }}>
-          <option value="">Any priority</option>
+        <Seg label="Which tasks" value={scope} onChange={setScope} options={scopes} />
+        {workflows.length > 1 && (
+          <select aria-label="Workflow" value={workflow} onChange={e => setWorkflow(e.target.value)} style={linkSelect}>
+            <option value="">Workflow ▾</option>
+            {workflows.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
+          </select>
+        )}
+        <select aria-label="Priority" value={priority} onChange={e => setPriority(e.target.value)} style={linkSelect}>
+          <option value="">Priority ▾</option>
           {PRIORITIES.map(p => <option key={p} value={p}>{p[0].toUpperCase() + p.slice(1)}</option>)}
         </select>
       </div>
@@ -90,9 +94,9 @@ function List({ reloadSignal }: { reloadSignal?: number } = {}) {
         ) : (
           <>
             <div className="task-row task-row-head" aria-hidden="true">
-              <div>Task</div><div>Status</div><div>Priority</div><div>Agent</div><div>Updated</div>
+              <div>ID</div><div>Task</div><div>Status</div><div>Priority</div><div>Workflow</div><div>Agent</div><div>Updated</div>
             </div>
-            {shown.map(t => <Row key={t.id} t={t} onOpen={() => navigate(`/tasks/${t.id}`)} />)}
+            {shown.map(t => <Row key={t.id} t={t} workflow={workflowOf(t)?.name ?? ''} onOpen={() => navigate(`/tasks/${t.id}`)} />)}
           </>
         )}
       </Card>
@@ -100,43 +104,33 @@ function List({ reloadSignal }: { reloadSignal?: number } = {}) {
   )
 }
 
-function Row({ t, onOpen }: { t: TaskSummary; onOpen: () => void }) {
-  const s = statusStyle(t.status)
+function Row({ t, workflow, onOpen }: { t: TaskSummary; workflow: string; onOpen: () => void }) {
+  const [status, tone] = statusBadge(t.status, t.waiting_on_you)
+  const [prio, prioTone] = priorityBadge(t.priority)
   const agentState = computeAgentState(!!t.agent_name, t.agent_running, t.agent_error)
   const st = agentState ? AGENT_STATE_TOKENS[agentState] : null
   return (
-    <a
-      href={`/tasks/${t.id}`}
-      onClick={e => { e.preventDefault(); onOpen() }}
-      className="task-row ak-list-row"
-      style={{ background: t.waiting_on_you ? 'var(--warn-soft)' : undefined }}
-    >
+    <a href={`/tasks/${t.id}`} onClick={e => { e.preventDefault(); onOpen() }} className="task-row ak-list-row"
+      style={{ background: t.waiting_on_you ? 'var(--acc-soft)' : undefined }}>
+      <div className="task-id">#{shortTaskId(t.id)}</div>
       <div style={{ minWidth: 0 }}>
         <div className="task-title" title={t.title}>{t.title}</div>
         <div className="task-meta">
-          <span>#{shortTaskId(t.id)}</span>
-          {t.project && <span>{t.project}</span>}
           {t.tags.slice(0, 3).map(tag => <span key={tag}>#{tag}</span>)}
           <span>by {createdByLabel(t.created_by)}</span>
           {t.criteria_count > 0 && <span>{t.criteria_met_count}/{t.criteria_count} criteria</span>}
           {t.blocked_by_deps && <span title="Waiting on an unfinished dependency">waits on another task</span>}
         </div>
       </div>
-      <div className="task-cell">
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: t.waiting_on_you ? 'var(--warn-ink)' : s.color, fontWeight: 600, fontSize: 12 }}>
-          <span aria-hidden="true">{t.waiting_on_you ? '▲' : s.glyph}</span>
-          {t.waiting_on_you ? 'Waiting on you' : s.label}
-        </span>
-      </div>
-      <div className="task-cell">
-        <span style={{ fontSize: 12, fontWeight: 600, color: priorityColor(t.priority), textTransform: 'capitalize' }}>{t.priority}</span>
-      </div>
+      <div className="task-cell"><Badge tone={tone}>{status}</Badge></div>
+      <div className="task-cell"><Badge tone={prioTone}>{prio}</Badge></div>
+      <div className="task-cell task-workflow" title={workflow}>{workflow}</div>
       <div className="task-cell" style={{ minWidth: 0 }}>
         {st ? (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, minWidth: 0 }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12.5, minWidth: 0 }}>
             <span className={agentState === 'running' ? 'ak-pulse' : undefined}
               style={{ width: 7, height: 7, borderRadius: '50%', background: st.color, color: st.color, flexShrink: 0, position: 'relative' }} />
-            <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--ink2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={t.agent_name}>{t.agent_name}</span>
+            <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={t.agent_name}>{t.agent_name}</span>
           </span>
         ) : <span style={{ fontSize: 12, color: 'var(--mut)' }}>—</span>}
       </div>

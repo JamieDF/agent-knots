@@ -482,7 +482,7 @@ test.describe('task UI', () => {
     await page.goto(`${BASE}/tasks`)
     await page.waitForTimeout(1000)
 
-    await page.locator('button:has-text("+ New task")').click()
+    await page.getByRole('button', { name: 'New task' }).click()
     await page.waitForTimeout(300)
     expect(page.url()).toContain('/tasks/new')
 
@@ -1093,7 +1093,7 @@ test.describe('task editing', () => {
     await page.goto(BASE)
     await page.waitForTimeout(1000)
 
-    await page.locator('nav >> text=Tasks').click()
+    await page.getByRole('link', { name: 'Tasks', exact: true }).click()
     await page.waitForTimeout(500)
     expect(page.url()).toContain('/tasks')
 
@@ -1539,7 +1539,7 @@ test.describe('agent panel tabs', () => {
     await page.request.delete(`${BASE}/api/agent/${session.id}`).catch(() => {})
   })
 
-  test('goal rail shows task details when session has task', async ({ page }) => {
+  test('the thread header links to its task, which shows the criteria', async ({ page }) => {
     test.setTimeout(120000)
 
     // Create a task with criteria and steps.
@@ -1562,14 +1562,14 @@ test.describe('agent panel tabs', () => {
     await page.goto(`${BASE}/agent/${session.id}`)
     await page.waitForTimeout(3000)
 
-    // Task title/criteria are always visible in the left goal rail —
-    // no tab click needed (that's the point of the Agent Thread redesign).
-    // The bare criterion text can also appear elsewhere on the page (a
-    // raw tool-output echo in chat, or the steering hook's "possible
-    // match" auto-log line) — the "○ " bullet prefix is unique to the
-    // rail's own rendering of an unmet criterion.
-    await expect(page.locator('text=Panel review test').first()).toBeVisible({ timeout: 10000 })
-    await expect(page.locator('text=○ Should show in panel')).toBeVisible()
+    // The header names the task and links to it; the task page holds
+    // the criteria (the thread has no goal rail, as in the design lab).
+    const link = page.getByRole('link', { name: 'Panel review test' }).first()
+    await expect(link).toBeVisible({ timeout: 10000 })
+    await link.click()
+    await page.waitForTimeout(800)
+    expect(page.url()).toContain(`/tasks/${task.id}`)
+    await expect(page.locator('text=Should show in panel').first()).toBeVisible()
 
     // Cleanup.
     await page.request.delete(`${BASE}/api/agent/${session.id}`).catch(() => {})
@@ -2061,7 +2061,9 @@ test.describe('workspace creation UI', () => {
     expect(created).toBeTruthy()
     expect(created.id).toBe('dashboard-e2e')
 
-    await expect(page.locator('text=Dashboard E2E')).toBeVisible()
+    // The Agents page doesn't list workspaces; the empty-state prompt
+    // just goes away once one exists.
+    await expect(page.locator('text=No workspaces yet')).toHaveCount(0, { timeout: 5000 })
 
     await page.request.delete(`${BASE}/api/workspaces/${created.id}`)
   })
@@ -2124,17 +2126,19 @@ test.describe('workspace scope persistence', () => {
       await page.goto(`${BASE}/`)
       await page.waitForTimeout(500)
 
-      await page.click('button:has-text("All workspaces")')
+      // The shell renders a switcher per layout; role queries pick the
+      // one that's visible.
+      await page.getByRole('button', { name: /All workspaces/ }).click()
       await page.waitForTimeout(200)
-      await page.click('text=Scope E2E')
+      await page.getByRole('option', { name: /Scope E2E/ }).click()
       await page.waitForTimeout(300)
-      await expect(page.locator('button:has-text("Scope E2E")')).toBeVisible()
+      await expect(page.getByRole('button', { name: /Scope E2E/ })).toBeVisible()
 
       // Plain in-app navigation carries no ?ws= query string at all —
       // the scope must survive from React state, not the URL.
-      await page.click('nav >> text=Tasks')
+      await page.getByRole('link', { name: 'Tasks', exact: true }).click()
       await page.waitForTimeout(400)
-      await expect(page.locator('button:has-text("Scope E2E")')).toBeVisible()
+      await expect(page.getByRole('button', { name: /Scope E2E/ })).toBeVisible()
     } finally {
       await page.request.delete(`${BASE}/api/workspaces/scope-e2e`)
     }
@@ -2228,12 +2232,12 @@ test.describe('task creation and workflow protocol', () => {
       await page.goto(`${BASE}/tasks`)
       await page.waitForTimeout(600)
 
-      await page.click('button:has-text("All workspaces")')
+      await page.getByRole('button', { name: /All workspaces/ }).click()
       await page.waitForTimeout(200)
-      await page.click('text=Task Scope E2E')
+      await page.getByRole('option', { name: /Task Scope E2E/ }).click()
       await page.waitForTimeout(300)
 
-      await page.click('button:has-text("+ New task")')
+      await page.getByRole('button', { name: 'New task' }).click()
       await page.waitForTimeout(300)
       await expect(page.getByLabel('Workspace')).toHaveValue('task-scope-e2e')
       await page.getByLabel('Title').fill('Scoped task E2E')
