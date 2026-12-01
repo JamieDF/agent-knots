@@ -1232,25 +1232,20 @@ test.describe('session-task assignment', () => {
   })
 
   test('New session dialog offers open tasks to attach to', async ({ page }) => {
-    // Dashboard's own ad-hoc task-picker dropdown was replaced with a
-    // real NewSessionDialog opened from Topbar's (now-enabled) "+ New
-    // session" button — a native <select> instead of an open list of
-    // buttons, so task options are asserted via the select's contents
-    // rather than toBeVisible() (closed <select> options aren't
-    // considered "visible" by Playwright).
-    // Explicit status: 'open' — tasks default to 'draft' now, and the
-    // attach-to-task picker only offers Open tasks (a Draft task isn't
-    // ready to attach a session to yet; that's the point of Draft).
+    // The new-session dialog opens from the Agents page's "New agent"
+    // button. Its task picker is a native <select>, so options are
+    // asserted via the select's contents rather than toBeVisible()
+    // (closed <select> options aren't "visible" to Playwright).
+    // Explicit status: 'open' — tasks default to 'draft', and the
+    // attach-to-task picker only offers Open tasks.
     const t1 = await page.request.post(`${BASE}/api/tasks`, { data: { title: 'Picker task 1', status: 'open' } })
     const t2 = await page.request.post(`${BASE}/api/tasks`, { data: { title: 'Picker task 2', status: 'open' } })
     const id1 = (await t1.json()).id; const id2 = (await t2.json()).id
 
-    await page.goto(BASE)
+    await page.goto(`${BASE}/agents`)
     await page.waitForTimeout(2000)
 
-    // The Dashboard's workspace-cluster footer also has a "+ New session"
-    // link (opens the same dialog), so scope to Topbar's specifically.
-    await page.getByRole('banner').getByRole('button', { name: 'New session' }).click()
+    await page.getByRole('button', { name: 'New agent' }).click()
     await page.waitForTimeout(300)
 
     await expect(page.locator('text=Attach to task')).toBeVisible({ timeout: 3000 })
