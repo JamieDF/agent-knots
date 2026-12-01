@@ -178,6 +178,7 @@ test.describe('cockpit — real agent flow', () => {
   })
 
   test('create task-attached session, view in cockpit, toggle Autonomous', async ({ page }) => {
+    test.setTimeout(300000)
     // The Autonomous toggle only means anything for a task-attached
     // session — there's no task to self-direct from otherwise.
     const taskRes = await page.request.post(`${BASE}/api/tasks`, {
@@ -188,7 +189,11 @@ test.describe('cockpit — real agent flow', () => {
     // 1. Create a real session via API, attached to the task.
     const sessionRes = await page.request.post(`${BASE}/api/sessions`, {
       data: {
-        prompt: 'My name is Taylor. Favourite colour: teal. Remember both facts and reply confirming.',
+        // The task is tiny, so a fast model can finish it in one turn and
+        // move it to review, which pauses autonomous mode by design and
+        // would race the toggling below. Keep it open until told.
+        prompt: 'My name is Taylor. Favourite colour: teal. Remember both facts and reply confirming. '
+          + 'Do not change the task status or move it to review until I say we are finished.',
         mode: 'agent',
         task_id: task.id,
       },
@@ -222,47 +227,47 @@ test.describe('cockpit — real agent flow', () => {
     await expect(chatInput).toBeVisible()
     await expect(chatInput).toBeEnabled()
 
-    // 4. Turn the toggle off directly — the "I see it going wrong, hold
-    // up" affordance, without needing to type anything first.
-    await page.locator('[role="switch"]').click()
-    await page.waitForTimeout(500)
-    await expect(page.locator('text=⏸ PAUSED')).toBeVisible()
+    // 4. Typing + sending while autonomous is itself the "hold up" —
+    // it interrupts the current turn and pauses, no toggle click needed.
+    // Done first, while the agent is certainly still on its first turn:
+    // a fast model can otherwise finish the task (moving it to review
+    // pauses autonomous by design) before the test gets here.
+    await chatInput.fill('Taking over now.')
+    await chatInput.press('Enter')
+    await expect(page.locator('text=⏸ PAUSED')).toBeVisible({ timeout: 10000 })
     await expect(page.locator('text=Working autonomously on the task')).toHaveCount(0)
+    await expect(page.locator('text=Taking over now.')).toBeVisible({ timeout: 5000 })
 
-    // 5. Send a message while paused — a normal back-and-forth turn,
+    // 5. Turn Autonomous back on (resumes the task — nothing is running
+    // after the interrupt, so the nudge is delivered straight away), then
+    // off again directly: the "I see it going wrong" affordance.
+    const resume = page.locator('text=Resume working on the task')
+    await page.locator('[role="switch"]').click()
+    await expect(page.locator('text=▶ AUTONOMOUS')).toBeVisible({ timeout: 5000 })
+    await expect(resume).toHaveCount(1, { timeout: 30000 })
+    await page.locator('[role="switch"]').click()
+    await expect(page.locator('text=⏸ PAUSED')).toBeVisible({ timeout: 10000 })
+
+    // 6. Send a message while paused — a normal back-and-forth turn,
     // tools still work (only reviewer/security modes are ever read-only).
     const pausedInput = page.locator('input[placeholder="Message the agent…"]')
     await expect(pausedInput).toBeVisible()
     await pausedInput.fill('What is my name?')
     await pausedInput.press('Enter')
-    await page.waitForTimeout(3000)
+    // The backend broadcasts a USER event for every delivered message.
+    await expect(page.locator('text=What is my name?')).toBeVisible({ timeout: 10000 })
 
-    // Should see the user message echoed back (the backend broadcasts a
-    // USER event for every sent message so all viewers see it).
-    await expect(page.locator('text=What is my name?')).toBeVisible({ timeout: 5000 })
-
-    // 6. Turn Autonomous back on — should resume the task (a "Resume
-    // working on the task" message gets sent under the hood).
+    // 6b. Turn Autonomous on once more — a second resume nudge, queued
+    // behind the reply above if that's still running (it never cancels a
+    // turn), so a slow model needs longer here. Nothing below depends on
+    // the agent still being autonomous afterwards.
     await page.locator('[role="switch"]').click()
-    await page.waitForTimeout(1000)
-    await expect(page.locator('text=▶ AUTONOMOUS')).toBeVisible()
-    // If the reply to "What is my name?" is still running, the resume
-    // message queues behind it (it never cancels a turn), so a slow model
-    // needs longer here.
-    await expect(page.locator('text=Resume working on the task')).toBeVisible({ timeout: 180000 })
-
-    // 6b. Typing + sending while autonomous is itself the "hold up" —
-    // pauses it, no separate toggle-off click required first.
-    const autonomousInput = page.locator('input[placeholder="Type to step in…"]')
-    await autonomousInput.fill('Taking over now.')
-    await autonomousInput.press('Enter')
-    await page.waitForTimeout(1000)
-    await expect(page.locator('text=⏸ PAUSED')).toBeVisible()
-    await expect(page.locator('text=Taking over now.')).toBeVisible({ timeout: 5000 })
+    await expect(page.locator('text=▶ AUTONOMOUS')).toBeVisible({ timeout: 5000 })
+    await expect(resume).toHaveCount(2, { timeout: 180000 })
 
     // 7. Navigate back to the Agents screen (the thread's ← goes there).
-    await page.locator('button:has-text("←")').click()
-    await page.waitForTimeout(1000)
+    await page.getByRole('button', { name: 'Back to agents' }).click()
+    await expect(page).toHaveURL(/\/agents$/)
 
     // Agent card should still be visible.
     await expect(card).toBeVisible()
