@@ -1686,7 +1686,7 @@ test.describe('review screen', () => {
     await authPage(page)
   })
 
-  test('list shows a task in review; detail shows its diff and approve commits + closes it out', async ({ page }) => {
+  test('review page shows the task diff, and approve commits + closes it out', async ({ page }) => {
     const { mkdtempSync, writeFileSync } = await import('fs')
     const { tmpdir } = await import('os')
     const { join } = await import('path')
@@ -1720,21 +1720,17 @@ test.describe('review screen', () => {
 
     await page.request.patch(`${BASE}/api/tasks/${task.id}`, { data: { status: 'review' } })
 
-    await page.goto(`${BASE}/review`)
+    // /review opens the first task waiting (one at a time, with a pager);
+    // the task's own URL opens it directly.
+    await page.goto(`${BASE}/review/${task.id}`)
     await page.waitForTimeout(800)
     await expect(page.locator('text=Review page task')).toBeVisible({ timeout: 5000 })
-
-    // Clicking the card head toggles the inline diff accordion now;
-    // "Review files →" is what opens the full per-file screen.
-    await page.locator('button:has-text("Review files")').first().click()
-    await page.waitForTimeout(600)
-    expect(page.url()).toContain(`/review/${task.id}`)
-    await expect(page.locator('text=a.txt')).toBeVisible()
+    await expect(page.getByRole('tab', { name: /a\.txt/ })).toBeVisible()
     await expect(page.locator('text=1 file pending')).toBeVisible()
+    // The added line shows in the diff.
+    await expect(page.locator('text=two').first()).toBeVisible()
 
-    // "Approve all" also matches a plain has-text("Approve") locator —
-    // target the per-file "Approve" button specifically.
-    await page.locator('button:has-text("Approve")').last().click()
+    await page.getByRole('button', { name: 'Approve', exact: true }).click()
     await page.waitForTimeout(500)
     await expect(page.locator('text=every file committed')).toBeVisible()
 

@@ -443,3 +443,11 @@ code {
   .thread-row[data-pane="transcript"] .thread-tool-tab[aria-selected="true"] { background: transparent !important; color: var(--mut) !important; font-weight: 500 !important; box-shadow: none !important; }
   .thread-head .btn-small { min-height: 44px; }
 }
+
+/* Review: diff beside a criteria/actions card; stacked below desktop. */
+.review-layout { display: flex; gap: 16px; align-items: flex-start; }
+.review-side { width: 320px; flex: none; }
+@media (max-width: 1099px) {
+  .review-layout { flex-direction: column; }
+  .review-side { width: 100%; }
+}
