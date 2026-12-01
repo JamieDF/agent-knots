@@ -8,7 +8,7 @@ import {
 import { useWorkspaceScope } from '../lib/workspaceContext'
 import { statusStyle } from '../lib/statusColors'
 import { computeAgentState, AGENT_STATE_TOKENS } from '../lib/agentState'
-import { createdByLabel, timeAgo } from '../lib/format'
+import { createdByLabel, shortTaskId, timeAgo } from '../lib/format'
 import { useClickOutside } from '../lib/useClickOutside'
 import { Card, Chip, Spinner } from '../components/primitives'
 import DeskLayout from '../components/DeskLayout'
@@ -17,9 +17,9 @@ import Markdown from '../components/Markdown'
 const LIFECYCLE = ['draft', 'open', 'in_progress', 'review', 'done']
 const MOVE_TO = ['draft', 'open', 'in_progress', 'review', 'done', 'abandoned']
 const REVIEW_GATE_LABELS: Record<string, string> = {
-  auto: '🛡 auto-review on completion',
-  manual: 'review: ask me',
-  none: 'no review gate',
+  auto: 'automatic, on completion',
+  manual: 'you review it',
+  none: 'no review',
 }
 
 function ts(e: number) { return new Date(e * 1000).toLocaleString() }
@@ -161,7 +161,7 @@ function TaskDetail() {
             <Chip color={statusStyle(task.status).color} soft>{statusStyle(task.status).label}</Chip>
             <Chip color={`var(--${task.priority === 'urgent' ? 'err' : task.priority === 'high' ? 'warn-ink' : 'mut'})`}>{task.priority}</Chip>
             {task.project && <Chip mono>{task.project}</Chip>}
-            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--mut)' }}>#{task.id.slice(-4)}</span>
+            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--mut)' }}>#{shortTaskId(task.id)}</span>
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>

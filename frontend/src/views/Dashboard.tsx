@@ -14,7 +14,7 @@ import {
   updateTask, createSession, answerAgent, createPlayground,
   type AgentHistoryEntry, type AgentInfo, type TaskSummary, type Workspace,
 } from '../lib/api'
-import { shortPath, timeAgo } from '../lib/format'
+import { shortPath, shortTaskId, timeAgo } from '../lib/format'
 
 const UNASSIGNED = '__unassigned__'
 
@@ -536,7 +536,7 @@ function History({ entries, workspaces, tasks }: { entries: AgentHistoryEntry[] 
                 {a.name}{a.role ? <span style={{ color: 'var(--mut)' }}> · {a.role}</span> : null}
               </div>
               <div style={{ fontSize: 12, color: 'var(--mut)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {title ?? (a.task_id ? `task …${a.task_id.slice(-4)}` : 'no task')} · {wsName(a.project_id)}
+                {title ?? (a.task_id ? `task #${shortTaskId(a.task_id)}` : 'no task')} · {wsName(a.project_id)}
               </div>
             </div>
             <span style={{ fontSize: 12, fontWeight: 600, color }}>{label}</span>

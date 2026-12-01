@@ -41,3 +41,11 @@ export function createdByLabel(createdBy: string): string {
   if (createdBy === 'lead') return 'the lead'
   return createdBy.replace(/^agent:/, '')
 }
+
+/** The short form of a task ID: its 4-character random part, so
+ * T-2026-12-01-100434-cee4-recipes reads as "cee4". IDs that don't
+ * follow that shape fall back to their last 4 characters. */
+export function shortTaskId(id: string): string {
+  const m = /^T-\d{4}-\d{2}-\d{2}-\d{6}-([0-9a-z]+)/i.exec(id)
+  return m ? m[1] : id.slice(-4)
+}

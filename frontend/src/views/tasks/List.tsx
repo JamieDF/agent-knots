@@ -5,7 +5,7 @@ import { statusStyle } from '../../lib/statusColors'
 import { priorityColor } from '../../lib/priorityColors'
 import { computeAgentState, AGENT_STATE_TOKENS } from '../../lib/agentState'
 import { useTaskList } from '../../lib/useTaskList'
-import { createdByLabel, timeAgo } from '../../lib/format'
+import { createdByLabel, shortTaskId, timeAgo } from '../../lib/format'
 import { Card, Spinner } from '../../components/primitives'
 
 type Scope = 'active' | 'all' | 'mine' | 'agents'
@@ -114,7 +114,7 @@ function Row({ t, onOpen }: { t: TaskSummary; onOpen: () => void }) {
       <div style={{ minWidth: 0 }}>
         <div className="task-title" title={t.title}>{t.title}</div>
         <div className="task-meta">
-          <span>#{t.id.slice(-4)}</span>
+          <span>#{shortTaskId(t.id)}</span>
           {t.project && <span>{t.project}</span>}
           {t.tags.slice(0, 3).map(tag => <span key={tag}>#{tag}</span>)}
           <span>by {createdByLabel(t.created_by)}</span>

@@ -8,6 +8,7 @@ import {
   type AgentInfo, type TaskDetail, type TaskSummary, type Workspace,
 } from '../../lib/api'
 import { useWorkspaceScope } from '../../lib/workspaceContext'
+import { shortTaskId } from '../../lib/format'
 
 /** One criterion row. `orig` is its text when the page opened (null for
  * a row you added), so edit mode can mark new / edited / removed. */
@@ -260,7 +261,7 @@ function TaskForm() {
             <span style={{ flex: 1, minWidth: 200 }}><b style={{ fontFamily: 'var(--font-mono)' }}>{writer.name}</b> is working on this task. It gets your changes on its next turn, with a note saying what changed.</span>
           </div>
         )}
-        <PageHead title={`Edit: ${task.title}`} sub={`#${task.id.slice(-4)}${task.project ? ` · ${task.project}` : ''}`} onBack={() => navigate(`/tasks/${task.id}`)} />
+        <PageHead title={`Edit: ${task.title}`} sub={`#${shortTaskId(task.id)}${task.project ? ` · ${task.project}` : ''}`} onBack={() => navigate(`/tasks/${task.id}`)} />
         <div style={{ maxWidth: 820, paddingBottom: 90 }}>{form}</div>
         <div className="save-bar">
           <div style={{ flex: 1, minWidth: 180 }}>
