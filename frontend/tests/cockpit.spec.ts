@@ -1205,7 +1205,10 @@ test.describe('session-task assignment', () => {
       await page.waitForTimeout(2000)
 
       // Card is visible in the Draft column.
-      const card = page.locator(`.ak-card:has-text("${task.title}")`)
+      // Match on the card's short id too: earlier runs' agents have left
+      // tasks with the same title on the board.
+      const shortId = '#' + task.id.split('-').pop()
+      const card = page.locator('.ak-card').filter({ hasText: task.title }).filter({ hasText: shortId })
       await expect(card).toBeVisible({ timeout: 5000 })
 
       // Clicking the card navigates to Task Detail, not an expand.
@@ -1222,9 +1225,7 @@ test.describe('session-task assignment', () => {
       // that wrapper is a split control holding both "start and open"
       // and "start headless", so clicking its centre lands
       // unpredictably (often on headless, which doesn't navigate).
-      const startBtn = page.locator(
-        `.ak-card:has-text("${task.title}") button[title="Start and open the thread"]`,
-      )
+      const startBtn = card.locator('button[title="Start and open the thread"]')
       await card.hover()
       await startBtn.click({ timeout: 3000 })
       await page.waitForTimeout(1000)
