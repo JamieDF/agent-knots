@@ -447,6 +447,7 @@ code {
   .thread-row[data-pane="tools"] .thread-side { flex: 1; }
   .thread-row[data-pane="transcript"] .thread-tool-tab[aria-selected="true"] { background: transparent !important; color: var(--mut) !important; font-weight: 500 !important; box-shadow: none !important; }
   .thread-head .btn-small { min-height: 44px; }
+  .thread-title { flex: 1 1 calc(100% - 60px) !important; }
 }
 
 /* Review: diff beside a criteria/actions card; stacked below desktop. */

@@ -116,6 +116,9 @@ class Session:
     tokens_used: int = 0
     cost_usd: float = 0.0
     model: str = ""
+    # The provider profile this session's model came from ("primary"
+    # when no profiles are saved). Display only.
+    provider_name: str = ""
     started_at: float = field(default_factory=time.time)
 
     # Git branch this session works on. None = no branch (not a repo, no
@@ -320,6 +323,7 @@ class SessionManager:
         resume_messages: list[Any] | None = None,
         resume_history: list[dict[str, Any]] | None = None,
         resume_started_at: float | None = None,
+        provider: str = "",
     ) -> Session:
         """Start a new Strands-powered agent session.
 
@@ -366,6 +370,18 @@ class SessionManager:
         # are handled inside resolve_provider itself).
         from agent_knots.provider import resolve_provider
 
+        provider_name = ""
+        if provider and not model and not api_key and not base_url:
+            # A provider profile picked by name (a plan's per-task choice).
+            from agent_knots.provider import resolve_provider_profile
+
+            cfg = resolve_provider_profile(provider)
+            if cfg is None:
+                raise RuntimeError(f"No provider named {provider!r}. See Settings → Models.")
+            model, api_key, base_url = cfg.model, cfg.api_key, cfg.base_url
+            provider_name = provider
+        elif not model and not api_key and not base_url:
+            provider_name = self._provider_name_for_session(role, project_id)
         if not model and not api_key and not base_url and (role or project_id):
             # No explicit override — check role then workspace for a
             # named provider profile.
@@ -483,6 +499,7 @@ class SessionManager:
             project_id=project_id,
             working_dir=resolved_working_dir,
             model=provider.model,
+            provider_name=provider_name,
             branch=branch_result.name,
             branch_created=branch_result.created,
             worktree_created=branch_result.worktree_created,
@@ -1790,6 +1807,36 @@ class SessionManager:
                 return proj.runtime
         from agent_knots.session.runtime import get_runtime_type
         return get_runtime_type()
+
+    @staticmethod
+    def _provider_name_for_session(role_key: str, project_id: str | None) -> str:
+        """Which provider profile a session with no explicit model ends
+        up on, by name, following _resolve_provider_for_session's tiers:
+        role, then workspace, then the default profile. "primary" when no
+        profiles are saved (what the sidebar calls the env/settings one)."""
+        from agent_knots.settings import load as load_settings
+
+        try:
+            s = load_settings()
+            names = {p.name for p in s.providers}
+            if not names:
+                return "primary"
+            if role_key:
+                from agent_knots.workflows.store import WorkflowStore
+
+                roles = WorkflowStore().for_project(project_id).roles
+                role = next((r for r in roles if r.key == role_key), None)
+                if role and role.provider in names:
+                    return role.provider
+            if project_id:
+                from agent_knots.storage import project_store
+
+                proj = project_store().get(project_id)
+                if proj and proj.provider in names:
+                    return proj.provider
+            return s.default_provider if s.default_provider in names else ""
+        except Exception:
+            return ""
 
     @staticmethod
     def _resolve_provider_for_session(

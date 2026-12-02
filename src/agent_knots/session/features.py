@@ -210,7 +210,8 @@ def make_propose_plan_tool(session_manager: Any, session_id: str) -> Any:
         "Propose a plan of tasks and wait for the user's decision. Use this before changing "
         "code or files, instead of ask_user. Each task: title, instructions (what it involves) "
         "and acceptance_criteria (how we'll know it's done). Returns the decision: 'start' "
-        "(spawn_agent for each approved task), 'create_only' (create_task for each, start "
+        "(spawn_agent for each approved task, passing its provider if it has one), "
+        "'create_only' (create_task for each, start "
         "nothing) or 'changes' (revise the plan using the note, then propose again)."
     ))
     def propose_plan(summary: str, tasks: list[dict]) -> dict:
@@ -276,9 +277,15 @@ def interpret_plan_answer(raw: str, tasks: list[dict]) -> dict:
     if answer["decision"] != "changes" and not picked:
         return {"decision": "changes", "approved": [], "skipped": [t["title"] for t in tasks],
                 "note": answer.get("note") or "No tasks were ticked."}
+    # Per-task provider picks from the card ({index: provider name}).
+    raw_providers = answer.get("providers") if isinstance(answer.get("providers"), dict) else {}
+    providers = {str(k): str(v) for k, v in raw_providers.items() if isinstance(v, str) and v}
     return {
         "decision": answer["decision"],
-        "approved": [t for i, t in enumerate(tasks) if i in picked],
+        "approved": [
+            {**t, "provider": providers[str(i)]} if str(i) in providers else t
+            for i, t in enumerate(tasks) if i in picked
+        ],
         "skipped": [t["title"] for i, t in enumerate(tasks) if i not in picked],
         "note": str(answer.get("note") or ""),
     }

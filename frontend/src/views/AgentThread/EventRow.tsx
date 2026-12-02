@@ -320,8 +320,10 @@ function DelegateSubThread({ sessionId }: { sessionId: string }) {
 
   useEffect(() => {
     const es = subscribeToAgent(sessionId, (evt: SSEEvent) => {
-      counterRef.current += 1
-      setEvents(prev => reduceEvent(prev, evt, counterRef.current, 100))
+      // Take the id now: the updater runs later, after a burst of
+      // events may have moved the counter on, and ids must be unique.
+      const nextId = ++counterRef.current
+      setEvents(prev => reduceEvent(prev, evt, nextId, 100))
     })
     return () => es.close()
   }, [sessionId])

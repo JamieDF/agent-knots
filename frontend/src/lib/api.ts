@@ -45,6 +45,9 @@ export interface AgentInfo {
   last_activity: string
   /** The session that spawned this one (a lead's subagent), if any. */
   parent_id?: string | null
+  /** The provider profile it runs on ("primary" with none saved). */
+  provider?: string
+  task_title?: string; criteria_met?: number; criteria_total?: number
 }
 
 export interface ProviderInfo {

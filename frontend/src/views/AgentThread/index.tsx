@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import {
   setAutonomous, sendMessage, interruptAgent,
-  fetchTask, fetchAgent, deleteAgent, type AgentInfo, type TaskDetail,
+  fetchTask, fetchAgent, deleteAgent, fetchModelHealth, type AgentInfo, type TaskDetail,
 } from '../../lib/api'
 import { subscribeToAgent, type SSEEvent } from '../../lib/sse'
 import { Badge, Toggle, type Tone } from '../../components/primitives'
@@ -10,6 +10,8 @@ import { shortTaskId } from '../../lib/format'
 import ConfirmDialog from '../../components/ConfirmDialog'
 import { BrowserPanel } from './BrowserPanel'
 import { CommandLogPanel } from './CommandLogPanel'
+import { DiffPanel } from './DiffPanel'
+import { ProviderChip as ProviderChipDefault } from '../../components/ProviderChip'
 import { EventRow } from './EventRow'
 import { FilesPanel } from './FilesPanel'
 import { TerminalPanel } from './TerminalPanel'
@@ -59,6 +61,8 @@ function AgentThread() {
   const [resizing, setResizing] = useState(false)
 
   const ended = useMemo(() => events.some(e => e.type === 'ended'), [events])
+  const [defaultProvider, setDefaultProvider] = useState('')
+  useEffect(() => { fetchModelHealth().then(d => setDefaultProvider(d.models.find(m => m.is_default)?.name ?? '')).catch(() => {}) }, [])
 
   // Poll agent + task (mode/tokens/cost/running aren't carried on SSE).
   useEffect(() => {
@@ -83,8 +87,10 @@ function AgentThread() {
     const es = subscribeToAgent(
       id,
       (evt: SSEEvent) => {
-        counterRef.current += 1
-        setEvents(prev => reduceEvent(prev, evt, counterRef.current))
+        // Take the id now: the updater runs later, after a burst of
+        // events may have moved the counter on, and ids must be unique.
+        const nextId = ++counterRef.current
+        setEvents(prev => reduceEvent(prev, evt, nextId))
 
         if (evt.type === 'tool_call' && evt.tool_call) {
           recordFileTouch(evt.tool_call, setFiles)
@@ -227,6 +233,8 @@ function AgentThread() {
   const started = agent ? new Date(agent.started_at * 1000) : null
   const startedStr = started ? `${String(started.getHours()).padStart(2, '0')}:${String(started.getMinutes()).padStart(2, '0')}` : ''
   const name = agent?.name || id
+  const lastAsk = [...events].reverse().find(e => e.type === 'blocker' || (e.type === 'tool_call' && e.tool_call?.name === 'ask_user'))
+  const askedAt = lastAsk ? hhmm(lastAsk.timestamp) : ''
   const takeOver = async () => {
     if (isAutonomous) await handleToggleAutonomous(false)
     else if (agent?.running) await handleInterrupt()
@@ -237,14 +245,14 @@ function AgentThread() {
     <div className="thread-page">
       <div className="thread-head">
         <button onClick={() => navigate('/agents')} className="btn-ghost" aria-label="Back to agents">← <span className="hide-phone">Back</span></button>
-        <div style={{ flex: 1, minWidth: 0 }}>
+        <div className="thread-title" style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontFamily: 'var(--font-mono)', fontSize: 16, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={name}>{name}</div>
           <div style={{ fontSize: 13, color: 'var(--mut)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {task ? <Link to={`/tasks/${task.id}`}>{task.title}</Link> : 'No task'}
           </div>
         </div>
         <Badge tone={state[1]}>{state[0]}</Badge>
-        {agent?.model && <span className="hide-phone"><Badge tone="ok" title={agent.model}>◆ {modelShort(agent.model)}</Badge></span>}
+        {agent?.model && <span className="hide-phone" style={{ display: 'inline-flex', minWidth: 0 }}><ProviderChipDefault name={agent.provider || 'model'} model={modelShort(agent.model)} isDefault={!agent.provider || agent.provider === 'primary' || agent.provider === defaultProvider} /></span>}
         <span className="hide-phone" style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--mut)', whiteSpace: 'nowrap' }}>
           {agent?.tokens_used.toLocaleString() ?? 0} tok · {uptime}
         </span>
@@ -254,8 +262,8 @@ function AgentThread() {
           <span title={isAutonomous ? 'Autonomous: working on the task on its own. Turn off to hold up.' : 'Paused: reply below, or turn Autonomous back on to resume the task.'}
             style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
             <Toggle checked={isAutonomous} onChange={handleToggleAutonomous} small />
-            <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '0.05em', color: isAutonomous ? 'var(--acc)' : 'var(--mut)' }}>
-              {isAutonomous ? '▶ AUTONOMOUS' : '⏸ PAUSED'}
+            <span className="hide-phone" style={{ fontSize: 12, fontWeight: 600, color: isAutonomous ? 'var(--acc)' : 'var(--mut)' }}>
+              {isAutonomous ? 'Autonomous' : 'Paused'}
             </span>
           </span>
         )}
@@ -265,7 +273,9 @@ function AgentThread() {
         {agent?.running && !ended && (
           <button onClick={handleInterrupt} className="btn-danger btn-small" title="Cancel the agent's current action. The session stays open; send another message to continue.">Stop</button>
         )}
-        <button onClick={() => setConfirmDelete(true)} title="Delete this session" aria-label="Delete this session" className="btn-ghost btn-small" style={{ color: 'var(--err)' }}>✕</button>
+        {(ended || !agent?.running) && (
+          <button onClick={() => setConfirmDelete(true)} title="Delete this session" aria-label="Delete this session" className="btn-ghost btn-small" style={{ color: 'var(--err)' }}>✕</button>
+        )}
       </div>
 
       <ConfirmDialog
@@ -304,6 +314,11 @@ function AgentThread() {
                   sessionEnded={ended}
                 />
               ))}
+              {agent?.parent_id && agent.pending_question && !ended && (
+                <div style={{ textAlign: 'center', fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--mut)', margin: '10px 0' }}>
+                  ▲ asked the lead{askedAt ? ` · ${askedAt}` : ''} → it answers, or forwards it to you · you can answer here too
+                </div>
+              )}
               <div ref={eventsEndRef} />
             </div>
           </div>
@@ -360,7 +375,7 @@ function AgentThread() {
               flex: 1, minHeight: 40, padding: '0 10px', borderRadius: 'var(--r-sm)', fontSize: 13, whiteSpace: 'nowrap', fontWeight: pane === 'transcript' ? 600 : 500,
               background: pane === 'transcript' ? 'var(--card)' : 'transparent', color: pane === 'transcript' ? 'var(--ink)' : 'var(--mut)',
             }}>Transcript</button>
-            {(['terminal', 'files', 'commands', 'browser'] as Tab[]).map(t => (
+            {(['terminal', 'files', 'diff', 'commands', 'browser'] as Tab[]).map(t => (
               <button key={t} role="tab" aria-selected={tab === t} data-on-phone={pane === 'tools' && tab === t} onClick={() => { setTab(t); setPane('tools') }} className="thread-tool-tab" style={{
                 flex: 1, minHeight: 40, padding: '0 10px', borderRadius: 'var(--r-sm)', fontSize: 13, whiteSpace: 'nowrap',
                 textTransform: 'capitalize', fontWeight: tab === t ? 600 : 500,
@@ -378,6 +393,7 @@ function AgentThread() {
             {tab !== 'terminal' && (
               <div style={{ position: 'absolute', inset: 0, overflowY: 'auto', background: 'var(--card)' }}>
                 {tab === 'files' && <FilesPanel files={files} agentId={id} />}
+                {tab === 'diff' && <DiffPanel taskId={agent?.task_id ?? null} active={tab === 'diff'} />}
                 {tab === 'commands' && <CommandLogPanel commands={commands} />}
                 {tab === 'browser' && (
                   <BrowserPanel
@@ -396,6 +412,11 @@ function AgentThread() {
       </div>
     </div>
   )
+}
+
+function hhmm(ts: number): string {
+  const d = new Date(ts * (ts < 1e12 ? 1000 : 1))
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
 function modelShort(model: string): string {
