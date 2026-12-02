@@ -357,10 +357,10 @@ code {
 .stage-pipe { display: flex; gap: 8px; align-items: center; overflow-x: auto; padding-bottom: 6px; }
 .stage-arrow { color: var(--mut); flex: none; }
 .role-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 12px; }
+/* Phones keep the stages in a row you scroll sideways, so the selected
+   stage's rules stay just below them. */
 @media (max-width: 760px) {
-  .stage-pipe { flex-direction: column; align-items: stretch; overflow-x: visible; }
-  .stage-pipe > div > div { width: 100% !important; }
-  .stage-arrow { text-align: center; transform: rotate(90deg); }
+  .stage-pipe > div > button { width: 128px !important; min-height: 72px !important; }
 }
 
 /* Shared page pieces from the design lab. */
@@ -459,3 +459,7 @@ code {
 }
 
 .provider-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 14px; align-items: start; }
+
+/* Workflow editor: the selected stage's rules, two by two; stacked below desktop. */
+.stage-rules { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 899px) { .stage-rules { grid-template-columns: minmax(0, 1fr); } }
