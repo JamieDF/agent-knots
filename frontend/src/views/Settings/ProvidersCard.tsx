@@ -53,7 +53,7 @@ export function ProvidersCard() {
             </div>
           </div>
           <button className="btn-ghost btn-small" onClick={() => check(true)} disabled={testing} style={{ color: 'var(--acc)' }}>{testing ? 'Testing…' : 'Test all'}</button>
-          <button className="btn-primary btn-small" onClick={() => setShowAdd(true)}>＋ Add provider</button>
+          <button className="btn-primary btn-small" onClick={() => setShowAdd(true)}>+ Add provider</button>
         </div>
         <div role="list" aria-label="Providers">
           {fromEnv.map(m => (

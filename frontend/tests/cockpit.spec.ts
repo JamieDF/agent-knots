@@ -57,6 +57,13 @@ save(Settings(agent=AgentSettings(
 `], { cwd: REPO_ROOT, encoding: 'utf-8' })
 }
 
+/** Commands and Browser sit behind the agent page's ⋯ menu. */
+async function openMoreTool(page: any, name: 'Commands' | 'Browser') {
+  await page.getByRole('button', { name: 'More tools' }).click()
+  await page.getByRole('menuitem', { name }).click()
+  await page.waitForTimeout(300)
+}
+
 async function authPage(page: any) {
   const token = getToken()
   await page.context().addCookies([{
@@ -218,8 +225,9 @@ test.describe('cockpit — real agent flow', () => {
     await page.goto(`${BASE}/agent/${session.id}`)
     await page.waitForTimeout(2000)
 
-    // Header shows the Autonomous toggle, on by default.
-    await expect(page.locator('text=▶ AUTONOMOUS')).toBeVisible({ timeout: 5000 })
+    // Header shows the Autonomous switch, on by default.
+    const autonomous = page.getByRole('switch', { name: 'Autonomous' })
+    await expect(autonomous).toHaveAttribute('aria-checked', 'true', { timeout: 5000 })
     // The composer stays a normal chat, plus a banner reminding you that
     // typing pauses it — never a locked-out state.
     await expect(page.locator('text=Working autonomously on the task')).toBeVisible()
@@ -234,7 +242,7 @@ test.describe('cockpit — real agent flow', () => {
     // pauses autonomous by design) before the test gets here.
     await chatInput.fill('Taking over now.')
     await chatInput.press('Enter')
-    await expect(page.locator('text=⏸ PAUSED')).toBeVisible({ timeout: 10000 })
+    await expect(autonomous).toHaveAttribute('aria-checked', 'false', { timeout: 10000 })
     await expect(page.locator('text=Working autonomously on the task')).toHaveCount(0)
     await expect(page.locator('text=Taking over now.')).toBeVisible({ timeout: 5000 })
 
@@ -242,11 +250,11 @@ test.describe('cockpit — real agent flow', () => {
     // after the interrupt, so the nudge is delivered straight away), then
     // off again directly: the "I see it going wrong" affordance.
     const resume = page.locator('text=Resume working on the task')
-    await page.locator('[role="switch"]').click()
-    await expect(page.locator('text=▶ AUTONOMOUS')).toBeVisible({ timeout: 5000 })
+    await autonomous.click()
+    await expect(autonomous).toHaveAttribute('aria-checked', 'true', { timeout: 5000 })
     await expect(resume).toHaveCount(1, { timeout: 30000 })
-    await page.locator('[role="switch"]').click()
-    await expect(page.locator('text=⏸ PAUSED')).toBeVisible({ timeout: 10000 })
+    await autonomous.click()
+    await expect(autonomous).toHaveAttribute('aria-checked', 'false', { timeout: 10000 })
 
     // 6. Send a message while paused — a normal back-and-forth turn,
     // tools still work (only reviewer/security modes are ever read-only).
@@ -261,8 +269,8 @@ test.describe('cockpit — real agent flow', () => {
     // behind the reply above if that's still running (it never cancels a
     // turn), so a slow model needs longer here. Nothing below depends on
     // the agent still being autonomous afterwards.
-    await page.locator('[role="switch"]').click()
-    await expect(page.locator('text=▶ AUTONOMOUS')).toBeVisible({ timeout: 5000 })
+    await autonomous.click()
+    await expect(autonomous).toHaveAttribute('aria-checked', 'true', { timeout: 5000 })
     await expect(resume).toHaveCount(2, { timeout: 180000 })
 
     // 7. Navigate back to the Agents screen (the thread's ← goes there).
@@ -534,8 +542,8 @@ test.describe('task UI', () => {
     // and workspace chips; the id lives in the URL.
     expect(page.url()).toContain(id)
 
-    // Status moves live in the header's ⋯ menu.
-    await page.locator('button[aria-label="More actions"]').click()
+    // Status moves live in the header's Move to menu.
+    await page.locator('button:has-text("Move to")').click()
     await page.waitForTimeout(200)
     await page.locator('button:has-text("Review")').last().click()
     await page.waitForTimeout(500)
@@ -1057,7 +1065,7 @@ test.describe('task editing', () => {
     await page.goto(`${BASE}/tasks/${id}`)
     await page.waitForTimeout(1000)
 
-    await page.locator('button[aria-label="More actions"]').click()
+    await page.locator('button:has-text("Move to")').click()
     await page.waitForTimeout(200)
     await page.locator('button:has-text("Review")').last().click()
     await page.waitForTimeout(500)
@@ -1471,10 +1479,11 @@ test.describe('agent panel tabs', () => {
     await page.goto(`${BASE}/agent/${session.id}`)
     await page.waitForTimeout(2000)
 
+    // Terminal / Files / Diff up front; Commands and Browser behind ⋯.
     await expect(page.locator('button:has-text("terminal")')).toBeVisible({ timeout: 5000 })
     await expect(page.locator('button:has-text("files")')).toBeVisible()
-    await expect(page.locator('button:has-text("commands")')).toBeVisible()
-    await expect(page.locator('button:has-text("browser")')).toBeVisible()
+    await expect(page.locator('button:has-text("diff")')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'More tools' })).toBeVisible()
 
     // Terminal tab is active by default — a real PTY shell, so it shows
     // a connection status line rather than a static placeholder.
@@ -1484,12 +1493,10 @@ test.describe('agent panel tabs', () => {
     await page.waitForTimeout(300)
     await expect(page.locator('text=Files the agent reads or edits will appear here.')).toBeVisible()
 
-    await page.locator('button:has-text("commands")').click()
-    await page.waitForTimeout(300)
+    await openMoreTool(page, 'Commands')
     await expect(page.locator('text=Shell commands the agent runs will appear here')).toBeVisible()
 
-    await page.locator('button:has-text("browser")').click()
-    await page.waitForTimeout(300)
+    await openMoreTool(page, 'Browser')
     // Browser is now a real mini-browser (tab strip + address bar +
     // iframe), not a static "coming soon" placeholder.
     await expect(page.locator('input[placeholder="Enter a URL to preview…"]')).toBeVisible()
@@ -1499,6 +1506,24 @@ test.describe('agent panel tabs', () => {
     await expect(page.locator('text=connected').or(page.locator('text=connecting'))).toBeVisible()
 
     await page.request.delete(`${BASE}/api/agent/${session.id}`).catch(() => {})
+  })
+
+  test('a workspace task id in chat links to the task', async ({ page }) => {
+    await page.request.post(`${BASE}/api/workspaces`, { data: { id: 'links-e2e', name: 'Links E2E' } })
+    const task = await (await page.request.post(`${BASE}/api/tasks`, { data: { title: 'Linked task', project: 'links-e2e' } })).json()
+    const session = await (await page.request.post(`${BASE}/api/sessions`, { data: { prompt: '', mode: 'agent' } })).json()
+    try {
+      // Workspace task ids end in the workspace's name: T-<date>-<time>-<hex>-links-e2e.
+      expect(task.id).toMatch(/-links-e2e$/)
+      await page.goto(`${BASE}/agent/${session.id}`)
+      await page.waitForTimeout(800)
+      await page.request.post(`${BASE}/api/agent/${session.id}/send`, { form: { message: `Picking up ${task.id} next.` } })
+      await expect(page.locator(`a[href="/tasks/${task.id}"]`).first()).toBeVisible({ timeout: 10000 })
+    } finally {
+      await page.request.delete(`${BASE}/api/agent/${session.id}`).catch(() => {})
+      await page.request.delete(`${BASE}/api/tasks/${task.id}`)
+      await page.request.delete(`${BASE}/api/workspaces/links-e2e`)
+    }
   })
 
   test('browser tab: manual URL entry, clicking a chat link opens a new tab, and tabs can be closed', async ({ page }) => {
@@ -1511,7 +1536,7 @@ test.describe('agent panel tabs', () => {
     await page.waitForTimeout(800)
 
     // Manual entry: bare host gets an http:// scheme prefixed automatically.
-    await page.locator('button:has-text("browser")').click()
+    await openMoreTool(page, 'Browser')
     const urlInput = page.locator('input[placeholder="Enter a URL to preview…"]')
     await urlInput.fill('example.com')
     await urlInput.press('Enter')
@@ -1643,8 +1668,11 @@ test.describe('workflows screen', () => {
       expect(page.url()).toContain('/workflows/e2e-flow')
 
       // Abandoned on, the Planner's model set, the workspace ticked.
-      const abandoned = page.locator('.stage-pipe > div', { has: page.locator('input[aria-label="Stage abandoned name"]') })
-      await abandoned.getByRole('switch').click()
+      // The editor shows one stage at a time: pick it from the stage tabs.
+      await page.getByRole('tab', { name: /^Abandoned/ }).click()
+      await page.getByRole('switch', { name: 'Abandoned on the board' }).click()
+      await page.getByRole('tab', { name: /^Draft/ }).click()
+      await page.getByRole('button', { name: 'Planner settings' }).click()
       await page.getByLabel('Planner model').fill('gpt-4o')
       await page.getByLabel('WF E2E').check()
       await page.locator('button:text-is("Save")').click()
@@ -1868,7 +1896,7 @@ test.describe('settings screen', () => {
       await expect(page.locator('text=e2e-provider')).toBeVisible()
       expect(await page.content()).not.toContain('sk-e2e-test-key')
 
-      await page.locator('button:has-text("Set default")').click()
+      await page.getByRole('listitem').filter({ hasText: 'e2e-provider' }).getByRole('button', { name: 'Make default' }).click()
       await page.waitForTimeout(500)
 
       const settings = await (await page.request.get(`${BASE}/api/settings`)).json()
@@ -1911,8 +1939,7 @@ test.describe('settings screen', () => {
 
     await expect(page.locator('text=E2E Workspace')).toBeVisible()
 
-    const wsRow = page.locator('text=E2E Workspace').locator('..')
-    await wsRow.locator('button:has-text("Edit")').click()
+    await page.getByRole('button', { name: 'Settings for E2E Workspace' }).click()
     await page.waitForTimeout(200)
     await page.getByLabel('Workspace name').fill('E2E Workspace Renamed')
     await page.locator('button:text-is("Save")').click()
@@ -1927,14 +1954,14 @@ test.describe('settings screen', () => {
     await page.goto(`${BASE}/settings/workspaces`)
     await page.waitForTimeout(800)
 
-    const wsRow = page.locator('text=Delete Me').locator('..')
+    const deleteBtn = page.getByRole('button', { name: 'Delete Delete Me' })
     // If this were still window.confirm(), a native dialog would block
     // the page and this click would hang waiting for a dialog handler.
     // Scoped to the dialog itself (role="dialog") — an unscoped
     // "Delete" text locator also matches every row's button in the
     // Settings Wastebin list.
     const dialog = page.getByRole('dialog')
-    await wsRow.locator('button:has-text("✕")').click()
+    await deleteBtn.click()
     await page.waitForTimeout(300)
     await expect(page.locator('text=Delete this workspace?')).toBeVisible()
 
@@ -1944,7 +1971,7 @@ test.describe('settings screen', () => {
     await expect(page.locator('text=Delete Me')).toBeVisible()
 
     // Confirm — workspace actually gone.
-    await wsRow.locator('button:has-text("✕")').click()
+    await deleteBtn.click()
     await page.waitForTimeout(300)
     await dialog.locator('button:text-is("Delete")').click()
     await page.waitForTimeout(500)
@@ -2297,7 +2324,7 @@ test.describe('task to agent thread lifecycle', () => {
       // No session yet — header shows the primary Start button, not a
       // watch card. (Headless start is behind the kebab now.)
       await expect(page.locator('button:has-text("▶ Start")')).toBeVisible()
-      await expect(page.locator('button:has-text("Watch")')).toHaveCount(0)
+      await expect(page.getByRole('button', { name: /^Message / })).toHaveCount(0)
 
       await page.click('button:has-text("▶ Start")')
       await page.waitForTimeout(1000)
@@ -2309,8 +2336,9 @@ test.describe('task to agent thread lifecycle', () => {
       await page.goto(`${BASE}/tasks/${task.id}`)
       await page.waitForTimeout(600)
 
-      await expect(page.locator('button:has-text("Watch")')).toBeVisible()
-      await page.click('button:has-text("Watch")')
+      // The header's Message button opens the agent's thread.
+      await expect(page.getByRole('button', { name: /^Message / })).toBeVisible()
+      await page.getByRole('button', { name: /^Message / }).click()
       await page.waitForTimeout(400)
       expect(page.url()).toBe(threadUrl)
 
@@ -2350,7 +2378,7 @@ test.describe('task to agent thread lifecycle', () => {
 
       await page.reload()
       await page.waitForTimeout(500)
-      await expect(page.locator('button:has-text("Watch")')).toBeVisible()
+      await expect(page.getByRole('button', { name: /^Message / })).toBeVisible()
     } finally {
       await page.request.delete(`${BASE}/api/tasks/${task.id}`)
     }

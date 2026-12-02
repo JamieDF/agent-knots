@@ -129,7 +129,9 @@ def _workflow_from_dict(d: dict[str, Any]) -> Workflow:
     return Workflow(
         id=d["id"], name=d.get("name", d["id"]), description=d.get("description", ""),
         stages=[_stage_from_dict(s) for s in d.get("stages", [])] or copy.deepcopy(DEFAULT_STAGES),
-        roles=[_role_from_dict(r) for r in d.get("roles", [])] or copy.deepcopy(DEFAULT_ROLES),
+        # Absent means an old file: give it the defaults. Present but
+        # empty means the workflow has no agents, and stays that way.
+        roles=[_role_from_dict(r) for r in d["roles"]] if isinstance(d.get("roles"), list) else copy.deepcopy(DEFAULT_ROLES),
     )
 
 
