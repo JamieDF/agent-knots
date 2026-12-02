@@ -112,7 +112,7 @@ export function WorkspacesCard() {
                 <Tag tone={n ? 'ok' : undefined}>{n} agent{n === 1 ? '' : 's'}</Tag>
               </div>
               <div style={{ display: 'flex', gap: 2, alignItems: 'center' }}>
-                <button onClick={() => setEditing(w)} className="btn-ghost btn-small" style={{ color: 'var(--acc)' }}>Settings</button>
+                <button onClick={() => setEditing(w)} aria-label={`Settings for ${w.name}`} className="btn-ghost btn-small" style={{ color: 'var(--acc)' }}>Settings</button>
                 <button onClick={() => setArchived(w.id, true)} className="btn-ghost btn-small" style={{ color: 'var(--mut)' }}>Archive</button>
                 <button onClick={() => setDeleteTarget(w)} aria-label={`Delete ${w.name}`} className="btn-ghost btn-small" style={deleteBtnStyle}>✕</button>
               </div>

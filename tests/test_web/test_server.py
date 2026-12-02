@@ -622,6 +622,40 @@ class TestTaskParentAndWhoMet:
         assert resp.status_code == 422
 
     @pytest.mark.asyncio
+    async def test_parents_cannot_loop(self, authed_client):
+        a = (await authed_client.post("/api/tasks", json={"title": "A"})).json()
+        b = (await authed_client.post("/api/tasks", json={"title": "B", "parent": a["id"]})).json()
+        c = (await authed_client.post("/api/tasks", json={"title": "C", "parent": b["id"]})).json()
+        assert (await authed_client.patch(f"/api/tasks/{a['id']}", json={"parent": b["id"]})).status_code == 422
+        assert (await authed_client.patch(f"/api/tasks/{a['id']}", json={"parent": c["id"]})).status_code == 422
+        assert (await authed_client.get(f"/api/tasks/{a['id']}")).json()["parent"] is None
+
+    @pytest.mark.asyncio
+    async def test_a_parent_must_exist_and_be_in_the_same_workspace(self, authed_client, tmp_path):
+        await authed_client.post("/api/workspaces", json={"id": "pw1", "name": "pw1", "repository": str(tmp_path)})
+        here = (await authed_client.post("/api/tasks", json={"title": "Here", "project": "pw1"})).json()
+        elsewhere = (await authed_client.post("/api/tasks", json={"title": "Elsewhere"})).json()
+        assert (await authed_client.patch(f"/api/tasks/{here['id']}", json={"parent": elsewhere["id"]})).status_code == 422
+        assert (await authed_client.patch(f"/api/tasks/{here['id']}", json={"parent": "T-nope"})).status_code == 422
+
+    @pytest.mark.asyncio
+    async def test_editing_a_task_deleted_meanwhile_is_a_404(self, authed_client, monkeypatch):
+        from agent_knots.storage import task_store
+
+        t = (await authed_client.post("/api/tasks", json={"title": "Going"})).json()
+        store = task_store()
+        real_update = store.update
+
+        def deleted_first(task):
+            store.delete(task.id)
+            return real_update(task)
+        monkeypatch.setattr(store, "update", deleted_first)
+        resp = await authed_client.patch(f"/api/tasks/{t['id']}", json={"title": "Renamed"})
+        assert resp.status_code == 404
+        monkeypatch.undo()
+        assert (await authed_client.get(f"/api/tasks/{t['id']}")).status_code == 404
+
+    @pytest.mark.asyncio
     async def test_toggling_a_criterion_records_who_and_unmarking_clears_it(self, authed_client):
         t = (await authed_client.post("/api/tasks", json={"title": "C", "acceptance_criteria": ["One"]})).json()
         met = (await authed_client.post(f"/api/tasks/{t['id']}/criteria/toggle", json={"criterion": "One", "met": True})).json()
@@ -1425,6 +1459,11 @@ class TestRolesAPI:
         builder = next(r for r in listed.json()["roles"] if r["key"] == "builder")
         assert builder["enabled"] is True
         assert builder["model"] == "gpt-4o"
+
+    @pytest.mark.asyncio
+    async def test_a_bad_trigger_is_a_422_not_a_404(self, authed_client):
+        resp = await authed_client.patch("/api/roles/builder", json={"trigger": "deploy"})
+        assert resp.status_code == 422
 
     @pytest.mark.asyncio
     async def test_update_unknown_role_404s(self, authed_client):

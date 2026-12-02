@@ -262,7 +262,7 @@ function AgentThread() {
         {task && !ended && (
           <span title={isAutonomous ? 'Autonomous: working on the task on its own. Turn off to hold up.' : 'Paused: reply below, or turn Autonomous back on to resume the task.'}
             style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-            <Toggle checked={isAutonomous} onChange={handleToggleAutonomous} small />
+            <Toggle checked={isAutonomous} onChange={handleToggleAutonomous} small label="Autonomous" />
             <span className="hide-phone" style={{ fontSize: 12, fontWeight: 600, color: isAutonomous ? 'var(--acc)' : 'var(--mut)' }}>
               {isAutonomous ? 'Autonomous' : 'Paused'}
             </span>

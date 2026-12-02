@@ -6,6 +6,7 @@ boundary (Workflows screen)."""
 import copy
 import secrets
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 
@@ -50,6 +51,31 @@ from agent_knots.task.models import (
 )
 from agent_knots.task.store import TaskStore
 
+
+def _check_parent(store: Any, task: Any, parent: str) -> None:
+    """A parent must be another task in the same workspace, and must not
+    lead back to this one: A under B under A would be each other's
+    parent forever. "" clears the parent and always passes."""
+    if not parent:
+        return
+    if parent == task.id:
+        raise HTTPException(status_code=422, detail="A task can't be its own parent")
+    seen = {task.id}
+    cur = store.get(parent)
+    if cur is None:
+        raise HTTPException(status_code=422, detail=f"No task {parent}")
+    if (cur.project or "") != (task.project or ""):
+        raise HTTPException(status_code=422, detail="A parent task must be in the same workspace")
+    for _ in range(50):
+        if cur.id in seen:
+            raise HTTPException(status_code=422, detail="That would make a loop: this task is already above it")
+        seen.add(cur.id)
+        if not cur.parent:
+            return
+        cur = store.get(cur.parent)
+        if cur is None:
+            return
+    raise HTTPException(status_code=422, detail="Parent chain is too deep")
 
 def _parent_ref(task: Task, store: TaskStore | None) -> dict | None:
     """The parent task as {id, title}, or None. A parent that's been
@@ -523,8 +549,7 @@ def create_router(session_manager: SessionManager) -> APIRouter:
             task.out_of_scope = [str(x) for x in body.out_of_scope]
             dirty = True
         if body.parent is not None:
-            if body.parent == task_id:
-                raise HTTPException(status_code=422, detail="A task can't be its own parent")
+            _check_parent(store, task, body.parent)
             task.parent = body.parent
             dirty = True
         if body.acceptance_criteria is not None:
@@ -545,7 +570,11 @@ def create_router(session_manager: SessionManager) -> APIRouter:
             task.steps = new_steps
             dirty = True
         if dirty:
-            task = store.update(task)
+            try:
+                task = store.update(task)
+            except ValueError:
+                # Deleted while this edit was in flight.
+                raise HTTPException(status_code=404, detail="Task not found (it was deleted)")
             await _tell_working_agents(before, task)
 
         if body.assign is not None:
