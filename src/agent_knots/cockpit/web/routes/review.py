@@ -39,13 +39,18 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 
-from agent_knots.cockpit.web.models import ReviewApproveRequest, ReviewRejectRequest
+from agent_knots.cockpit.web.models import (
+    ReviewApproveRequest,
+    ReviewDiscardRequest,
+    ReviewRejectRequest,
+)
 from agent_knots.gitutil import (
     _git_diff_stat,
     _git_review_diff_for_file,
     _git_review_stat,
     _run_git,
     current_branch,
+    discard_branch_async,
     review_base,
     task_branch,
     worktree_for_branch,
@@ -364,5 +369,31 @@ def create_router(session_manager: Any) -> APIRouter:
             resumed_session_id = resumed.id
 
         return {"status": "rejected", "task_status": task.status.value, "session_id": resumed_session_id}
+
+    @router.post("/api/review/discard")
+    async def discard_review(body: ReviewDiscardRequest):
+        """Reject the work outright: stop the agent, delete its branch
+        and worktree with everything on them, and abandon the task."""
+        task = _task_or_404(body.task_id)
+        if task.status != TaskStatus.REVIEW:
+            raise HTTPException(status_code=400, detail="Task is not in review")
+        session = _task_session(task, session_manager)
+        branch = _task_branch(task, session)
+        if session is not None:
+            await session_manager.stop(session.id)
+        repo = _task_repo(task)
+        deleted = False
+        if repo is not None:
+            deleted = await discard_branch_async(repo, branch)
+            if not deleted:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Couldn't delete {branch}: it's checked out in your own copy of the repo",
+                )
+        store = task_store()
+        old_status = task.status.value
+        task = store.set_status(task.id, TaskStatus.ABANDONED, actor="human")
+        maybe_fire_role_triggers(session_manager, old_status, task.status.value, task)
+        return {"status": "discarded", "task_status": task.status.value, "branch": branch, "branch_deleted": deleted}
 
     return router

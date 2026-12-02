@@ -1847,6 +1847,32 @@ class TestReviewAPI:
         assert updated["status"] == "review"
 
     @pytest.mark.asyncio
+    async def test_discard_deletes_the_branch_and_worktree_and_abandons_the_task(self, authed_client, tmp_path):
+        task, repo, branch = await self._reviewable_task(authed_client, tmp_path, "rtd1")
+        # Move the work into a linked worktree, the way agents run.
+        subprocess.run(["git", "checkout", "-q", "-b", "elsewhere"], cwd=repo, capture_output=True)
+        wt = tmp_path / "rtd1-wt"
+        subprocess.run(["git", "worktree", "add", "-q", str(wt), branch], cwd=repo, capture_output=True)
+        (wt / "a.txt").write_text("thrown away\n")
+
+        resp = await authed_client.post("/api/review/discard", json={"task_id": task["id"]})
+        assert resp.status_code == 200
+        assert resp.json()["branch_deleted"] is True
+        assert not wt.exists()
+        branches = subprocess.run(["git", "branch"], cwd=repo, capture_output=True, text=True).stdout
+        assert branch not in branches
+        assert (await authed_client.get(f"/api/tasks/{task['id']}")).json()["status"] == "abandoned"
+
+    @pytest.mark.asyncio
+    async def test_discard_refuses_the_branch_checked_out_in_your_own_copy(self, authed_client, tmp_path):
+        task, repo, branch = await self._reviewable_task(authed_client, tmp_path, "rtd2")
+        resp = await authed_client.post("/api/review/discard", json={"task_id": task["id"]})
+        assert resp.status_code == 409
+        branches = subprocess.run(["git", "branch"], cwd=repo, capture_output=True, text=True).stdout
+        assert branch in branches
+        assert (await authed_client.get(f"/api/tasks/{task['id']}")).json()["status"] == "review"
+
+    @pytest.mark.asyncio
     async def test_reject_does_not_discard_changes_and_moves_task_back_to_in_progress(
         self, authed_client, monkeypatch, tmp_path,
     ):

@@ -925,3 +925,27 @@ def delete_branch_force(repo: Path, name: str, base: str) -> bool:
 
 async def delete_branch_force_async(repo: Path, name: str, base: str) -> bool:
     return await asyncio.to_thread(delete_branch_force, repo, name, base)
+
+
+def discard_branch(repo: Path, name: str) -> bool:
+    """Throw away a task's branch and the worktree it's checked out in,
+    with any uncommitted work. The "reject and delete branch" action in
+    Review. Refuses (returns False) when the branch is the one checked
+    out in the main checkout, because that's the user's own working
+    copy. True when the branch is gone afterwards. Never raises."""
+    try:
+        main = main_repo_of(repo) or repo
+        where = worktree_for_branch(main, name)
+        if where is not None:
+            if not is_linked_worktree(where):
+                return False
+            _run_git(main, ["worktree", "remove", "--force", str(where)], timeout=_BRANCH_TIMEOUT)
+        if branch_exists(main, name):
+            _run_git(main, ["branch", "-D", name], timeout=_BRANCH_TIMEOUT)
+        return not branch_exists(main, name)
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+async def discard_branch_async(repo: Path, name: str) -> bool:
+    return await asyncio.to_thread(discard_branch, repo, name)

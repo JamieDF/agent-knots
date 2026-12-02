@@ -487,6 +487,14 @@ export async function rejectReview(
   }))
 }
 
+/** Reject outright: stop the agent, delete its branch and worktree, and
+ * abandon the task. */
+export async function discardReview(
+  taskId: string, reason = '',
+): Promise<{ status: string; task_status: string; branch: string; branch_deleted: boolean }> {
+  return apiFetch('/api/review/discard', jsonInit('POST', { task_id: taskId, reason }))
+}
+
 // ── wastebin ────────────────────────────────────────────────────────────────
 
 export async function fetchWastebin(): Promise<{ entries: WastebinEntry[] }> {

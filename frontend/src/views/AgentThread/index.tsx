@@ -28,8 +28,8 @@ const RAIL_MAX_FRACTION = 0.95
 
 /** One agent, as in the design lab: a header with its state, model and
  * the controls (Take over, Stop), the transcript with a "started by"
- * line, the composer, and a side panel (Terminal / Files / Commands /
- * Browser). */
+ * line, the composer, and a side panel (Terminal / Files / Diff, with
+ * Commands and Browser behind ⋯). */
 function AgentThread() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
@@ -45,6 +45,7 @@ function AgentThread() {
   const [openDelegates, setOpenDelegates] = useState<Set<number>>(new Set())
   const [draft, setDraft] = useState('')
   const [tab, setTab] = useState<Tab>('terminal')
+  const [moreOpen, setMoreOpen] = useState(false)
   // Phones show one pane at a time: the transcript or a tool.
   const [pane, setPane] = useState<'transcript' | 'tools'>('transcript')
   const [files, setFiles] = useState<FileChange[]>([])
@@ -375,7 +376,9 @@ function AgentThread() {
               flex: 1, minHeight: 40, padding: '0 10px', borderRadius: 'var(--r-sm)', fontSize: 13, whiteSpace: 'nowrap', fontWeight: pane === 'transcript' ? 600 : 500,
               background: pane === 'transcript' ? 'var(--card)' : 'transparent', color: pane === 'transcript' ? 'var(--ink)' : 'var(--mut)',
             }}>Transcript</button>
-            {(['terminal', 'files', 'diff', 'commands', 'browser'] as Tab[]).map(t => (
+            {/* Terminal / Files / Diff up front, as in the mockup. Commands
+                and Browser sit behind ⋯ and join the row while open. */}
+            {(['terminal', 'files', 'diff', ...(tab === 'commands' || tab === 'browser' ? [tab] : [])] as Tab[]).map(t => (
               <button key={t} role="tab" aria-selected={tab === t} data-on-phone={pane === 'tools' && tab === t} onClick={() => { setTab(t); setPane('tools') }} className="thread-tool-tab" style={{
                 flex: 1, minHeight: 40, padding: '0 10px', borderRadius: 'var(--r-sm)', fontSize: 13, whiteSpace: 'nowrap',
                 textTransform: 'capitalize', fontWeight: tab === t ? 600 : 500,
@@ -383,6 +386,20 @@ function AgentThread() {
                 boxShadow: tab === t ? 'var(--shadow)' : undefined,
               }}>{t}</button>
             ))}
+            <div style={{ position: 'relative', flex: 'none' }}>
+              <button aria-label="More tools" aria-haspopup="menu" aria-expanded={moreOpen} onClick={() => setMoreOpen(o => !o)}
+                style={{ minHeight: 40, minWidth: 40, padding: '0 10px', borderRadius: 'var(--r-sm)', fontSize: 15, color: 'var(--mut)', background: moreOpen ? 'var(--card)' : 'transparent' }}>⋯</button>
+              {moreOpen && <div aria-hidden="true" onClick={() => setMoreOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 19 }} />}
+              {moreOpen && (
+                <div role="menu"
+                  style={{ position: 'fixed', zIndex: 20, marginTop: 4, minWidth: 150, background: 'var(--card)', border: 'var(--bw) solid var(--line2)', borderRadius: 'var(--r-sm)', boxShadow: 'var(--shadow)', padding: 4, transform: 'translateX(calc(-100% + 40px))' }}>
+                  {([['commands', 'Commands'], ['browser', 'Browser']] as [Tab, string][]).map(([t, label]) => (
+                    <button key={t} role="menuitem" onClick={() => { setTab(t); setPane('tools'); setMoreOpen(false) }}
+                      style={{ display: 'block', width: '100%', textAlign: 'left', minHeight: 40, padding: '0 10px', borderRadius: 'var(--r-sm)', fontSize: 13, color: 'var(--ink)', fontWeight: tab === t ? 600 : 500 }}>{label}</button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
           <div className="thread-side-body" style={{ flex: 1, minHeight: 0, position: 'relative', borderRadius: 'var(--r-sm)', overflow: 'hidden', background: 'var(--card2)' }}>
             {/* The terminal stays mounted (just hidden): its websocket

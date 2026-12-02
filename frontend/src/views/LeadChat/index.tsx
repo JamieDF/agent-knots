@@ -144,7 +144,11 @@ export default function LeadChat() {
     if (e.type === 'state_change' && TURN_MARKERS.has(e.message)) return false
     if ((e.type === 'message' || e.type === 'thinking') && !e.message?.trim()) return false
     return true
-  }), [events])
+  }).filter((e, i, all) =>
+    // Several restarts in a row with nothing said between them read as
+    // one line, not a stack of "agent-knots restarted…".
+    !(e.type === 'state_change' && i > 0 && all[i - 1].type === 'state_change' && all[i - 1].message === e.message),
+  ), [events])
   // The rail shows every agent working in this scope, not only the ones
   // this lead started, plus the lead's finished ones.
   const railAgents = useMemo(() => agents.filter(a =>

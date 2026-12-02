@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import DeskLayout from '../components/DeskLayout'
 import { Badge, Card, Dialog, Field, inputStyle } from '../components/primitives'
 import {
-  approveReview, fetchReviewDiffText, fetchReviewDiffs, fetchReviewTasks, fetchTask, mergeTask, openTaskPullRequest,
+  approveReview, discardReview, fetchReviewDiffText, fetchReviewDiffs, fetchReviewTasks, fetchTask, mergeTask, openTaskPullRequest,
   rejectReview, type ReviewDiff, type ReviewTask, type TaskDetail, type TaskFinishState,
 } from '../lib/api'
 import { shortTaskId } from '../lib/format'
@@ -67,6 +67,7 @@ function ReviewOne({ taskId, entry, pager, onDone }: { taskId: string; entry?: R
   // 'all' sends the whole task back; a file name sends back just that file.
   const [rejectTarget, setRejectTarget] = useState<'all' | string | null>(null)
   const [reason, setReason] = useState('')
+  const [discarding, setDiscarding] = useState(false)
   const [error, setError] = useState('')
   const [doneMessage, setDoneMessage] = useState('')
   const [sending, setSending] = useState(false)
@@ -143,6 +144,19 @@ function ReviewOne({ taskId, entry, pager, onDone }: { taskId: string; entry?: R
       navigate('/review')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not send it back')
+      setSending(false)
+    }
+  }
+
+  const submitDiscard = async () => {
+    setSending(true); setError('')
+    try {
+      await discardReview(taskId)
+      onDone()
+      navigate('/review')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not delete the branch')
+      setDiscarding(false)
       setSending(false)
     }
   }
@@ -256,6 +270,7 @@ function ReviewOne({ taskId, entry, pager, onDone }: { taskId: string; entry?: R
               {perFile && diffs.length > 1 ? `Approve all ${pending.length} files` : 'Approve'}
             </button>
             <button className="btn-secondary" style={{ justifyContent: 'center' }} onClick={() => { setRejectTarget('all'); setReason('') }}>Request changes</button>
+            <button className="btn-ghost" style={{ justifyContent: 'center', color: 'var(--err)' }} onClick={() => setDiscarding(true)}>Reject and delete branch</button>
           </div>
           <div style={{ marginTop: 10, fontSize: 12, color: 'var(--mut)', lineHeight: 1.5 }}>
             Approving commits the changes and moves the task to Done.
@@ -278,6 +293,19 @@ function ReviewOne({ taskId, entry, pager, onDone }: { taskId: string; entry?: R
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
           <button className="btn-secondary" onClick={() => setRejectTarget(null)}>Cancel</button>
           <button className="btn-primary" onClick={submitReject} disabled={!reason.trim() || sending}>Send back</button>
+        </div>
+      </Dialog>
+
+      <Dialog open={discarding} onClose={() => setDiscarding(false)} width={440}>
+        <div style={{ fontSize: 15, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', marginBottom: 4, color: 'var(--ink)' }}>
+          Reject and delete the branch?
+        </div>
+        <div style={{ fontSize: 12.5, color: 'var(--mut)', marginBottom: 14, lineHeight: 1.5 }}>
+          This stops the agent, deletes {branch || task.branch ? <code>{branch || task.branch}</code> : 'its branch'} and its worktree with every change on them, and marks the task abandoned. It can't be undone.
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <button className="btn-secondary" onClick={() => setDiscarding(false)}>Cancel</button>
+          <button className="btn-primary" style={{ background: 'var(--err)', borderColor: 'var(--err)' }} onClick={submitDiscard} disabled={sending}>Delete branch</button>
         </div>
       </Dialog>
     </DeskLayout>

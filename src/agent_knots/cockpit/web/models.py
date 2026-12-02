@@ -104,6 +104,11 @@ class ReviewApproveRequest(BaseModel):
     keep_open: bool = False
 
 
+class ReviewDiscardRequest(BaseModel):
+    task_id: str
+    reason: str = ""
+
+
 class ReviewRejectRequest(BaseModel):
     task_id: str
     file: str | None = None  # omitted = every file still pending for this task
