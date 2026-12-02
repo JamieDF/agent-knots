@@ -72,12 +72,10 @@ function List({ reloadSignal }: { reloadSignal?: number } = {}) {
           }}
         />
         <Seg label="Which tasks" value={scope} onChange={setScope} options={scopes} />
-        {workflows.length > 1 && (
-          <select aria-label="Workflow" value={workflow} onChange={e => setWorkflow(e.target.value)} style={linkSelect}>
-            <option value="">Workflow ▾</option>
-            {workflows.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
-          </select>
-        )}
+        <select aria-label="Workflow" value={workflow} onChange={e => setWorkflow(e.target.value)} style={linkSelect}>
+          <option value="">Workflow ▾</option>
+          {workflows.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
+        </select>
         <select aria-label="Priority" value={priority} onChange={e => setPriority(e.target.value)} style={linkSelect}>
           <option value="">Priority ▾</option>
           {PRIORITIES.map(p => <option key={p} value={p}>{p[0].toUpperCase() + p.slice(1)}</option>)}
@@ -119,6 +117,7 @@ function Row({ t, workflow, onOpen }: { t: TaskSummary; workflow: string; onOpen
           {t.tags.slice(0, 3).map(tag => <span key={tag}>#{tag}</span>)}
           <span>by {createdByLabel(t.created_by)}</span>
           {t.criteria_count > 0 && <span>{t.criteria_met_count}/{t.criteria_count} criteria</span>}
+          {t.parent && <span>part of #{shortTaskId(t.parent)}</span>}
           {t.blocked_by_deps && <span title="Waiting on an unfinished dependency">waits on another task</span>}
         </div>
       </div>

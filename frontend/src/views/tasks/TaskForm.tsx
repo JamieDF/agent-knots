@@ -9,6 +9,7 @@ import {
 } from '../../lib/api'
 import { useWorkspaceScope } from '../../lib/workspaceContext'
 import { shortTaskId } from '../../lib/format'
+import TaskHeader from './TaskHeader'
 
 /** One criterion row. `orig` is its text when the page opened (null for
  * a row you added), so edit mode can mark new / edited / removed. */
@@ -53,6 +54,8 @@ function TaskForm() {
   const [tags, setTags] = useState<string[]>([])
   const [deps, setDeps] = useState<string[]>([])
   const [steps, setSteps] = useState<string[]>([])
+  const [parent, setParent] = useState('')
+  const [dragKey, setDragKey] = useState<number | null>(null)
   const [ask, setAsk] = useState('')
   const [drafting, setDrafting] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -71,7 +74,7 @@ function TaskForm() {
         setTitle(t.title); setProject(t.project); setDescription(t.description)
         setCriteria(rowsFrom(t.acceptance_criteria)); setOutOfScope(t.out_of_scope)
         setPriority(t.priority); setReview(t.review_gate); setTags(t.tags)
-        setDeps(t.dependencies); setSteps(t.steps.map(s => s.title))
+        setDeps(t.dependencies); setSteps(t.steps.map(s => s.title)); setParent(t.parent?.id ?? '')
       })
       .catch(e => setError(e instanceof Error ? e.message : 'Could not load the task'))
       .finally(() => setLoading(false))
@@ -93,14 +96,29 @@ function TaskForm() {
     if (added) out.push(`${added} new criteri${added === 1 ? 'on' : 'a'}`)
     if (edited) out.push(`${edited} edited criteri${edited === 1 ? 'on' : 'a'}`)
     if (removed) out.push(`${removed} removed criteri${removed === 1 ? 'on' : 'a'}`)
+    const kept = criteria.filter(r => r.orig !== null && !r.removed).map(r => r.orig)
+    const origOrder = task.acceptance_criteria.filter(c => kept.includes(c))
+    if (JSON.stringify(kept) !== JSON.stringify(origOrder)) out.push('criteria order')
     if (JSON.stringify(outOfScope) !== JSON.stringify(task.out_of_scope)) out.push('out of scope')
     if (priority !== task.priority) out.push('priority')
     if (review !== task.review_gate) out.push('review')
     if (JSON.stringify(tags) !== JSON.stringify(task.tags)) out.push('tags')
     if (JSON.stringify(deps) !== JSON.stringify(task.dependencies)) out.push('dependencies')
     if (JSON.stringify(steps) !== JSON.stringify(task.steps.map(s => s.title))) out.push('steps')
+    if (parent !== (task.parent?.id ?? '')) out.push('part of')
     return out
-  }, [task, title, description, criteria, outOfScope, priority, review, tags, deps, steps])
+  }, [task, title, description, criteria, outOfScope, priority, review, tags, deps, steps, parent])
+
+  const moveCriterion = (from: number, to: number) => {
+    if (from === to) return
+    setCriteria(cs => {
+      const a = [...cs]
+      const fi = a.findIndex(c => c.key === from), ti = a.findIndex(c => c.key === to)
+      const [row] = a.splice(fi, 1)
+      a.splice(ti, 0, row)
+      return a
+    })
+  }
 
   const unmarks = criteria.filter(r => r.orig !== null && met.has(r.orig) && (r.removed || r.text.trim() !== r.orig)).length
 
@@ -131,7 +149,7 @@ function TaskForm() {
         acceptance_criteria: liveCriteria, out_of_scope: outOfScope, dependencies: deps, steps,
       }
       if (mode === 'edit' && task) {
-        await updateTask(task.id, fields)
+        await updateTask(task.id, { ...fields, parent })
         navigate(`/tasks/${task.id}`)
         return
       }
@@ -157,6 +175,7 @@ function TaskForm() {
   const workflow = workflows.find(w => wsForWorkflow && w.used_by.includes(wsForWorkflow)) ?? workflows.find(w => w.is_default)
   const depOptions = candidates.filter(c => c.id !== task?.id && !deps.includes(c.id))
   const titleFor = (tid: string) => candidates.find(c => c.id === tid)?.title || tid
+  const parentOptions = candidates.filter(c => c.id !== task?.id && (!task?.project || c.project === task.project))
 
   const titleField = (
     <>
@@ -202,7 +221,7 @@ function TaskForm() {
   )
   const criteriaField = (
     <>
-      <Labeled label="Acceptance criteria" hint="What “done” means. Agents mark these; you approve.">
+      <Labeled label="Acceptance criteria" hint={isEdit ? "Drag ⠿ to reorder. Agents mark these; you approve." : "What “done” means. Agents mark these; you approve."}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {criteria.map((r, i) => {
             const isNew = isEdit && r.orig === null
@@ -218,8 +237,16 @@ function TaskForm() {
               )
             }
             return (
-              <div key={r.key} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <div key={r.key} style={{ display: 'flex', flexDirection: 'column', gap: 4, opacity: dragKey === r.key ? 0.5 : 1 }}
+                onDragOver={e => { if (dragKey !== null) e.preventDefault() }}
+                onDrop={e => { e.preventDefault(); if (dragKey !== null) moveCriterion(dragKey, r.key); setDragKey(null) }}>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  {isEdit && (
+                    <span draggable aria-label={`Drag criterion ${i + 1}`} title="Drag to reorder"
+                      onDragStart={e => { setDragKey(r.key); e.dataTransfer.effectAllowed = 'move' }} onDragEnd={() => setDragKey(null)}
+                      style={{ cursor: 'grab', color: 'var(--mut)', fontSize: 16, padding: '0 2px', userSelect: 'none' }}>⠿</span>
+                  )}
+                  {isEdit && r.orig !== null && met.has(r.orig) && !edited && <span title="Met" style={{ color: 'var(--ok)', fontWeight: 700 }}>✓</span>}
                   <input aria-label={`Criterion ${i + 1}`} value={r.text}
                     onChange={e => setCriteria(cs => cs.map(c => c.key === r.key ? { ...c, text: e.target.value } : c))}
                     style={{ ...inputStyle, minHeight: 40, ...(isNew || edited ? changedInput : {}) }} />
@@ -313,13 +340,15 @@ function TaskForm() {
             <span style={{ flex: 1, minWidth: 200 }}><b style={{ fontFamily: 'var(--font-mono)' }}>{writer.name}</b> is working on this task. It gets your changes on its next turn, with a note saying what changed.</span>
           </div>
         )}
-        <PageHead title={`Edit: ${task.title}`} sub={`#${shortTaskId(task.id)}${task.project ? ` · ${task.project}` : ''}`} onBack={() => navigate(`/tasks/${task.id}`)} />
+        <TaskHeader task={task} workflow={workflow}
+          actions={<span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--acc)', background: 'var(--acc-soft)', padding: '4px 10px', borderRadius: 99 }}>✎ Editing</span>}
+          title={<input aria-label="Title" value={title} onChange={e => setTitle(e.target.value)}
+            style={{ ...inputStyle, fontSize: 22, fontWeight: 'var(--head-weight)' as CSSProperties['fontWeight'], fontFamily: 'var(--font-head)', minHeight: 48, ...(title.trim() !== task.title ? changedInput : {}) }} />} />
         {/* Edit in place, as in the lab: the task's content on the left,
             its details on the right. */}
         <div className="task-page" style={{ paddingBottom: 90 }}>
           <div className="task-main">
             <Card style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 18 }}>
-              {titleField}
               {criteriaField}
             </Card>
             <Card style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -338,6 +367,13 @@ function TaskForm() {
                   <div style={{ ...inputStyle, minHeight: 44, display: 'flex', alignItems: 'center', color: 'var(--ink)' }}>⇄ {workflow.name}</div>
                 </Labeled>
               )}
+              <Labeled label="Part of" hint="The bigger task this one was split from.">
+                <select aria-label="Part of" value={parent} onChange={e => setParent(e.target.value)}
+                  style={{ ...inputStyle, minHeight: 44, ...(parent !== (task.parent?.id ?? '') ? changedInput : {}) }}>
+                  <option value="">Nothing (a top-level task)</option>
+                  {parentOptions.map(c => <option key={c.id} value={c.id}>#{shortTaskId(c.id)} {c.title}</option>)}
+                </select>
+              </Labeled>
               {tagsDepsFields}
             </Card>
           </div>
@@ -355,7 +391,7 @@ function TaskForm() {
   }
 
   return (
-    <DeskLayout scale="wide">
+    <DeskLayout scale="full">
       <PageHead title="New task" sub="Usually the lead makes these from chat. This is the manual way." onBack={() => navigate('/tasks')} />
       <div className="form-with-side">
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>

@@ -44,7 +44,7 @@ function SettingsPage() {
   if (!current) return <Navigate to={`/settings/${PAGES[0].id}`} replace />
 
   return (
-    <DeskLayout scale="normal">
+    <DeskLayout scale="full">
       <div style={{ marginBottom: 16 }}>
         <h1 style={{ fontSize: 22, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', color: 'var(--ink)' }}>{current.label}</h1>
         <div style={{ fontSize: 13, color: 'var(--mut)', marginTop: 2 }}>{current.sub}</div>
@@ -70,7 +70,7 @@ function SettingsPage() {
             )
           })}
         </nav>
-        <div style={{ flex: 1, minWidth: 0, maxWidth: 800, display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
           {current.body()}
         </div>
       </div>

@@ -113,7 +113,7 @@ export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onTog
 
 /** The lab's agent message: an initial, the agent's name and the time,
  * then the text, with no bubble. */
-function AgentMessage({ name, ts, lead, children }: { name: string; ts: string; lead?: boolean; children: React.ReactNode }) {
+export function AgentMessage({ name, ts, lead, children }: { name: string; ts: string; lead?: boolean; children: React.ReactNode }) {
   return (
     <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', margin: '14px 0' }}>
       <span aria-hidden="true" style={lead ? {
@@ -320,8 +320,10 @@ function DelegateSubThread({ sessionId }: { sessionId: string }) {
 
   useEffect(() => {
     const es = subscribeToAgent(sessionId, (evt: SSEEvent) => {
-      counterRef.current += 1
-      setEvents(prev => reduceEvent(prev, evt, counterRef.current, 100))
+      // Take the id now: the updater runs later, after a burst of
+      // events may have moved the counter on, and ids must be unique.
+      const nextId = ++counterRef.current
+      setEvents(prev => reduceEvent(prev, evt, nextId, 100))
     })
     return () => es.close()
   }, [sessionId])

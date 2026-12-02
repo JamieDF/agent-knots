@@ -295,6 +295,9 @@ code {
 @media (max-width: 760px) {
   .settings-layout { flex-direction: column; gap: 14px; }
   .settings-nav { position: static; width: 100%; flex-direction: row; overflow-x: auto; padding-bottom: 4px; }
+  /* Full width, so a wide row (a segmented control) scrolls instead of
+     widening the page. */
+  .settings-layout > :last-child { align-self: stretch; }
 }
 
 /* Tasks list: a grid on wide screens, stacked rows on phones. */
@@ -336,11 +339,11 @@ code {
   box-shadow: var(--shadow-lg);
 }
 @media (max-width: 900px) {
-  .form-with-side { flex-direction: column; }
+  .form-with-side { flex-direction: column; align-items: stretch; }
   .form-side { width: 100%; }
 }
 @media (max-width: 760px) {
-  .form-2col { grid-template-columns: 1fr; }
+  .form-2col { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Task page: main column beside a details column; stacked on narrow screens. */
@@ -348,7 +351,7 @@ code {
 .task-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
 .task-side { width: 340px; flex: none; display: flex; flex-direction: column; gap: 14px; }
 @media (max-width: 1000px) {
-  .task-page { flex-direction: column; }
+  .task-page { flex-direction: column; align-items: stretch; }
   .task-side { width: 100%; }
 }
 
@@ -357,10 +360,10 @@ code {
 .stage-pipe { display: flex; gap: 8px; align-items: center; overflow-x: auto; padding-bottom: 6px; }
 .stage-arrow { color: var(--mut); flex: none; }
 .role-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 12px; }
+/* Phones keep the stages in a row you scroll sideways, so the selected
+   stage's rules stay just below them. */
 @media (max-width: 760px) {
-  .stage-pipe { flex-direction: column; align-items: stretch; overflow-x: visible; }
-  .stage-pipe > div > div { width: 100% !important; }
-  .stage-arrow { text-align: center; transform: rotate(90deg); }
+  .stage-pipe > div > button { width: 128px !important; min-height: 72px !important; }
 }
 
 /* Shared page pieces from the design lab. */
@@ -447,6 +450,7 @@ code {
   .thread-row[data-pane="tools"] .thread-side { flex: 1; }
   .thread-row[data-pane="transcript"] .thread-tool-tab[aria-selected="true"] { background: transparent !important; color: var(--mut) !important; font-weight: 500 !important; box-shadow: none !important; }
   .thread-head .btn-small { min-height: 44px; }
+  .thread-title { flex: 1 1 calc(100% - 60px) !important; }
 }
 
 /* Review: diff beside a criteria/actions card; stacked below desktop. */
@@ -457,4 +461,24 @@ code {
   .review-side { width: 100%; }
 }
 
-.provider-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 14px; align-items: start; }
+
+/* Workflow editor: the selected stage's rules, two by two; stacked below desktop. */
+.stage-rules { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 899px) { .stage-rules { grid-template-columns: minmax(0, 1fr); } }
+
+/* Settings → Workspaces: the defaults card, two columns on desktop. */
+.defaults-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; }
+@media (max-width: 759px) { .defaults-grid { grid-template-columns: minmax(0, 1fr); } }
+.lead-composer:focus-within { border-color: var(--acc) !important; }
+.lead-thread > * + * { margin-top: 6px; }
+@media (max-width: 899px) {
+  .lead-pad, .lead-thread { padding-left: 12px !important; padding-right: 12px !important; }
+}
+.provider-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 16px; border-top: var(--bw) solid var(--line); }
+.provider-row:hover { background: var(--card2); }
+.provider-health { width: 150px; flex: none; }
+.provider-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; width: 240px; flex: none; }
+@media (max-width: 760px) {
+  .provider-health { width: auto; padding-left: 48px; }
+  .provider-actions { width: auto; flex: 1 1 auto; }
+}

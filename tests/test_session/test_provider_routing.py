@@ -1,0 +1,133 @@
+"""Settings → Models: the environment's provider beside saved ones, who
+runs what (lead / spawned agents), and what happens when a provider is
+offline as an agent starts."""
+
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from agent_knots import provider as provider_module
+from agent_knots.session.manager import SessionManager
+from agent_knots.settings import AgentSettings, ProviderProfile, Settings
+from agent_knots.settings import save as save_settings
+
+ENV = {"AGENT_KNOTS_MODEL": "env/model", "AGENT_KNOTS_API_KEY": "env-key", "AGENT_KNOTS_BASE_URL": "http://env"}
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    from agent_knots.session.runtime import set_runtime_type
+    from agent_knots.storage import reset_stores
+
+    monkeypatch.setenv("AGENT_KNOTS_HOME", str(tmp_path))
+    for var in ENV:
+        monkeypatch.delenv(var, raising=False)
+    reset_stores()
+    set_runtime_type("inprocess")
+    yield tmp_path
+    reset_stores()
+
+
+@pytest.fixture
+def sessions_dir():
+    with tempfile.TemporaryDirectory() as d:
+        yield Path(d)
+
+
+def _two_profiles(**extra):
+    save_settings(Settings(
+        agent=AgentSettings(default_model="p/model", api_key="k1", base_url="http://p"),
+        providers=[
+            ProviderProfile(name="primary", model="p/model", api_key="k1", base_url="http://p"),
+            ProviderProfile(name="secondary", model="s/model", api_key="k2", base_url="http://s"),
+        ],
+        **extra,
+    ))
+
+
+class TestEnvironmentProvider:
+    def test_a_saved_default_outranks_the_environment(self, home, monkeypatch):
+        for k, v in ENV.items():
+            monkeypatch.setenv(k, v)
+        _two_profiles()
+        # No saved default picked: the environment wins, as before.
+        assert provider_module.resolve_provider().model == "env/model"
+        _two_profiles(default_provider="primary")
+        assert provider_module.resolve_provider().model == "p/model"
+        _two_profiles(default_provider="environment")
+        assert provider_module.resolve_provider().model == "env/model"
+
+    def test_environment_is_a_named_provider(self, home, monkeypatch):
+        assert provider_module.resolve_provider_profile("environment") is None
+        for k, v in ENV.items():
+            monkeypatch.setenv(k, v)
+        cfg = provider_module.resolve_provider_profile("environment")
+        assert (cfg.model, cfg.api_key, cfg.base_url) == ("env/model", "env-key", "http://env")
+
+    def test_health_lists_the_environment_beside_saved_profiles(self, home, monkeypatch):
+        from agent_knots.cockpit.web.routes.models import configured_providers
+
+        for k, v in ENV.items():
+            monkeypatch.setenv(k, v)
+        _two_profiles(default_provider="secondary")
+        names = [(p["name"], p["is_default"]) for p in configured_providers()]
+        assert names == [("secondary", True), ("primary", False), ("environment", False)]
+
+
+class TestWhoRunsWhat:
+    @pytest.mark.asyncio
+    async def test_lead_and_agents_each_use_their_routed_provider(self, home, sessions_dir):
+        _two_profiles(default_provider="primary", lead_provider="secondary", agent_provider="primary")
+        mgr = SessionManager(sessions_dir)
+        lead = await mgr.start(role="lead", runtime_override="inprocess")
+        agent = await mgr.start(runtime_override="inprocess")
+        assert (lead.model, lead.provider_name) == ("s/model", "secondary")
+        assert (agent.model, agent.provider_name) == ("p/model", "primary")
+        await mgr.stop(lead.id)
+        await mgr.stop(agent.id)
+
+    @pytest.mark.asyncio
+    async def test_a_workspace_provider_outranks_the_agents_routing(self, home, sessions_dir):
+        from agent_knots.project.models import Project
+        from agent_knots.storage import project_store
+
+        _two_profiles(default_provider="primary", agent_provider="primary")
+        project_store().create(Project(id="ws1", name="WS", provider="secondary"))
+        assert SessionManager._routed_provider_name("", "ws1") == "secondary"
+        assert SessionManager._resolve_provider_for_session("", "ws1")[0] == "s/model"
+
+
+class TestOfflinePolicy:
+    def _health(self, monkeypatch, states):
+        from agent_knots.cockpit.web.routes import models
+
+        async def fake(force=False):
+            return [{"name": n, "state": st} for n, st in states.items()]
+        monkeypatch.setattr(models, "check_models", fake)
+
+    @pytest.mark.asyncio
+    async def test_try_starts_anyway(self, home, sessions_dir, monkeypatch):
+        _two_profiles(default_provider="primary")
+        self._health(monkeypatch, {"primary": "offline", "secondary": "online"})
+        mgr = SessionManager(sessions_dir)
+        s = await mgr.start(runtime_override="inprocess")
+        assert s.provider_name == "primary"
+        await mgr.stop(s.id)
+
+    @pytest.mark.asyncio
+    async def test_fallback_starts_on_one_that_is_online(self, home, sessions_dir, monkeypatch):
+        _two_profiles(default_provider="primary", offline_policy="fallback")
+        self._health(monkeypatch, {"primary": "offline", "secondary": "online"})
+        mgr = SessionManager(sessions_dir)
+        s = await mgr.start(runtime_override="inprocess")
+        assert (s.provider_name, s.model) == ("secondary", "s/model")
+        await mgr.stop(s.id)
+
+    @pytest.mark.asyncio
+    async def test_stop_refuses_to_start(self, home, sessions_dir, monkeypatch):
+        _two_profiles(default_provider="primary", offline_policy="stop")
+        self._health(monkeypatch, {"primary": "offline", "secondary": "online"})
+        mgr = SessionManager(sessions_dir)
+        with pytest.raises(RuntimeError, match="primary provider is offline"):
+            await mgr.start(runtime_override="inprocess")

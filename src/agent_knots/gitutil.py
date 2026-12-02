@@ -100,6 +100,54 @@ def _git_diff_for_file(repo: Path, path: str) -> str:
     return diff
 
 
+def review_base(repo: Path, base: str) -> str | None:
+    """The commit a task branch's work is measured from: the merge-base
+    of `base` and what's checked out in `repo`. None when there is no
+    such base (the base branch doesn't exist here, e.g. a repo whose
+    trunk is called something else), in which case review falls back to
+    uncommitted changes alone, as it always did."""
+    if not base:
+        return None
+    result = _run_git(repo, ["merge-base", base, "HEAD"])
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip() or None
+
+
+def _git_review_stat(repo: Path, base_commit: str | None) -> list[dict]:
+    """Every file a task branch changed: what it committed since
+    `base_commit` plus anything still uncommitted (untracked files
+    included), each with added/deleted line counts and `committed`: True
+    when the file has no uncommitted changes left, i.e. it is already
+    on the branch and approving it commits nothing.
+
+    Without a base this is exactly _git_diff_stat, all uncommitted.
+    Reviewing only uncommitted changes hid an agent's work whenever it
+    committed as it went, which left Review empty with nothing to read.
+    """
+    pending = _git_diff_stat(repo)
+    uncommitted = {f["path"] for f in pending}
+    if not base_commit:
+        return [{**f, "committed": False} for f in pending]
+    # Working tree against the base: committed and uncommitted tracked
+    # changes in one diff, so a file edited in both counts once.
+    items = _parse_numstat(_run_git(repo, ["diff", "--numstat", base_commit]).stdout)
+    seen = {f["path"] for f in items}
+    items += [f for f in pending if f["path"] not in seen]  # untracked files
+    return [{**f, "committed": f["path"] not in uncommitted} for f in items]
+
+
+def _git_review_diff_for_file(repo: Path, base_commit: str | None, path: str) -> str:
+    """One file's diff for review: everything the branch changed in it
+    since `base_commit`, uncommitted edits included. Falls back to the
+    uncommitted-only diff without a base, and for untracked files."""
+    if base_commit:
+        diff = _run_git(repo, ["diff", base_commit, "--", path]).stdout
+        if diff.strip():
+            return diff
+    return _git_diff_for_file(repo, path)
+
+
 def _github_url_from_remote(remote_url: str) -> str | None:
     """Best-effort parse of a git remote URL into a browsable
     https://github.com/owner/repo link, covering the SSH, ssh://, and
@@ -877,3 +925,27 @@ def delete_branch_force(repo: Path, name: str, base: str) -> bool:
 
 async def delete_branch_force_async(repo: Path, name: str, base: str) -> bool:
     return await asyncio.to_thread(delete_branch_force, repo, name, base)
+
+
+def discard_branch(repo: Path, name: str) -> bool:
+    """Throw away a task's branch and the worktree it's checked out in,
+    with any uncommitted work. The "reject and delete branch" action in
+    Review. Refuses (returns False) when the branch is the one checked
+    out in the main checkout, because that's the user's own working
+    copy. True when the branch is gone afterwards. Never raises."""
+    try:
+        main = main_repo_of(repo) or repo
+        where = worktree_for_branch(main, name)
+        if where is not None:
+            if not is_linked_worktree(where):
+                return False
+            _run_git(main, ["worktree", "remove", "--force", str(where)], timeout=_BRANCH_TIMEOUT)
+        if branch_exists(main, name):
+            _run_git(main, ["branch", "-D", name], timeout=_BRANCH_TIMEOUT)
+        return not branch_exists(main, name)
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+async def discard_branch_async(repo: Path, name: str) -> bool:
+    return await asyncio.to_thread(discard_branch, repo, name)

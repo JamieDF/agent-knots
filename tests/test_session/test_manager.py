@@ -713,6 +713,30 @@ class TestSessionManagerStart:
         await mgr.stop(session.id)
 
     @pytest.mark.asyncio
+    async def test_start_with_a_named_provider_uses_that_profile(self, sessions_dir, agent_knots_home):
+        """A plan can pick the provider per task; start(provider=...) runs
+        the session on that profile and records its name."""
+        from agent_knots.settings import AgentSettings, ProviderProfile, Settings
+        from agent_knots.settings import save as save_settings
+        save_settings(Settings(
+            agent=AgentSettings(api_key="global-key"),
+            providers=[
+                ProviderProfile(name="primary", model="p/model", api_key="k1", base_url="http://p"),
+                ProviderProfile(name="secondary", model="s/model", api_key="k2", base_url="http://s"),
+            ],
+            default_provider="primary",
+        ))
+        mgr = SessionManager(sessions_dir)
+        picked = await mgr.start(provider="secondary", runtime_override="inprocess")
+        assert picked.model == "s/model" and picked.provider_name == "secondary"
+        default = await mgr.start(runtime_override="inprocess")
+        assert default.provider_name == "primary"
+        with pytest.raises(RuntimeError, match="No provider named"):
+            await mgr.start(provider="nope", runtime_override="inprocess")
+        await mgr.stop(picked.id)
+        await mgr.stop(default.id)
+
+    @pytest.mark.asyncio
     async def test_spawn_agent_reaches_the_agent(self, sessions_dir, agent_knots_home):
         """Regression test: make_delegate_tool() used to be appended to the
         tool list *after* Agent(...) was already constructed, so the tool
