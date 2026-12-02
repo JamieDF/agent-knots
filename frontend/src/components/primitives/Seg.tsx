@@ -13,7 +13,10 @@ function Seg<T extends string>({ options, value, onChange, label }: {
         const on = o.value === value
         return (
           <button key={o.value} role="radio" aria-checked={on} onClick={() => onChange(o.value)} style={{
-            minHeight: 44, minWidth: 44, padding: '0 12px', borderRadius: 'var(--r-sm)', whiteSpace: 'nowrap',
+            // flex none: without it the buttons shrink below their labels on a
+            // narrow screen and the labels run into each other, instead of
+            // the row scrolling sideways.
+            flex: 'none', minHeight: 44, minWidth: 44, padding: '0 12px', borderRadius: 'var(--r-sm)', whiteSpace: 'nowrap',
             fontSize: 13, fontWeight: on ? 600 : 500,
             background: on ? 'var(--card2)' : 'transparent', color: on ? 'var(--ink)' : 'var(--mut)',
             boxShadow: on ? 'var(--shadow)' : undefined,
