@@ -1015,7 +1015,7 @@ class TestWorkspaceAPI:
             # "" on both = inherit the global finish defaults.
             "finish_action": "", "finish_when": "",
             "runtime": "", "provider": "", "tags": [], "auto_assign": False, "max_concurrent": 2,
-            "workflow": "", "archived": False,
+            "workflow": "", "default_branch": "main", "archived": False,
             "created_at": resp.json()["created_at"],
         }
 
@@ -2684,6 +2684,36 @@ class TestProvidersAndIntegrationsAPI:
         assert data["agent"]["default_model"] == "minimax-m2.7"
         assert data["default_provider"] == "minimax"
         assert data["providers"][0]["is_default"] is True
+
+    @pytest.mark.asyncio
+    async def test_the_environment_provider_is_listed_copied_and_made_default(self, authed_client, monkeypatch):
+        monkeypatch.setenv("AGENT_KNOTS_MODEL", "env-model")
+        monkeypatch.setenv("AGENT_KNOTS_API_KEY", "sk-env-secret")
+        await authed_client.post("/api/settings/providers", json={"name": "minimax", "model": "m", "api_key": "k"})
+        await authed_client.post("/api/settings/providers/minimax/default")
+        listed = (await authed_client.get("/api/settings")).json()["providers"]
+        env = next(p for p in listed if p["name"] == "environment")
+        assert env["from_env"] and env["model"] == "env-model" and not env["is_default"]
+
+        copied = await authed_client.post("/api/settings/providers/environment/copy", json={"name": "local"})
+        assert copied.status_code == 200 and "sk-env-secret" not in copied.text
+        assert any(p["name"] == "local" and p["key_set"] for p in copied.json()["providers"])
+
+        assert (await authed_client.post("/api/settings/providers/environment/default")).status_code == 200
+        listed = (await authed_client.get("/api/settings")).json()["providers"]
+        assert next(p for p in listed if p["name"] == "environment")["is_default"]
+
+    @pytest.mark.asyncio
+    async def test_routing_saves_and_checks_names(self, authed_client):
+        await authed_client.post("/api/settings/providers", json={"name": "minimax", "api_key": "k"})
+        ok = await authed_client.put("/api/settings/routing", json={"lead": "minimax", "offline": "fallback"})
+        assert ok.json()["routing"] == {"lead": "minimax", "agents": "", "offline": "fallback"}
+        assert (await authed_client.get("/api/settings")).json()["routing"]["lead"] == "minimax"
+        assert (await authed_client.put("/api/settings/routing", json={"agents": "nope"})).status_code == 400
+        assert (await authed_client.put("/api/settings/routing", json={"offline": "maybe"})).status_code == 400
+        # Removing the provider sends what was routed to it back to the default.
+        await authed_client.delete("/api/settings/providers/minimax")
+        assert (await authed_client.get("/api/settings")).json()["routing"]["lead"] == ""
 
     @pytest.mark.asyncio
     async def test_delete_unknown_provider_404s(self, authed_client):

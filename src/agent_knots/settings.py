@@ -118,6 +118,18 @@ class Settings:
     finish_action: str = "merge"
     finish_when: str = "manual"
     appearance: AppearanceSettings = field(default_factory=AppearanceSettings)
+    # Who runs what (Settings → Models). Provider names; "" = the default.
+    # A workflow role or a workspace's provider still outranks these.
+    lead_provider: str = ""
+    agent_provider: str = ""
+    # When the provider an agent is about to start on is offline.
+    offline_policy: str = "try"
+
+
+# "try": start it anyway (requests fail until it's back). "fallback":
+# start it on another provider that's online. "stop": don't start it,
+# and say why.
+OFFLINE_POLICIES = ("try", "fallback", "stop")
 
 
 def load() -> Settings:
@@ -167,6 +179,9 @@ def load() -> Settings:
         finish_action=data.get("finish_action", "merge"),
         finish_when=data.get("finish_when", "manual"),
         appearance=_appearance_from(data.get("appearance")),
+        lead_provider=str(data.get("lead_provider") or ""),
+        agent_provider=str(data.get("agent_provider") or ""),
+        offline_policy=data.get("offline_policy") if data.get("offline_policy") in OFFLINE_POLICIES else "try",
     )
 
 
@@ -183,6 +198,9 @@ def save(settings: Settings) -> None:
         "finish_action": settings.finish_action,
         "finish_when": settings.finish_when,
         "appearance": asdict(settings.appearance),
+        "lead_provider": settings.lead_provider,
+        "agent_provider": settings.agent_provider,
+        "offline_policy": settings.offline_policy,
     }
     set_blob(KEY_SETTINGS, data)
 

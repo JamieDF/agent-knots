@@ -39,13 +39,21 @@ def _model_label(model: str) -> str:
 
 
 def configured_providers() -> list[dict]:
-    """Saved provider profiles, default first. With none saved, the one
-    provider resolved from settings and the environment, as "primary"."""
+    """Saved provider profiles plus the environment's ("environment"),
+    default first. With none saved, the one provider resolved from
+    settings and the environment, as "primary"."""
     s = settings.load()
     if s.providers:
+        names = {p.name for p in s.providers}
         out = [{"name": p.name, "model": p.model or s.agent.default_model,
                 "base_url": p.base_url or None, "api_key": p.api_key,
                 "is_default": p.name == s.default_provider} for p in s.providers]
+        # The environment's config, beside the saved ones. It's the
+        # default unless a saved one was picked.
+        env = provider_module.env_provider()
+        if env is not None and env.is_configured:
+            out.append({"name": provider_module.ENV_PROVIDER, "model": env.model, "base_url": env.base_url,
+                        "api_key": env.api_key, "is_default": s.default_provider not in names})
         out.sort(key=lambda p: not p["is_default"])
         return out
     p = provider_module.resolve_provider()

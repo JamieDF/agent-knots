@@ -295,6 +295,9 @@ code {
 @media (max-width: 760px) {
   .settings-layout { flex-direction: column; gap: 14px; }
   .settings-nav { position: static; width: 100%; flex-direction: row; overflow-x: auto; padding-bottom: 4px; }
+  /* Full width, so a wide row (a segmented control) scrolls instead of
+     widening the page. */
+  .settings-layout > :last-child { align-self: stretch; }
 }
 
 /* Tasks list: a grid on wide screens, stacked rows on phones. */
@@ -463,3 +466,7 @@ code {
 /* Workflow editor: the selected stage's rules, two by two; stacked below desktop. */
 .stage-rules { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 899px) { .stage-rules { grid-template-columns: minmax(0, 1fr); } }
+
+/* Settings → Workspaces: the defaults card, two columns on desktop. */
+.defaults-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; }
+@media (max-width: 759px) { .defaults-grid { grid-template-columns: minmax(0, 1fr); } }

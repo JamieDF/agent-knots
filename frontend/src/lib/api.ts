@@ -52,7 +52,12 @@ export interface AgentInfo {
 
 export interface ProviderInfo {
   name: string; model: string; base_url: string; key_set: boolean; is_default: boolean
+  /** The environment variables' config, listed beside saved providers. */
+  from_env?: boolean
 }
+
+/** Who runs what. Provider names; "" = the default. */
+export interface Routing { lead: string; agents: string; offline: 'try' | 'fallback' | 'stop' }
 
 export interface IntegrationsInfo {
   phone_push: boolean
@@ -63,6 +68,7 @@ export interface SettingsResponse {
   agent: { default_model: string; api_key: string; base_url: string; default_mode: string }
   providers: ProviderInfo[]
   default_provider: string
+  routing?: Routing
   integrations: IntegrationsInfo
   wastebin: { retention_days: number }
   // `root` is the configured override, "" when unset; `resolved_root`
@@ -298,6 +304,7 @@ export interface Workspace {
   finish_action: string; finish_when: string
   auto_assign: boolean; max_concurrent: number; archived: boolean
   created_at: number
+  default_branch?: string
 }
 
 export async function fetchWorkspaces(includeArchived = false): Promise<{ workspaces: Workspace[] }> {
@@ -511,8 +518,16 @@ export async function fetchProviderModels(name: string): Promise<{ models: Provi
   return apiFetch(`/api/settings/providers/${encodeURIComponent(name)}/models`)
 }
 
-export async function updateProviderModel(name: string, model: string): Promise<void> {
-  await apiFetch(`/api/settings/providers/${encodeURIComponent(name)}`, jsonInit('PATCH', { model }))
+export async function updateProvider(name: string, data: { model?: string; base_url?: string; api_key?: string }): Promise<void> {
+  await apiFetch(`/api/settings/providers/${encodeURIComponent(name)}`, jsonInit('PATCH', data))
+}
+
+export async function copyEnvProvider(name: string): Promise<{ providers: ProviderInfo[] }> {
+  return apiFetch('/api/settings/providers/environment/copy', jsonInit('POST', { name }))
+}
+
+export async function saveRouting(data: Partial<Routing>): Promise<{ routing: Routing }> {
+  return apiFetch('/api/settings/routing', jsonInit('PUT', data))
 }
 
 export async function saveIntegrations(data: { phone_push?: boolean }): Promise<void> {
