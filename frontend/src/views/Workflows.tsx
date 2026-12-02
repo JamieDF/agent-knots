@@ -66,7 +66,7 @@ function WorkflowList() {
     w.used_by.includes(p) || (w.is_default && !workflows?.some(o => o.used_by.includes(p)))).length
 
   return (
-    <DeskLayout scale="wide">
+    <DeskLayout scale="full">
       <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', marginBottom: 16, flexWrap: 'wrap' }}>
         <div style={{ flex: 1, minWidth: 240 }}>
           <h1 style={headStyle(22)}>Workflows</h1>
@@ -201,7 +201,7 @@ function WorkflowEditor({ id }: { id: string }) {
   const byHand = roles.filter(r => r.trigger === 'manual')
 
   return (
-    <DeskLayout scale="wide">
+    <DeskLayout scale="full">
       <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', marginBottom: 16, flexWrap: 'wrap' }}>
         <button onClick={() => navigate('/workflows')} className="btn-ghost" aria-label="Back to workflows" style={{ minHeight: 44 }}>← <span className="hide-phone">Workflows</span></button>
         <div style={{ flex: '1 1 280px', minWidth: 0 }}>
@@ -242,6 +242,8 @@ function WorkflowEditor({ id }: { id: string }) {
                       borderRadius: 'var(--r-sm)', minHeight: 88,
                       background: on ? 'var(--acc-soft)' : st.enabled ? 'var(--card2)' : 'var(--card)',
                       border: on ? 'calc(var(--bw) + 1px) solid var(--acc)' : `var(--bw) ${st.enabled ? 'solid' : 'dashed'} var(--line2)`,
+                      // The stage's board colour along the top, as on the list.
+                      boxShadow: st.enabled ? `inset 0 3px 0 ${STAGE_TINT[st.key]?.[1] ?? 'var(--line2)'}` : undefined,
                     }}>
                     <span style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
                       <span style={{ flex: 1, minWidth: 0, fontWeight: 700, fontSize: 14, color: st.enabled ? 'var(--ink)' : 'var(--mut)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{st.label}</span>

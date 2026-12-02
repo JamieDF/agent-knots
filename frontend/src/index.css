@@ -339,11 +339,11 @@ code {
   box-shadow: var(--shadow-lg);
 }
 @media (max-width: 900px) {
-  .form-with-side { flex-direction: column; }
+  .form-with-side { flex-direction: column; align-items: stretch; }
   .form-side { width: 100%; }
 }
 @media (max-width: 760px) {
-  .form-2col { grid-template-columns: 1fr; }
+  .form-2col { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Task page: main column beside a details column; stacked on narrow screens. */
@@ -351,7 +351,7 @@ code {
 .task-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
 .task-side { width: 340px; flex: none; display: flex; flex-direction: column; gap: 14px; }
 @media (max-width: 1000px) {
-  .task-page { flex-direction: column; }
+  .task-page { flex-direction: column; align-items: stretch; }
   .task-side { width: 100%; }
 }
 
@@ -461,7 +461,6 @@ code {
   .review-side { width: 100%; }
 }
 
-.provider-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 14px; align-items: start; }
 
 /* Workflow editor: the selected stage's rules, two by two; stacked below desktop. */
 .stage-rules { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
@@ -470,3 +469,16 @@ code {
 /* Settings → Workspaces: the defaults card, two columns on desktop. */
 .defaults-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; }
 @media (max-width: 759px) { .defaults-grid { grid-template-columns: minmax(0, 1fr); } }
+.lead-composer:focus-within { border-color: var(--acc) !important; }
+.lead-thread > * + * { margin-top: 6px; }
+@media (max-width: 899px) {
+  .lead-pad, .lead-thread { padding-left: 12px !important; padding-right: 12px !important; }
+}
+.provider-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 16px; border-top: var(--bw) solid var(--line); }
+.provider-row:hover { background: var(--card2); }
+.provider-health { width: 150px; flex: none; }
+.provider-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; width: 240px; flex: none; }
+@media (max-width: 760px) {
+  .provider-health { width: auto; padding-left: 48px; }
+  .provider-actions { width: auto; flex: 1 1 auto; }
+}

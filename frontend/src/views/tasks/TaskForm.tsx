@@ -391,7 +391,7 @@ function TaskForm() {
   }
 
   return (
-    <DeskLayout scale="wide">
+    <DeskLayout scale="full">
       <PageHead title="New task" sub="Usually the lead makes these from chat. This is the manual way." onBack={() => navigate('/tasks')} />
       <div className="form-with-side">
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>

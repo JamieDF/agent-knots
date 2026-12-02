@@ -11,7 +11,7 @@ import Markdown from '../../components/Markdown'
 import { Badge, type Tone } from '../../components/primitives'
 import SetupWizard from '../../components/SetupWizard'
 import ConfirmDialog from '../../components/ConfirmDialog'
-import { EventRow } from '../AgentThread/EventRow'
+import { AgentMessage, EventRow } from '../AgentThread/EventRow'
 import { PlanCard } from './PlanCard'
 import { ProviderChip } from '../../components/ProviderChip'
 import { reduceEvent, type EventItem } from '../AgentThread/types'
@@ -201,14 +201,13 @@ export default function LeadChat() {
   }
 
   return (
-    <div style={{
-      display: 'flex', flex: 1, minHeight: 0, margin: '0 10px 10px',
-      background: 'var(--card)', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r)',
-      boxShadow: 'var(--shadow)', overflow: 'hidden',
-    }}>
+    // As in the mockup: the conversation sits on the page background,
+    // with the plan cards and the composer raised on it, and the agents
+    // rail as a white column on the right.
+    <div style={{ display: 'flex', flex: 1, minHeight: 0, overflow: 'hidden' }}>
       <section aria-label="Lead conversation" style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
         {/* Header */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 16px', borderBottom: 'var(--bw) solid var(--line)', flexShrink: 0, flexWrap: 'wrap' }}>
+        <div className="lead-pad" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 24px', borderBottom: 'var(--bw) solid var(--line)', flexShrink: 0, flexWrap: 'wrap' }}>
           <LeadMark />
           <div style={{ minWidth: 0 }}>
             <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--ink)' }}>Lead</div>
@@ -232,7 +231,7 @@ export default function LeadChat() {
 
         {/* Thread */}
         <div style={{ flex: 1, overflowY: 'auto' }}>
-          <div style={{ maxWidth: 780, margin: '0 auto', padding: '16px 20px 24px' }}>
+          <div className="lead-thread" style={{ maxWidth: 780, margin: '0 auto', padding: '18px 24px 24px' }}>
             {phase === 'loading' && <div style={muted}>Opening the lead…</div>}
             {phase === 'error' && (
               <div role="alert" style={{ ...muted, color: 'var(--err)' }}>
@@ -256,7 +255,12 @@ export default function LeadChat() {
             )}
             {visible.map(evt => {
               if (evt.type === 'blocker' && evt.data?.kind === 'plan' && lead) {
-                return <PlanCard key={evt.id} plan={evt.data.plan as Plan} leadId={lead.id} active={evt.id === activePlanId} providers={providers} />
+                const d = new Date(evt.timestamp * 1000), at = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+                return (
+                  <AgentMessage key={evt.id} name="Lead" ts={at} lead>
+                    <PlanCard plan={evt.data.plan as Plan} leadId={lead.id} active={evt.id === activePlanId} providers={providers} />
+                  </AgentMessage>
+                )
               }
               const source = evt.type === 'user' ? (evt.data?.source as string | undefined) : undefined
               if (source && source !== 'user') return <AgentReport key={evt.id} evt={evt} indent={wide} />
@@ -286,8 +290,8 @@ export default function LeadChat() {
         </div>
 
         {/* Composer */}
-        <div style={{ borderTop: 'var(--bw) solid var(--line)', padding: '10px 16px 12px', flexShrink: 0 }}>
-          <div style={{ maxWidth: 780, margin: '0 auto', display: 'flex', gap: 8, alignItems: 'flex-end' }}>
+        <div className="lead-pad" style={{ padding: '10px 24px 14px', flexShrink: 0 }}>
+          <div className="lead-composer" style={{ maxWidth: 780, margin: '0 auto', display: 'flex', gap: 8, alignItems: 'flex-end', padding: 6, background: 'var(--card)', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r)', boxShadow: 'var(--shadow)' }}>
             <label htmlFor="lead-composer" style={srOnly}>Message the lead</label>
             <textarea
               id="lead-composer"
@@ -299,8 +303,8 @@ export default function LeadChat() {
               placeholder={activePlanId ? 'Reply, or tell the lead what to change in the plan…' : workspace ? 'Ask, or describe a change…' : 'Ask about any workspace…'}
               rows={Math.min(6, Math.max(1, draft.split('\n').length))}
               style={{
-                flex: 1, resize: 'none', minHeight: 44, padding: '11px 12px', borderRadius: 'var(--r)',
-                border: 'var(--bw) solid var(--line2)', background: 'var(--card2)', color: 'var(--ink)',
+                flex: 1, resize: 'none', minHeight: 44, padding: '11px 10px', borderRadius: 'var(--r-sm)',
+                border: 'none', outline: 'none', background: 'transparent', color: 'var(--ink)',
                 fontSize: 14, fontFamily: 'inherit', lineHeight: 1.45,
               }}
             />
@@ -308,14 +312,14 @@ export default function LeadChat() {
               onClick={() => send()}
               disabled={!draft.trim() || phase !== 'ready'}
               style={{
-                minHeight: 44, padding: '0 18px', borderRadius: 'var(--r)', fontWeight: 600, fontSize: 14,
+                minHeight: 44, padding: '0 18px', borderRadius: 'var(--r-sm)', fontWeight: 600, fontSize: 14,
                 background: 'var(--acc)', color: 'var(--acc-ink)', opacity: draft.trim() ? 1 : 0.55,
               }}
             >
               {lead?.running ? 'Queue' : 'Send'}
             </button>
           </div>
-          <div style={{ maxWidth: 780, margin: '6px auto 0', fontSize: 11, color: 'var(--mut)' }}>
+          <div style={{ maxWidth: 780, margin: '8px auto 0', fontSize: 11, color: 'var(--mut)' }}>
             <span style={{ fontFamily: 'var(--font-mono)' }}>lead · {lead?.provider || 'primary'} · {lead?.model.split('/').pop() ?? '…'} · workspace {scopeLabel}</span>
             <span> · Enter to send, Shift+Enter for a new line</span>
           </div>

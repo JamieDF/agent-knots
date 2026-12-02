@@ -49,7 +49,7 @@ export function PlanCard({ plan, leadId, active, providers }: {
 
   return (
     <div role="group" aria-label="Plan awaiting approval"
-      style={{ margin: '10px 0', border: `var(--bw) solid ${live ? 'var(--line2)' : 'var(--line)'}`, borderRadius: 'var(--r)', background: 'var(--card)', boxShadow: live ? 'var(--shadow)' : undefined, padding: '14px 16px' }}>
+      style={{ margin: '4px 0', border: `var(--bw) solid ${live ? 'var(--line2)' : 'var(--line)'}`, borderRadius: 'var(--r)', background: 'var(--card)', boxShadow: live ? 'var(--shadow)' : undefined, padding: '14px 16px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <span className="section-label" style={{ flex: 1 }}>Plan</span>
         {live

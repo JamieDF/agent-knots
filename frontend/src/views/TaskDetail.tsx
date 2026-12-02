@@ -168,7 +168,7 @@ function TaskDetail() {
   }
 
   return (
-    <DeskLayout scale="wide">
+    <DeskLayout scale="full">
       <TaskHeader task={task} workflow={workflow} actions={<>
         <button onClick={() => navigate(`/tasks/${task.id}/edit`)} className="btn-secondary" style={headBtn}>✎ Edit</button>
         {activeWriter && st ? (

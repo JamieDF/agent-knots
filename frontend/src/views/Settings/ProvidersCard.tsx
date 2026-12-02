@@ -42,38 +42,36 @@ export function ProvidersCard() {
 
   return (
     <>
-      <div className="provider-grid">
-        {fromEnv.map(m => (
-          <Card key={m.name} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontWeight: 600, fontSize: 15, color: 'var(--ink)', flex: 1 }}>{m.name}</span>
-              <HealthBadge h={m} />
+      <Card style={{ padding: 0, overflow: 'hidden' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '14px 16px', flexWrap: 'wrap' }}>
+          <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+            <div style={{ fontWeight: 600, fontSize: 16, color: 'var(--ink)', fontFamily: 'var(--font-head)' }}>
+              Providers <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--mut)' }}>· {providers.length || fromEnv.length}</span>
             </div>
-            <Mono>{m.host}</Mono>
-            <Mono>{m.model}</Mono>
-            <div style={{ fontSize: 12.5, color: 'var(--mut)', marginTop: 4 }}>Set by environment variables. Add a provider here to manage it in the app.</div>
-            <div><button className="btn-ghost btn-small" onClick={() => check(true)} disabled={testing}>{testing ? 'Testing…' : 'Test'}</button></div>
-          </Card>
-        ))}
-        {providers.map(p => (
-          <ProviderCard
-            key={p.name}
-            provider={p}
-            health={health.find(h => h.name === p.name)}
-            testing={testing}
-            onTest={() => check(true)}
-            onEdit={() => setEditing(p)}
-            onSetDefault={() => handleSetDefault(p.name)}
-          />
-        ))}
-        <Card style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <span style={{ fontWeight: 600, fontSize: 15, color: 'var(--ink)' }}>Add a provider</span>
-          <span style={{ fontSize: 13, color: 'var(--mut)', lineHeight: 1.5 }}>
-            Anything that speaks the OpenAI API: llama.cpp, vLLM, LM Studio, Ollama, OpenRouter… Add as many as you like.
-          </span>
-          <div><button className="btn-secondary btn-small" onClick={() => setShowAdd(true)}>+ Add provider</button></div>
-        </Card>
-      </div>
+            <div style={{ fontSize: 13, color: 'var(--mut)', marginTop: 2 }}>
+              Anything that speaks the OpenAI API: llama.cpp, vLLM, LM Studio, Ollama, OpenRouter… Add as many as you like.
+            </div>
+          </div>
+          <button className="btn-ghost btn-small" onClick={() => check(true)} disabled={testing} style={{ color: 'var(--acc)' }}>{testing ? 'Testing…' : 'Test all'}</button>
+          <button className="btn-primary btn-small" onClick={() => setShowAdd(true)}>＋ Add provider</button>
+        </div>
+        <div role="list" aria-label="Providers">
+          {fromEnv.map(m => (
+            <ProviderRow key={m.name} name={m.name} model={m.model} url={m.host} isDefault health={m}
+              note="Set by environment variables. Add a provider to manage it here." />
+          ))}
+          {providers.map(p => {
+            const h = health.find(x => x.name === p.name)
+            return (
+              <ProviderRow key={p.name} name={p.name} model={p.model} url={p.base_url || 'https://api.openai.com/v1'} isDefault={p.is_default} health={h}
+                note={p.from_env ? 'From environment variables' : !p.key_set ? 'No API key set' : undefined} warn={!p.from_env && !p.key_set}>
+                {!p.is_default && <button className="btn-ghost btn-small" onClick={() => handleSetDefault(p.name)} style={{ color: 'var(--acc)' }}>Make default</button>}
+                <button className="btn-secondary btn-small" onClick={() => setEditing(p)} style={{ minWidth: 110, justifyContent: 'center' }}>{p.from_env ? 'Copy to edit' : 'Edit'}</button>
+              </ProviderRow>
+            )
+          })}
+        </div>
+      </Card>
 
       {providers.length > 0 && (
         <RoutingCard providers={providers} routing={routing} onChange={r => setRouting(r)} />
@@ -94,35 +92,36 @@ function HealthBadge({ h }: { h?: ModelHealth }) {
   return h.state === 'online' ? <Badge tone="ok">● online</Badge> : <Badge tone={h.state === 'offline' ? 'err' : 'warn'}>✕ {h.state}</Badge>
 }
 
-function Mono({ children }: { children: React.ReactNode }) {
-  return <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--mut)', overflowWrap: 'anywhere' }}>{children}</span>
-}
-
-/** One provider: where it is, its model, whether it answers, and Edit /
- * Test / Set default. The environment's provider can't be edited here
- * (it comes from environment variables); Edit offers to copy it into
- * the app instead. */
-function ProviderCard({ provider: p, health, testing, onTest, onEdit, onSetDefault }: {
-  provider: ProviderInfo; health?: ModelHealth; testing: boolean
-  onTest: () => void; onEdit: () => void; onSetDefault: () => void
+/** One provider in the list: a coloured mark (green for the default),
+ * its name and model, where it lives, whether it answers, and its
+ * actions on the right. */
+function ProviderRow({ name, model, url, isDefault, health, note, warn, children }: {
+  name: string; model: string; url: string; isDefault: boolean; health?: ModelHealth
+  note?: string; warn?: boolean; children?: React.ReactNode
 }) {
+  const tone = isDefault ? 'var(--ok)' : 'var(--acc)'
   return (
-    <Card style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span style={{ fontWeight: 600, fontSize: 15, color: 'var(--ink)', flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{p.name}</span>
-        {p.is_default && <Badge tone="acc">default</Badge>}
+    <div role="listitem" className="provider-row">
+      <span aria-hidden="true" style={{
+        width: 36, height: 36, flex: 'none', borderRadius: 'var(--r-sm)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+        background: isDefault ? 'var(--ok-soft)' : 'var(--acc-soft)', color: tone, fontSize: 15,
+      }}>◆</span>
+      <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span style={{ fontWeight: 600, fontSize: 14.5, color: 'var(--ink)', overflowWrap: 'anywhere' }}>{name}</span>
+          {isDefault && <Badge tone="ok">default</Badge>}
+        </div>
+        <div style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--ink2)', marginTop: 2, overflowWrap: 'anywhere' }}>{model}</div>
+        <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--mut)', overflowWrap: 'anywhere' }}>
+          {url}{note && <span style={{ fontFamily: 'var(--font-body, inherit)', color: warn ? 'var(--warn-ink)' : 'var(--mut)' }}> · {note}</span>}
+        </div>
+      </div>
+      <div className="provider-health" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <HealthBadge h={health} />
+        {health?.state === 'online' && <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--mut)' }}>{health.latency_ms} ms</span>}
       </div>
-      <Mono>{p.base_url || 'https://api.openai.com/v1'}</Mono>
-      <Mono>{p.model}{health && health.state === 'online' ? ` · ${health.latency_ms} ms` : ''}</Mono>
-      {p.from_env && <span style={{ fontSize: 12, color: 'var(--mut)' }}>From environment variables</span>}
-      {!p.key_set && <span style={{ fontSize: 12, color: 'var(--warn-ink)' }}>No API key set</span>}
-      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center', marginTop: 4 }}>
-        <button className="btn-secondary btn-small" onClick={onEdit}>{p.from_env ? 'Copy to edit' : 'Edit'}</button>
-        <button className="btn-ghost btn-small" onClick={onTest} disabled={testing} style={{ color: 'var(--acc)' }}>{testing ? 'Testing…' : 'Test'}</button>
-        {!p.is_default && <button className="btn-ghost btn-small" onClick={onSetDefault} style={{ color: 'var(--acc)' }}>Set default</button>}
-      </div>
-    </Card>
+      {children && <div className="provider-actions">{children}</div>}
+    </div>
   )
 }
 
@@ -261,7 +260,7 @@ function RouteRow({ title, sub, value, def, providers, onPick }: {
     <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', minHeight: 52, padding: '6px 0', borderTop: 'var(--bw) solid var(--line)' }}>
       <div style={{ flex: '1 1 180px', minWidth: 0 }}>
         <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink)' }}>{title}</div>
-        <div style={{ fontSize: 12, color: 'var(--mut)' }}>{sub}</div>
+        <div style={{ fontSize: 12, color: 'var(--mut)' }}>{sub}{value ? '' : ' · uses the default'}</div>
       </div>
       {changing ? (
         <select autoFocus aria-label={`Provider for ${title}`} value={value} onBlur={() => setChanging(false)}
@@ -272,7 +271,6 @@ function RouteRow({ title, sub, value, def, providers, onPick }: {
       ) : (
         <>
           {shown && <ProviderChip name={shown.name} model={shown.model.split('/').pop()} isDefault={shown.is_default} />}
-          {!value && <span style={{ fontSize: 12, color: 'var(--mut)' }}>follows the default</span>}
           <button onClick={() => setChanging(true)} style={{ minHeight: 40, padding: '0 6px', fontSize: 13, fontWeight: 600, color: 'var(--acc)' }}>Change</button>
         </>
       )}

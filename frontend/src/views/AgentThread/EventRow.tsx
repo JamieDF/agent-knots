@@ -113,7 +113,7 @@ export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onTog
 
 /** The lab's agent message: an initial, the agent's name and the time,
  * then the text, with no bubble. */
-function AgentMessage({ name, ts, lead, children }: { name: string; ts: string; lead?: boolean; children: React.ReactNode }) {
+export function AgentMessage({ name, ts, lead, children }: { name: string; ts: string; lead?: boolean; children: React.ReactNode }) {
   return (
     <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', margin: '14px 0' }}>
       <span aria-hidden="true" style={lead ? {
