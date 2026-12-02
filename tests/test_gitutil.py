@@ -452,3 +452,62 @@ class TestDeleteBranchIfEmpty:
 
     def test_unknown_branch_is_not_deleted(self, repo):
         assert delete_branch_if_empty(repo, "no-such-branch", "main") is False
+
+
+class TestRemoveMergedWorktree:
+    """Tidying a branch's worktree (and maybe the branch) after merge."""
+
+    def _worktree(self, repo, tmp_path, branch="knots/done"):
+        dest = tmp_path / "wt" / "done"
+        _git(repo, "worktree", "add", "-q", str(dest), "-b", branch, "main")
+        (dest / "work.txt").write_text("work\n")
+        _git(dest, "add", "-A")
+        _git(dest, "commit", "-qm", "work")
+        return dest
+
+    def test_removes_the_worktree_and_the_branch(self, repo, tmp_path):
+        from agent_knots.gitutil import branch_exists, remove_merged_worktree
+
+        dest = self._worktree(repo, tmp_path)
+        result = remove_merged_worktree(repo, "knots/done", delete_branch=True)
+        assert result.skipped_reason == ""
+        assert Path(result.worktree).resolve() == dest.resolve()
+        assert result.branch_deleted
+        assert not dest.exists()
+        assert not branch_exists(repo, "knots/done")
+
+    def test_can_keep_the_branch(self, repo, tmp_path):
+        from agent_knots.gitutil import branch_exists, remove_merged_worktree
+
+        dest = self._worktree(repo, tmp_path)
+        result = remove_merged_worktree(repo, "knots/done", delete_branch=False)
+        assert not dest.exists()
+        assert not result.branch_deleted
+        assert branch_exists(repo, "knots/done")
+
+    def test_leaves_a_worktree_with_uncommitted_changes(self, repo, tmp_path):
+        from agent_knots.gitutil import branch_exists, remove_merged_worktree
+
+        dest = self._worktree(repo, tmp_path)
+        (dest / "unsaved.txt").write_text("not in the merge\n")
+        result = remove_merged_worktree(repo, "knots/done", delete_branch=True)
+        assert "uncommitted" in result.skipped_reason
+        assert dest.exists()
+        assert branch_exists(repo, "knots/done")
+
+    def test_never_touches_the_main_checkout(self, repo):
+        from agent_knots.gitutil import current_branch, remove_merged_worktree
+
+        _git(repo, "checkout", "-q", "-b", "knots/mine")
+        result = remove_merged_worktree(repo, "knots/mine", delete_branch=True)
+        assert "main checkout" in result.skipped_reason
+        assert current_branch(repo) == "knots/mine"
+
+    def test_deletes_a_branch_with_no_worktree(self, repo):
+        from agent_knots.gitutil import branch_exists, remove_merged_worktree
+
+        _git(repo, "branch", "knots/loose")
+        result = remove_merged_worktree(repo, "knots/loose", delete_branch=True)
+        assert result.worktree == ""
+        assert result.branch_deleted
+        assert not branch_exists(repo, "knots/loose")

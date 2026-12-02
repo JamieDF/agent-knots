@@ -3,7 +3,7 @@ import { Card, Seg, inputStyle } from '../../components/primitives'
 import ConfirmDialog from '../../components/ConfirmDialog'
 import WorkspaceDialog from '../../components/WorkspaceDialog'
 import {
-  deleteWorkspace, fetchAgents, fetchSettings, fetchWorkflows, fetchWorkspaces, saveSettings, updateWorkspace,
+  cleanupMergedWorktrees, deleteWorkspace, fetchAgents, fetchSettings, fetchWorkflows, fetchWorkspaces, saveSettings, updateWorkspace,
   type AgentInfo, type WorkflowInfo, type Workspace,
 } from '../../lib/api'
 import { deleteBtnStyle } from './shared'
@@ -14,13 +14,20 @@ const FINISH: { value: string; label: string }[] = [
   { value: 'merge', label: 'Merge' },
   { value: 'none', label: 'Leave the branch' },
 ]
+const AFTER_MERGE: { value: string; label: string }[] = [
+  { value: 'worktree_and_branch', label: 'Worktree + branch' },
+  { value: 'worktree', label: 'Worktree' },
+  { value: 'keep', label: 'Nothing' },
+]
 const FINISH_SHORT: Record<string, string> = { pull_request: 'Open PR', merge: 'Merge', none: 'Leave branch' }
 
 export function WorkspacesCard() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
   const [workflows, setWorkflows] = useState<WorkflowInfo[]>([])
   const [agents, setAgents] = useState<AgentInfo[]>([])
-  const [finish, setFinish] = useState<{ action: string; when: string; gh_available: boolean }>({ action: 'merge', when: 'manual', gh_available: false })
+  const [finish, setFinish] = useState<{ action: string; when: string; gh_available: boolean; merged_cleanup: string }>({ action: 'merge', when: 'manual', gh_available: false, merged_cleanup: 'worktree_and_branch' })
+  const [sweepNote, setSweepNote] = useState('')
+  const [sweeping, setSweeping] = useState(false)
   const [editing, setEditing] = useState<Workspace | null>(null)
   const [showAdd, setShowAdd] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<Workspace | null>(null)
@@ -40,7 +47,24 @@ export function WorkspacesCard() {
   }, [])
   useEffect(() => { load() }, [load])
 
-  const saveDefaults = async (change: { workspaces_root?: string; finish_action?: string; finish_when?: string }) => {
+  const sweepNow = async () => {
+    setSweeping(true)
+    try {
+      const { cleaned } = await cleanupMergedWorktrees()
+      const done = cleaned.filter(c => c.worktree_removed || c.branch_deleted).length
+      const held = cleaned.filter(c => c.skipped_reason)
+      setSweepNote(
+        (done ? `Cleaned up after ${done} merged task${done === 1 ? '' : 's'}.` : 'Nothing merged to clean up.')
+        + (held.length ? ` Left ${held.length} with uncommitted changes or in use.` : ''),
+      )
+    } catch (e) {
+      setSweepNote(e instanceof Error ? e.message : 'Cleanup failed.')
+    } finally {
+      setSweeping(false)
+    }
+  }
+
+  const saveDefaults = async (change: { workspaces_root?: string; finish_action?: string; finish_when?: string; merged_cleanup?: string }) => {
     await saveSettings({ default_model: '', api_key: '', base_url: '', default_mode: '', ...change })
     load()
   }
@@ -129,6 +153,20 @@ export function WorkspacesCard() {
               Do it as soon as you approve
             </label>
             {!finish.gh_available && <div style={{ fontSize: 12, color: 'var(--mut)' }}>Opening a PR needs the gh CLI.</div>}
+          </div>
+          <div style={{ gridColumn: '1 / -1' }}>
+            <div className="section-label" style={{ marginBottom: 6 }}>Once a task's work is merged, remove</div>
+            <Seg label="Once a task's work is merged, remove" value={finish.merged_cleanup} onChange={v => saveDefaults({ merged_cleanup: v })}
+              options={AFTER_MERGE} />
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 4 }}>
+              <div style={{ fontSize: 12, color: 'var(--mut)', flex: '1 1 260px' }}>
+                Applies to every workspace. Local merges tidy up straight away; merged pull requests are checked every 15 minutes. A worktree with uncommitted changes is always left alone.
+              </div>
+              <button className="btn-secondary btn-small" onClick={sweepNow} disabled={sweeping || finish.merged_cleanup === 'keep'}>
+                {sweeping ? 'Checking…' : 'Clean up now'}
+              </button>
+            </div>
+            {sweepNote && <div role="status" style={{ fontSize: 12, color: 'var(--ink2)', marginTop: 4 }}>{sweepNote}</div>}
           </div>
           <div style={{ gridColumn: '1 / -1' }}>
             <div className="section-label" style={{ marginBottom: 6 }}>Clone new repos into</div>

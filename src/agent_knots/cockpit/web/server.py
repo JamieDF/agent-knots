@@ -12,6 +12,9 @@ The actual route handlers live in routes/{agents,tasks,workspaces,
 settings,vault,mcp,tools,workflows,review,fs}.py.
 """
 
+import asyncio
+import contextlib
+from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -42,6 +45,7 @@ from agent_knots.cockpit.web.routes import (
     vault as vault_routes,
 )
 from agent_knots.config import cockpit_token_file, vault_dir
+from agent_knots.merged_cleanup import sweep_loop
 from agent_knots.session.manager import SessionManager
 from agent_knots.vault.store import VaultStore
 
@@ -57,7 +61,19 @@ def create_app(
         static_dir: Path to the Vite build output directory. If None,
                     inline HTML is served (dev mode).
     """
-    app = FastAPI(title="agent-knots")
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        # Tidies up worktrees of tasks whose pull requests have merged
+        # since (merged_cleanup.py). Local merges clean up on the spot.
+        sweeper = asyncio.create_task(sweep_loop(session_manager))
+        try:
+            yield
+        finally:
+            sweeper.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await sweeper
+
+    app = FastAPI(title="agent-knots", lifespan=lifespan)
 
     auth = Auth(cockpit_token_file())
 

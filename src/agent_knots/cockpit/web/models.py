@@ -28,6 +28,7 @@ class SaveSettingsRequest(BaseModel):
     # bad value gets a readable message instead of a 422 schema dump.
     finish_action: str | None = None
     finish_when: str | None = None
+    merged_cleanup: str | None = None
 
 
 class CreateSessionRequest(BaseModel):
