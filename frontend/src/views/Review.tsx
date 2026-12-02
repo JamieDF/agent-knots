@@ -73,7 +73,9 @@ function ReviewOne({ taskId, entry, pager, onDone }: { taskId: string; entry?: R
     fetchTask(taskId).then(setTask).catch(() => {})
     fetchReviewDiffs(taskId).then(r => {
       setDiffs(r.diffs); setHasRepo(r.has_repo); setBranch(r.branch)
-      setSelected(s => s ?? r.diffs[0]?.file ?? null)
+      // Keep the selection only while that file still has a diff: an
+      // approved file is committed and drops out of the list.
+      setSelected(s => (s && r.diffs.some(d => d.file === s) ? s : r.diffs[0]?.file ?? null))
     }).catch(() => {})
   }, [taskId])
   useEffect(() => { load() }, [load])
@@ -93,7 +95,12 @@ function ReviewOne({ taskId, entry, pager, onDone }: { taskId: string; entry?: R
     setError('')
     try {
       const res = await approveReview(taskId, file)
-      setCommitted(prev => new Set([...prev, ...(file ? [file] : pending.map(p => p.file))]))
+      const approved = file ? [file] : pending.map(p => p.file)
+      setCommitted(prev => new Set([...prev, ...approved]))
+      // Move on to the next file still pending, and forget the approved
+      // files' diff text so it can't stay on screen.
+      setSelected(pending.find(p => !approved.includes(p.file))?.file ?? null)
+      setDiffText(prev => Object.fromEntries(Object.entries(prev).filter(([f]) => !approved.includes(f))))
       if (res.task_status === 'done') {
         fetchTask(taskId).then(t => setFinishState(t.finish)).catch(() => {})
         setDoneMessage(hasRepo ? 'Approved: every file committed, and the task moved to done.' : 'Approved: the task moved to done.')
@@ -271,7 +278,7 @@ function ReviewOne({ taskId, entry, pager, onDone }: { taskId: string; entry?: R
 /** A unified diff with a +/− gutter and tinted added/removed lines. */
 function DiffView({ text }: { text?: string }) {
   if (text === undefined) return <div style={{ fontSize: 12.5, color: 'var(--mut)' }}>Loading the diff…</div>
-  const lines = text.replace(/\n+$/, '').split('\n').filter(l => !/^(diff --git|index |--- |\+\+\+ )/.test(l))
+  const lines = text.replace(/\n+$/, '').split('\n').filter(l => !/^(diff --git|index |--- |\+\+\+ |(new|deleted) file mode |old mode |new mode |similarity index |rename (from|to) )/.test(l))
   return (
     <div style={{ border: '1px solid var(--line)', borderRadius: 'var(--r-sm)', overflow: 'auto', fontFamily: 'var(--font-mono)', fontSize: 12, lineHeight: 1.7 }}>
       {lines.map((l, i) => {
