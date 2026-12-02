@@ -57,6 +57,7 @@ class CreateTaskRequest(BaseModel):
     dependencies: list = []
     out_of_scope: list = []
     steps: list = []  # step title strings
+    parent: str = ""  # the task this one is part of
 
 
 class UpdateTaskRequest(BaseModel):
@@ -71,6 +72,7 @@ class UpdateTaskRequest(BaseModel):
     review_gate: str | None = None
     dependencies: list | None = None
     out_of_scope: list | None = None
+    parent: str | None = None  # "" clears it
 
 
 class ToggleCriterionRequest(BaseModel):
@@ -97,6 +99,14 @@ class UpdateRoleRequest(BaseModel):
 class ReviewApproveRequest(BaseModel):
     task_id: str
     file: str | None = None  # omitted = every file still pending for this task
+    # True while other files are still unapproved on the review screen:
+    # commit this one but leave the task in review.
+    keep_open: bool = False
+
+
+class ReviewDiscardRequest(BaseModel):
+    task_id: str
+    reason: str = ""
 
 
 class ReviewRejectRequest(BaseModel):

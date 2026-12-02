@@ -1,7 +1,11 @@
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import DeskLayout from '../components/DeskLayout'
+import { Seg } from '../components/primitives'
+import { useTaskList } from '../lib/useTaskList'
 import Board from './tasks/Board'
 import List from './tasks/List'
+
+const FINISHED = new Set(['done', 'abandoned'])
 
 /** Tasks: the list (default, for finding things) or the board (for an
  * overview by stage). New tasks get their own page. */
@@ -9,6 +13,7 @@ function Tasks() {
   const [searchParams, setSearchParams] = useSearchParams()
   const view = searchParams.get('view') === 'board' ? 'board' : 'list'
   const navigate = useNavigate()
+  const { tasks, loading } = useTaskList()
 
   const setView = (v: 'board' | 'list') => {
     setSearchParams(prev => {
@@ -18,35 +23,20 @@ function Tasks() {
     })
   }
 
+  const active = tasks.filter(t => !FINISHED.has(t.status)).length
+  const waiting = tasks.filter(t => t.waiting_on_you).length
+
   return (
-    <DeskLayout scale={view === 'board' ? 'full' : 'normal'}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
-        <h1 style={{ fontSize: 22, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', color: 'var(--ink)', marginRight: 'auto' }}>Tasks</h1>
-        <div role="radiogroup" aria-label="View" style={{ display: 'flex', gap: 2, padding: 3, borderRadius: 'var(--r-sm)', background: 'var(--card2)' }}>
-          {(['list', 'board'] as const).map(v => (
-            <button
-              key={v}
-              role="radio"
-              aria-checked={view === v}
-              onClick={() => setView(v)}
-              style={{
-                minHeight: 34, padding: '0 14px', borderRadius: 'var(--r-xs)', fontSize: 12.5, fontWeight: 600,
-                textTransform: 'capitalize',
-                background: view === v ? 'var(--card)' : 'transparent',
-                color: view === v ? 'var(--ink)' : 'var(--ink2)',
-                boxShadow: view === v ? 'var(--shadow)' : undefined,
-              }}
-            >
-              {v}
-            </button>
-          ))}
+    <DeskLayout scale="full">
+      <div className="page-head">
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <h1 className="page-title">Tasks</h1>
+          <div className="page-sub">
+            {loading ? ' ' : `${tasks.length} task${tasks.length === 1 ? '' : 's'} · ${active} active · ${waiting} waiting on you`}
+          </div>
         </div>
-        <button
-          onClick={() => navigate('/tasks/new')}
-          style={{ minHeight: 40, padding: '0 16px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)' }}
-        >
-          + New task
-        </button>
+        <Seg label="View" value={view} onChange={setView} options={[{ value: 'board', label: 'Board' }, { value: 'list', label: 'List' }]} />
+        <button className="btn-primary" onClick={() => navigate('/tasks/new')}>＋ New task</button>
       </div>
 
       {view === 'board' ? <Board /> : <List />}

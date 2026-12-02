@@ -135,3 +135,61 @@ def describe_task_edit(before: Task, after: Task) -> str:
         "working on it:\n" + "\n".join(lines) + "\n"
         "Carry on against the task as it now stands; read_task has the full current version."
     )
+
+
+def mark_waiting_on_user(session: Any, question: str, options: list[str] | None) -> bool:
+    """An agent working a task has asked the user something and is now
+    stuck until they answer: show its task as Blocked, with the question
+    as the blocker, so the Tasks list and task page count it as waiting
+    on you. Only an in-progress task moves (a task in review, say, keeps
+    its status) and only for the task's own writer, not an advisory
+    agent such as a reviewer. True if the task was moved.
+
+    Never raises: bookkeeping must not stop the question being asked."""
+    from agent_knots.storage import task_store
+    from agent_knots.task.models import Blocker, ProgressEntry, TaskStatus
+
+    task_id = getattr(session, "task_id", None)
+    if not task_id or getattr(session, "advisory", False):
+        return False
+    try:
+        store = task_store()
+        task = store.get(task_id)
+        if task is None or task.status != TaskStatus.IN_PROGRESS:
+            return False
+        store.log_progress(task_id, ProgressEntry(
+            status=TaskStatus.BLOCKED,
+            entry=f"Waiting on you: {question}",
+            blocker=Blocker(description=question, question=question, options=list(options or [])),
+            caller=f"agent:{getattr(session, 'name', '') or session.id}",
+        ))
+        return True
+    except Exception:
+        return False
+
+
+def clear_waiting_on_user(session: Any, answer: str) -> None:
+    """The user answered: put the task back to in progress, but only if
+    it is still Blocked on this question (someone may have moved it on
+    meanwhile, and that move stands). Never raises."""
+    from agent_knots.storage import task_store
+    from agent_knots.task.models import ProgressEntry, TaskStatus
+
+    task_id = getattr(session, "task_id", None)
+    if not task_id:
+        return
+    try:
+        store = task_store()
+        task = store.get(task_id)
+        if task is None or task.status != TaskStatus.BLOCKED:
+            return
+        if not (task.progress and task.progress[-1].blocker):
+            return
+        store.log_progress(task_id, ProgressEntry(
+            status=TaskStatus.IN_PROGRESS,
+            entry="You answered; back in progress.",
+            resolution=answer,
+            caller="human",
+        ))
+    except Exception:
+        return

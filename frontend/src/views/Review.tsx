@@ -1,446 +1,316 @@
-import { useEffect, useState, useCallback } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useCallback, useEffect, useState } from 'react'
+import DiffView from '../components/DiffView'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import DeskLayout from '../components/DeskLayout'
-import { Card, Chip, SectionLabel, Dialog, Field, inputStyle } from '../components/primitives'
+import { Badge, Card, Dialog, Field, inputStyle } from '../components/primitives'
 import {
-  fetchReviewTasks, fetchReviewDiffs, fetchReviewDiffText, approveReview, rejectReview, fetchTask,
-  mergeTask, openTaskPullRequest,
-  type ReviewTask, type ReviewDiff, type TaskDetail as TDetail, type TaskFinishState,
+  approveReview, discardReview, fetchReviewDiffText, fetchReviewDiffs, fetchReviewTasks, fetchTask, mergeTask, openTaskPullRequest,
+  rejectReview, type ReviewDiff, type ReviewTask, type TaskDetail, type TaskFinishState,
 } from '../lib/api'
-import { priorityColor } from '../lib/priorityColors'
-import { computeAgentState, AGENT_STATE_TOKENS } from '../lib/agentState'
+import { shortTaskId } from '../lib/format'
 
-type FileStatus = 'pending' | 'committed'
-
-/** Review — tasks sitting in the review workflow stage. The list here
- * (not raw git diffs across every workspace, which is what this
- * screen used to be) is what actually needs a human's attention; click
- * into one to see its task details alongside its file changes. */
+/** Review: one task at a time, as in the design lab. /review opens the
+ * first task waiting; the pager steps through the rest. */
 function Review() {
   const { id } = useParams<{ id: string }>()
-  return id ? <ReviewTaskDetail key={id} taskId={id} /> : <ReviewTaskList />
-}
-
-function ReviewTaskList() {
   const navigate = useNavigate()
-  const [tasks, setTasks] = useState<ReviewTask[]>([])
-  const [expandedId, setExpandedId] = useState<string | null>(null)
-  // Cached diffs per task — fetched on first expand, reused after.
-  const [diffsByTask, setDiffsByTask] = useState<Record<string, ReviewDiff[]>>({})
+  const [queue, setQueue] = useState<ReviewTask[] | null>(null)
 
-  const load = useCallback(() => {
-    fetchReviewTasks().then(r => setTasks(r.tasks)).catch(() => {})
+  const loadQueue = useCallback(() => {
+    fetchReviewTasks().then(r => setQueue(r.tasks)).catch(() => setQueue([]))
   }, [])
-
   useEffect(() => {
-    load()
-    const interval = setInterval(load, 5000)
-    return () => clearInterval(interval)
-  }, [load])
+    loadQueue()
+    const t = setInterval(loadQueue, 10000)
+    return () => clearInterval(t)
+  }, [loadQueue])
 
-  const handleExpand = async (taskId: string) => {
-    if (expandedId === taskId) { setExpandedId(null); return }
-    setExpandedId(taskId)
-    if (!diffsByTask[taskId]) {
-      try {
-        const res = await fetchReviewDiffs(taskId)
-        setDiffsByTask(prev => ({ ...prev, [taskId]: res.diffs }))
-      } catch { /* ignore — the accordion just shows nothing */ }
-    }
+  if (queue === null && !id) return <DeskLayout><Card>Loading…</Card></DeskLayout>
+  const current = id ?? queue?.[0]?.id
+  if (!current) {
+    return (
+      <DeskLayout>
+        <div className="page-head"><h1 className="page-title">Review</h1></div>
+        <Card style={{ textAlign: 'center', color: 'var(--mut)', fontSize: 13.5, padding: 24 }}>
+          Nothing waiting on review. Tasks land here when an agent finishes and moves them to Review.
+        </Card>
+      </DeskLayout>
+    )
   }
-
+  const pos = queue?.findIndex(t => t.id === current) ?? -1
+  const go = (i: number) => queue && navigate(`/review/${queue[(i + queue.length) % queue.length].id}`)
   return (
-    <DeskLayout scale="narrow">
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
-        <div style={{ fontSize: 18, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)' }}>Review</div>
-        <Chip color="var(--warn-ink)" soft>{tasks.length} waiting</Chip>
-      </div>
-
-      {tasks.length === 0 && (
-        <Card><div style={{ textAlign: 'center', padding: 20, color: 'var(--mut)', fontSize: 13 }}>Nothing waiting on review.</div></Card>
-      )}
-
-      {tasks.map(t => {
-        const agentState = computeAgentState(!!t.session_id, t.session_running, t.session_error)
-        const st = agentState ? AGENT_STATE_TOKENS[agentState] : null
-        const isOpen = expandedId === t.id
-        const diffs = diffsByTask[t.id] || []
-
-        return (
-          <div
-            key={t.id}
-            className="ak-review-card"
-            style={{
-              background: 'var(--card)', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r)',
-              boxShadow: 'var(--shadow)', marginBottom: 10, overflow: 'hidden',
-              borderLeft: `3px solid ${priorityColor(t.priority)}`,
-              transition: 'box-shadow 0.12s ease',
-            }}
-          >
-            {/* Clickable head — expands the accordion */}
-            <div
-              onClick={() => handleExpand(t.id)}
-              style={{ cursor: 'pointer', padding: '14px 16px' }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-                <span style={{ fontSize: 12, color: 'var(--mut)', transition: 'transform 0.15s', transform: isOpen ? 'rotate(90deg)' : 'none' }}>▸</span>
-                <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--ink)', flex: 1 }}>{t.title}</span>
-                {t.project_name && <Chip mono>{t.project_name}</Chip>}
-                {t.has_repo && (
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, fontFamily: 'var(--font-mono)' }}>
-                    <span style={{ color: 'var(--ok)' }}>+{t.added}</span>
-                    <span style={{ color: 'var(--err)' }}>−{t.deleted}</span>
-                  </span>
-                )}
-              </div>
-              <div style={{ display: 'flex', gap: 14, alignItems: 'center', fontSize: 11.5, paddingLeft: 20 }}>
-                {/* A non-git workspace has no file counts to report —
-                    saying "0 files" would read as "nothing changed"
-                    rather than "this isn't that kind of workspace". */}
-                <span style={{ color: 'var(--ink2)' }}>
-                  {t.has_repo ? `${t.file_count} file${t.file_count !== 1 ? 's' : ''}` : 'task review'}
-                </span>
-                <span style={{ color: 'var(--mut2)' }}>·</span>
-                {st ? (
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, padding: '2px 7px', borderRadius: 'var(--r-sm)', background: st.soft }}>
-                    <span className={agentState === 'running' ? 'ak-pulse' : undefined} style={{ width: 6, height: 6, borderRadius: '50%', background: st.color, color: st.color, flexShrink: 0, position: 'relative' }} />
-                    <span style={{ fontWeight: 600, color: st.color }}>{t.session_name}</span>
-                    <span style={{ color: 'var(--mut)' }}>· {st.label}</span>
-                  </span>
-                ) : (
-                  <span style={{ color: 'var(--mut)' }}>no active session</span>
-                )}
-                <span style={{ flex: 1 }} />
-                {/* Review files → opens the full per-file approve/reject screen.
-                    stopPropagation so it doesn't also toggle the accordion. */}
-                <button
-                  onClick={e => { e.stopPropagation(); navigate(`/review/${t.id}`) }}
-                  title={t.has_repo ? 'Open full per-file review' : 'Open the review for this task'}
-                  style={{ fontSize: 11.5, fontWeight: 600, padding: '4px 12px', borderRadius: 'var(--r-sm)', border: 'none', cursor: 'pointer', background: 'var(--acc)', color: 'var(--acc-ink)' }}
-                >{t.has_repo ? 'Review files →' : 'Review task →'}</button>
-              </div>
-            </div>
-
-            {/* Accordion body — inline diff preview, expanded on click */}
-            {isOpen && (
-              <div style={{ borderTop: 'var(--bw) solid var(--line)', padding: '12px 16px' }}>
-                {diffs.length === 0 && (
-                  <div style={{ fontSize: 12.5, color: 'var(--mut)' }}>
-                    {t.has_repo
-                      ? 'No pending changes.'
-                      : "This workspace isn't a git repository — there are no file changes to show, so you're reviewing the task itself."}
-                  </div>
-                )}
-                {diffs.map(d => (
-                  <div key={d.file} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '5px 0', borderBottom: 'var(--bw) solid var(--line)' }}>
-                    <span style={{ flex: 1, fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--ink)' }}>{d.file}</span>
-                    <span style={{ fontSize: 11, color: 'var(--ok)', fontFamily: 'var(--font-mono)' }}>+{d.added}</span>
-                    <span style={{ fontSize: 11, color: 'var(--err)', fontFamily: 'var(--font-mono)' }}>−{d.deleted}</span>
-                  </div>
-                ))}
-                {diffs.length > 0 && (
-                  <div style={{ fontSize: 11, color: 'var(--mut)', paddingTop: 8 }}>
-                    Open full review to see line-by-line diffs and approve/reject per file.
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )
-      })}
-    </DeskLayout>
+    <ReviewOne
+      key={current}
+      taskId={current}
+      entry={pos >= 0 ? queue![pos] : undefined}
+      pager={queue && queue.length > 0 && pos >= 0 ? { pos, total: queue.length, prev: () => go(pos - 1), next: () => go(pos + 1) } : null}
+      onDone={loadQueue}
+    />
   )
 }
 
-function ReviewTaskDetail({ taskId }: { taskId: string }) {
+type Pager = { pos: number; total: number; prev: () => void; next: () => void }
+
+function ReviewOne({ taskId, entry, pager, onDone }: { taskId: string; entry?: ReviewTask; pager: Pager | null; onDone: () => void }) {
   const navigate = useNavigate()
-  const [task, setTask] = useState<TDetail | null>(null)
+  const [task, setTask] = useState<TaskDetail | null>(null)
   const [diffs, setDiffs] = useState<ReviewDiff[]>([])
-  const [statuses, setStatuses] = useState<Record<string, FileStatus>>({})
-  const [expanded, setExpanded] = useState<string | null>(null)
+  const [hasRepo, setHasRepo] = useState(true)
+  const [branch, setBranch] = useState<string | null>(null)
+  // Files you've approved on this screen. A file that was already
+  // committed on the branch stays listed after approval, so this, not
+  // the diff list, is what says which ones you've been through.
+  const [approved, setApproved] = useState<Set<string>>(new Set())
+  const [selected, setSelected] = useState<string | null>(null)
   const [diffText, setDiffText] = useState<Record<string, string>>({})
-  // 'all' rejects every file still pending; a string rejects just that one.
+  // 'all' sends the whole task back; a file name sends back just that file.
   const [rejectTarget, setRejectTarget] = useState<'all' | string | null>(null)
   const [reason, setReason] = useState('')
+  const [discarding, setDiscarding] = useState(false)
   const [error, setError] = useState('')
   const [doneMessage, setDoneMessage] = useState('')
   const [sending, setSending] = useState(false)
-  // Defaults to true so the file-based controls don't flicker into a
-  // task-level review while the first fetch is still in flight.
-  const [hasRepo, setHasRepo] = useState(true)
-  // Populated after a successful approve, so the work can be landed
-  // without navigating away. Comes from the task itself rather than the
-  // review list — the state only becomes actionable once the task is
-  // done and its session has released the repo.
   const [finishState, setFinishState] = useState<TaskFinishState | null>(null)
   const [finishing, setFinishing] = useState(false)
 
   const load = useCallback(() => {
     fetchTask(taskId).then(setTask).catch(() => {})
     fetchReviewDiffs(taskId).then(r => {
-      setDiffs(r.diffs)
-      setHasRepo(r.has_repo)
+      setDiffs(r.diffs); setHasRepo(r.has_repo); setBranch(r.branch)
+      // Keep the selection only while that file is still listed.
+      setSelected(s => (s && r.diffs.some(d => d.file === s) ? s : r.diffs[0]?.file ?? null))
     }).catch(() => {})
   }, [taskId])
-
   useEffect(() => { load() }, [load])
 
-  const approvedFiles = Object.entries(statuses).filter(([, s]) => s === 'committed').map(([f]) => f)
-  const pending = diffs.filter(d => statuses[d.file] !== 'committed')
-  // A task in review can ALWAYS be actioned. Gating these buttons on
-  // pending files is what used to strand tasks in review with no way
-  // out — and it happened two ways: a workspace that isn't a git repo
-  // (no diffs by definition), and an agent that committed its own work
-  // to the branch (nothing left uncommitted to show). The API handles
-  // both: approve with nothing pending skips straight to closing the
-  // task out. Only the labels differ.
+  useEffect(() => {
+    if (selected && diffText[selected] === undefined) {
+      fetchReviewDiffText(taskId, selected).then(r => setDiffText(p => ({ ...p, [selected]: r.diff }))).catch(() => {})
+    }
+  }, [selected, taskId, diffText])
+
+  const pending = diffs.filter(d => !approved.has(d.file))
+  // A task in review can always be actioned, even with nothing pending
+  // (a non-git workspace, or an agent that committed its own work).
   const perFile = hasRepo && pending.length > 0
 
-  const handleExpand = async (file: string) => {
-    if (expanded === file) { setExpanded(null); return }
-    setExpanded(file)
-    if (!diffText[file]) {
-      const res = await fetchReviewDiffText(taskId, file)
-      setDiffText(prev => ({ ...prev, [file]: res.diff }))
-    }
-  }
-
-  const handleApprove = async (file?: string) => {
+  const approve = async (file?: string) => {
     setError('')
     try {
-      const res = await approveReview(taskId, file)
-      setStatuses(prev => {
-        const next = { ...prev }
-        for (const d of file ? [file] : pending.map(p => p.file)) next[d] = 'committed'
-        return next
-      })
+      // Approving one file leaves the task in review while others you
+      // haven't approved remain; the last one closes it.
+      const keepOpen = !!file && pending.some(p => p.file !== file)
+      const res = await approveReview(taskId, file, keepOpen)
+      const justApproved = file ? [file] : pending.map(p => p.file)
+      setApproved(prev => new Set([...prev, ...justApproved]))
+      // Move on to the next file still pending, and forget the approved
+      // files' diff text so it can't stay on screen.
+      setSelected(pending.find(p => !justApproved.includes(p.file))?.file ?? null)
+      setDiffText(prev => Object.fromEntries(Object.entries(prev).filter(([f]) => !justApproved.includes(f))))
       if (res.task_status === 'done') {
         fetchTask(taskId).then(t => setFinishState(t.finish)).catch(() => {})
-        setDoneMessage(hasRepo
-          ? 'Approved — every file committed, and the task moved to done.'
-          : 'Approved — the task moved to done.')
+        setDoneMessage(hasRepo ? 'Approved: every file committed, and the task moved to done.' : 'Approved: the task moved to done.')
+        onDone()
       } else if (res.done_error) {
         setError(res.done_error)
       }
       load()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Approve failed — the workspace may have changed branch. Refresh and retry.')
+      setError(e instanceof Error ? e.message : 'Approve failed. The workspace may have changed branch; refresh and retry.')
     }
   }
 
-  const handleFinish = async () => {
+  const finish = async () => {
     if (!finishState) return
-    setFinishing(true)
-    setError('')
+    setFinishing(true); setError('')
     try {
       if (finishState.finish_action === 'pull_request') await openTaskPullRequest(taskId)
       else await mergeTask(taskId)
       const t = await fetchTask(taskId)
       setFinishState(t.finish)
-      setDoneMessage(
-        t.merged_into ? `Merged into ${t.merged_into}.` : 'Pull request opened.',
-      )
+      setDoneMessage(t.merged_into ? `Merged into ${t.merged_into}.` : 'Pull request opened.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not finish this task')
-    } finally {
-      setFinishing(false)
-    }
+    } finally { setFinishing(false) }
   }
 
   const submitReject = async () => {
     if (!rejectTarget || !reason.trim()) return
-    setSending(true)
-    setError('')
+    setSending(true); setError('')
     try {
-      const file = rejectTarget === 'all' ? undefined : rejectTarget
-      await rejectReview(taskId, reason.trim(), approvedFiles, file)
+      await rejectReview(taskId, reason.trim(), [...approved], rejectTarget === 'all' ? undefined : rejectTarget)
+      onDone()
       navigate('/review')
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Reject failed')
+      setError(e instanceof Error ? e.message : 'Could not send it back')
       setSending(false)
     }
   }
 
-  if (!task) return <DeskLayout scale="normal"><Card>Loading…</Card></DeskLayout>
+  const submitDiscard = async () => {
+    setSending(true); setError('')
+    try {
+      await discardReview(taskId)
+      onDone()
+      navigate('/review')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not delete the branch')
+      setDiscarding(false)
+      setSending(false)
+    }
+  }
+
+  if (!task) return <DeskLayout><Card>Loading…</Card></DeskLayout>
+
+  const action = task.finish?.finish_action
+  const thenWhat = action === 'pull_request' ? 'Open PR' : action === 'merge' ? 'Merge' : ''
+  const lastProgress = task.progress[task.progress.length - 1]?.entry
+  const metCount = task.acceptance_criteria.filter(c => task.criteria_met.includes(c)).length
+  const sel = diffs.find(d => d.file === selected)
 
   return (
-    <DeskLayout scale="normal">
-      <button onClick={() => navigate('/review')} style={{ color: 'var(--ink2)', fontSize: 13, marginBottom: 14 }}>← Review</button>
+    <DeskLayout scale="full">
+      <div className="page-head">
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <h1 className="page-title">Review · #{shortTaskId(task.id)}</h1>
+          <div className="page-sub">
+            <Link to={`/tasks/${task.id}`}>{task.title}</Link>
+            {entry?.session_name ? <> · by {entry.session_id ? <Link to={`/agent/${entry.session_id}`}>{entry.session_name}</Link> : entry.session_name}</> : null}
+          </div>
+        </div>
+        {pager && pager.total > 1 ? (
+          <div style={{ display: 'flex', alignItems: 'center' }}>
+            <button className="btn-ghost" onClick={pager.prev} aria-label="Previous task">‹</button>
+            <span style={{ fontSize: 13, color: 'var(--acc)', fontWeight: 600 }}>{pager.pos + 1} of {pager.total}</span>
+            <button className="btn-ghost" onClick={pager.next} aria-label="Next task">›</button>
+          </div>
+        ) : pager ? <span style={{ fontSize: 13, color: 'var(--mut)' }}>1 of 1</span> : null}
+      </div>
 
       {doneMessage && (
-        <Card style={{ marginBottom: 16, border: 'var(--bw) solid var(--ok)', background: 'var(--ok-soft)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <span style={{ color: 'var(--ok)', fontSize: 13, fontWeight: 600, flex: 1 }}>✓ {doneMessage}</span>
-            {/* Offered here as well as on Task Detail: you've just
-                approved, you're already looking at this screen, and
-                making you navigate elsewhere to land the work would be
-                a silly extra step. Only appears once the task is done —
-                until then the paused session still owns the repo. */}
-            {finishState?.has_repo && finishState.commits_ahead > 0 && finishState.finish_action !== 'none' && (
-              <button
-                onClick={handleFinish}
-                disabled={finishing}
-                style={{
-                  padding: '5px 12px', borderRadius: 'var(--r-sm)', fontSize: 12.5, fontWeight: 600,
-                  background: 'var(--acc)', color: 'var(--acc-ink)', opacity: finishing ? 0.6 : 1,
-                }}
-              >
-                {finishing
-                  ? '…'
-                  : finishState.finish_action === 'pull_request'
-                    ? 'Open pull request'
-                    : `Merge into ${finishState.base}`}
-              </button>
-            )}
+        <Card style={{ marginBottom: 16, borderColor: 'var(--ok)', background: 'var(--ok-soft)', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <span style={{ color: 'var(--ok)', fontSize: 13.5, fontWeight: 600, flex: 1 }}>✓ {doneMessage}</span>
+          {finishState?.has_repo && finishState.commits_ahead > 0 && finishState.finish_action !== 'none' && (
+            <button className="btn-primary" onClick={finish} disabled={finishing}>
+              {finishing ? '…' : finishState.finish_action === 'pull_request' ? 'Open pull request' : `Merge into ${finishState.base}`}
+            </button>
+          )}
+        </Card>
+      )}
+      {error && <Card style={{ marginBottom: 16, borderColor: 'var(--err)' }}><span style={{ color: 'var(--err)', fontSize: 13 }}>{error}</span></Card>}
+
+      <div className="review-layout">
+        <Card style={{ flex: 1, minWidth: 0, width: '100%' }}>
+          {diffs.length === 0 ? (
+            <div style={{ fontSize: 13, color: 'var(--mut)', lineHeight: 1.55 }}>
+              {hasRepo
+                ? 'Nothing has changed on this branch since it started, committed or not. Approve to close the task, or request changes to send it back.'
+                : "This workspace isn't a git repository, so there are no file diffs. Check the criteria and the agent's summary, then approve or request changes."}
+            </div>
+          ) : (
+            <>
+              <div role="tablist" aria-label="Changed files" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+                {diffs.map(d => {
+                  const on = d.file === selected, done = approved.has(d.file)
+                  return (
+                    <button key={d.file} role="tab" aria-selected={on} onClick={() => setSelected(d.file)} style={{
+                      minHeight: 44, padding: '0 10px', borderRadius: 'var(--r-sm)', fontFamily: 'var(--font-mono)', fontSize: 12,
+                      border: `1px solid ${on ? 'var(--acc)' : 'var(--line)'}`, background: on ? 'var(--acc-soft)' : 'var(--card)',
+                      color: on ? 'var(--acc)' : 'var(--ink)', textDecoration: done ? 'line-through' : undefined,
+                    }}>
+                      {d.file} <span style={{ color: 'var(--mut)' }}>+{d.added} −{d.deleted}</span>{done ? ' ✓' : ''}
+                    </button>
+                  )
+                })}
+              </div>
+              <div style={{ fontSize: 12.5, color: 'var(--mut)', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span style={{ flex: 1 }}>
+                  {perFile ? `${pending.length} file${pending.length === 1 ? '' : 's'} pending` : 'All files approved'}
+                  {sel && ` · ${sel.committed ? 'this file is already committed on the branch' : 'not committed yet: approving commits it'}`}
+                </span>
+                {sel && !approved.has(sel.file) && diffs.length > 1 && (
+                  <>
+                    <button className="btn-ghost btn-small" onClick={() => approve(sel.file)}>Approve this file</button>
+                    <button className="btn-ghost btn-small" onClick={() => { setRejectTarget(sel.file); setReason('') }}>Request changes to this file</button>
+                  </>
+                )}
+              </div>
+              <DiffView text={selected ? diffText[selected] : undefined} />
+            </>
+          )}
+        </Card>
+
+        <Card className="review-side">
+          {task.acceptance_criteria.length > 0 && (
+            <>
+              <div className="section-label">Acceptance criteria · {metCount}/{task.acceptance_criteria.length}</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2, margin: '6px 0 14px' }}>
+                {task.acceptance_criteria.map(c => {
+                  const met = task.criteria_met.includes(c)
+                  return (
+                    <div key={c} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', minHeight: 32, paddingTop: 4, fontSize: 13 }}>
+                      <Badge tone={met ? 'ok' : 'mut'}>{met ? '✓' : '○'}</Badge>
+                      <span style={{ color: 'var(--ink)' }}>{c}{met ? '' : <span style={{ color: 'var(--mut)' }}> · not met</span>}</span>
+                    </div>
+                  )
+                })}
+              </div>
+            </>
+          )}
+          {lastProgress && (
+            <>
+              <div className="section-label">Agent summary</div>
+              <div style={{ margin: '6px 0 12px', fontSize: 13, lineHeight: 1.55, color: 'var(--ink)' }}>{lastProgress}</div>
+            </>
+          )}
+          {(branch || task.branch) && <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--mut)', margin: '4px 0 12px', overflowWrap: 'anywhere' }}>⎇ {branch || task.branch}</div>}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <button className="btn-primary" style={{ justifyContent: 'center' }} onClick={() => approve()}>
+              {perFile && diffs.length > 1 ? `Approve all ${pending.length} files` : 'Approve'}
+            </button>
+            <button className="btn-secondary" style={{ justifyContent: 'center' }} onClick={() => { setRejectTarget('all'); setReason('') }}>Request changes</button>
+            <button className="btn-ghost" style={{ justifyContent: 'center', color: 'var(--err)' }} onClick={() => setDiscarding(true)}>Reject and delete branch</button>
+          </div>
+          <div style={{ marginTop: 10, fontSize: 12, color: 'var(--mut)', lineHeight: 1.5 }}>
+            Approving commits the changes and moves the task to Done.
+            {thenWhat && <> This workspace then finishes tasks with “{thenWhat}”.</>}
           </div>
         </Card>
-      )}
-      {error && (
-        <Card style={{ marginBottom: 16, border: 'var(--bw) solid var(--err)' }}>
-          <span style={{ color: 'var(--err)', fontSize: 13 }}>{error}</span>
-        </Card>
-      )}
-
-      <div style={{ display: 'flex', gap: 20, alignItems: 'flex-start' }}>
-        {/* Left: task info */}
-        <div style={{ width: 320, flexShrink: 0 }}>
-          <Card>
-            <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 8 }}>{task.title}</div>
-            <Chip soft>{task.status}</Chip>
-            {task.description && (
-              <div style={{ fontSize: 12.5, color: 'var(--ink2)', marginTop: 12, whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>
-                {task.description}
-              </div>
-            )}
-            {task.acceptance_criteria.length > 0 && (
-              <div style={{ marginTop: 16 }}>
-                <SectionLabel>Acceptance criteria</SectionLabel>
-                {task.acceptance_criteria.map(c => (
-                  <div key={c} style={{ fontSize: 12.5, color: 'var(--ink2)', padding: '4px 0' }}>
-                    {task.criteria_met.includes(c) ? '✓' : '○'} {c}
-                  </div>
-                ))}
-              </div>
-            )}
-            {task.progress.length > 0 && (
-              <div style={{ marginTop: 16 }}>
-                <SectionLabel>Latest progress</SectionLabel>
-                <div style={{ fontSize: 12, color: 'var(--ink2)', marginTop: 4, lineHeight: 1.5 }}>
-                  {task.progress[task.progress.length - 1].entry}
-                </div>
-              </div>
-            )}
-          </Card>
-        </div>
-
-        {/* Right: file changes */}
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <Card>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <SectionLabel>
-                {perFile ? `${pending.length} file${pending.length !== 1 ? 's' : ''} pending` : 'Task review'}
-              </SectionLabel>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button
-                  onClick={() => { setRejectTarget('all'); setReason('') }}
-                  style={{ padding: '6px 14px', borderRadius: 'var(--r-sm)', fontSize: 12.5, fontWeight: 600, color: 'var(--err)', background: 'var(--card2)' }}
-                >
-                  {perFile ? 'Reject all' : 'Reject'}
-                </button>
-                <button
-                  onClick={() => handleApprove()}
-                  style={{ padding: '6px 14px', borderRadius: 'var(--r-sm)', fontSize: 12.5, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)' }}
-                >
-                  {perFile ? 'Approve all' : 'Approve'}
-                </button>
-              </div>
-            </div>
-
-            {diffs.length === 0 && (
-              <div style={{ fontSize: 12.5, color: 'var(--mut)', lineHeight: 1.5 }}>
-                {hasRepo
-                  ? 'No uncommitted changes — the agent may have already committed its work to the branch. Check the branch history, then approve to close the task out, or reject to send it back.'
-                  : "This workspace isn't a git repository, so there are no file diffs. Review the task's details and acceptance criteria on the left, then approve or reject."}
-              </div>
-            )}
-
-            {diffs.map(d => {
-              const committed = statuses[d.file] === 'committed'
-              const isOpen = expanded === d.file
-              return (
-                <div key={d.file} style={{ borderBottom: 'var(--bw) solid var(--line)' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0' }}>
-                    <span
-                      onClick={() => handleExpand(d.file)}
-                      style={{
-                        flex: 1, fontFamily: 'var(--font-mono)', fontSize: 12.5, cursor: 'pointer',
-                        color: committed ? 'var(--mut)' : 'var(--ink)',
-                        textDecoration: committed ? 'line-through' : undefined,
-                      }}
-                    >
-                      {d.file}
-                    </span>
-                    <span style={{ fontSize: 11, color: 'var(--ok)' }}>+{d.added}</span>
-                    <span style={{ fontSize: 11, color: 'var(--err)' }}>−{d.deleted}</span>
-                    {committed ? (
-                      <Chip color="var(--ok)" soft>approved</Chip>
-                    ) : (
-                      <>
-                        <button onClick={() => { setRejectTarget(d.file); setReason('') }} style={{ fontSize: 11, fontWeight: 600, padding: '3px 10px', borderRadius: 'var(--r-sm)', background: 'var(--warn-soft)', color: 'var(--warn-ink)' }}>
-                          Reject
-                        </button>
-                        <button onClick={() => handleApprove(d.file)} style={{ fontSize: 11, fontWeight: 600, padding: '3px 10px', borderRadius: 'var(--r-sm)', background: 'var(--ok-soft)', color: 'var(--ok)' }}>
-                          Approve
-                        </button>
-                      </>
-                    )}
-                  </div>
-                  {isOpen && (
-                    <pre style={{ marginBottom: 10, padding: 10, background: 'var(--mono-bg)', borderRadius: 'var(--r-sm)', fontSize: 11.5, fontFamily: 'var(--font-mono)', overflowX: 'auto', lineHeight: 1.5 }}>
-                      {(diffText[d.file] || '').split('\n').map((line, i) => (
-                        <div key={i} style={{ color: line.startsWith('+') ? 'var(--ok)' : line.startsWith('-') ? 'var(--err)' : 'var(--ink2)' }}>{line}</div>
-                      ))}
-                    </pre>
-                  )}
-                </div>
-              )
-            })}
-          </Card>
-        </div>
       </div>
 
       <Dialog open={rejectTarget !== null} onClose={() => setRejectTarget(null)} width={440}>
         <div style={{ fontSize: 15, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', marginBottom: 4, color: 'var(--ink)' }}>
-          Reject {rejectTarget === 'all' ? (perFile ? 'all remaining files' : 'this task') : rejectTarget}?
+          Request changes{rejectTarget && rejectTarget !== 'all' ? ` to ${rejectTarget}` : ''}
         </div>
         <div style={{ fontSize: 12.5, color: 'var(--mut)', marginBottom: 14 }}>
-          Nothing is discarded — the agent's session resumes with this feedback and keeps working.
-          {approvedFiles.length > 0 && ` Already-approved files (${approvedFiles.join(', ')}) are mentioned as fine, so it knows not to touch them.`}
+          Nothing is discarded. The agent picks up your notes and keeps working.
+          {approved.size > 0 && ` Files you already approved (${[...approved].join(', ')}) are marked as fine.`}
         </div>
-        <Field label="Why">
-          <textarea
-            value={reason}
-            onChange={e => setReason(e.target.value)}
-            placeholder="What's wrong, and what should change…"
-            rows={4}
-            style={{ ...inputStyle, resize: 'vertical' }}
-          />
+        <Field label="What should change">
+          <textarea value={reason} onChange={e => setReason(e.target.value)} rows={4} placeholder="What's wrong, and what should change…" style={{ ...inputStyle, resize: 'vertical' }} />
         </Field>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
-          <button onClick={() => setRejectTarget(null)} style={{ padding: '7px 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)' }}>
-            Cancel
-          </button>
-          <button
-            onClick={submitReject}
-            disabled={!reason.trim() || sending}
-            style={{ padding: '7px 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600, background: 'var(--err)', color: '#fff', opacity: reason.trim() && !sending ? 1 : 0.5 }}
-          >
-            Reject &amp; send back
-          </button>
+          <button className="btn-secondary" onClick={() => setRejectTarget(null)}>Cancel</button>
+          <button className="btn-primary" onClick={submitReject} disabled={!reason.trim() || sending}>Send back</button>
+        </div>
+      </Dialog>
+
+      <Dialog open={discarding} onClose={() => setDiscarding(false)} width={440}>
+        <div style={{ fontSize: 15, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', marginBottom: 4, color: 'var(--ink)' }}>
+          Reject and delete the branch?
+        </div>
+        <div style={{ fontSize: 12.5, color: 'var(--mut)', marginBottom: 14, lineHeight: 1.5 }}>
+          This stops the agent, deletes {branch || task.branch ? <code>{branch || task.branch}</code> : 'its branch'} and its worktree with every change on them, and marks the task abandoned. It can't be undone.
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <button className="btn-secondary" onClick={() => setDiscarding(false)}>Cancel</button>
+          <button className="btn-primary" style={{ background: 'var(--err)', borderColor: 'var(--err)' }} onClick={submitDiscard} disabled={sending}>Delete branch</button>
         </div>
       </Dialog>
     </DeskLayout>
   )
 }
 
+/** A unified diff with a +/− gutter and tinted added/removed lines. */
 export default Review

@@ -45,11 +45,19 @@ export interface AgentInfo {
   last_activity: string
   /** The session that spawned this one (a lead's subagent), if any. */
   parent_id?: string | null
+  /** The provider profile it runs on ("primary" with none saved). */
+  provider?: string
+  task_title?: string; criteria_met?: number; criteria_total?: number
 }
 
 export interface ProviderInfo {
   name: string; model: string; base_url: string; key_set: boolean; is_default: boolean
+  /** The environment variables' config, listed beside saved providers. */
+  from_env?: boolean
 }
+
+/** Who runs what. Provider names; "" = the default. */
+export interface Routing { lead: string; agents: string; offline: 'try' | 'fallback' | 'stop' }
 
 export interface IntegrationsInfo {
   phone_push: boolean
@@ -60,6 +68,7 @@ export interface SettingsResponse {
   agent: { default_model: string; api_key: string; base_url: string; default_mode: string }
   providers: ProviderInfo[]
   default_provider: string
+  routing?: Routing
   integrations: IntegrationsInfo
   wastebin: { retention_days: number }
   // `root` is the configured override, "" when unset; `resolved_root`
@@ -84,6 +93,8 @@ export interface TaskSummary {
   progress_count: number; steps_count: number; steps_done: number
   criteria_count: number; criteria_met_count: number; waiting_on_you: boolean
   blocked_by_deps: boolean
+  /** The task this one is part of ("" for none). */
+  parent?: string
   // Writer session's live state, joined in by /api/tasks so a board card
   // can show the same green/amber/red dot as Task Detail without a second
   // fetch per task. Empty/false when no writer is active.
@@ -96,6 +107,10 @@ export interface TaskDetail {
   review_gate: string; branch: string
   assigned_to: string; created_at: number; updated_at: number; created_by: string
   acceptance_criteria: string[]; criteria_met: string[]; out_of_scope: string[]; dependencies: string[]
+  /** Who marked each met criterion and when ("human" or "agent:<name>"). */
+  criteria_met_by?: Record<string, { by: string; at: number }>
+  parent?: { id: string; title: string } | null
+  children?: { id: string; title: string; status: string }[]
   unmet_dependencies: { id: string; title: string }[]
   required_credentials: string[]
   steps: { id: string; title: string; status: string; notes: string; sub_steps: any[] }[]
@@ -228,7 +243,7 @@ export async function fetchTaskHistory(id: string): Promise<{ sessions: PastSess
 export async function createTask(data: {
   title: string; description?: string; priority?: string; tags?: string[]
   acceptance_criteria?: string[]; review_gate?: string; project?: string
-  dependencies?: string[]; out_of_scope?: string[]; steps?: string[]; status?: string
+  dependencies?: string[]; out_of_scope?: string[]; steps?: string[]; status?: string; parent?: string
 }): Promise<TaskDetail> {
   return apiFetch('/api/tasks', jsonInit('POST', data))
 }
@@ -236,7 +251,7 @@ export async function createTask(data: {
 export async function updateTask(id: string, data: {
   status?: string; priority?: string; title?: string; description?: string; assign?: string
   tags?: string[]; acceptance_criteria?: string[]; steps?: string[]; review_gate?: string
-  dependencies?: string[]; out_of_scope?: string[]
+  dependencies?: string[]; out_of_scope?: string[]; parent?: string
 }): Promise<TaskDetail> {
   return apiFetch(`/api/tasks/${id}`, jsonInit('PATCH', data))
 }
@@ -289,6 +304,7 @@ export interface Workspace {
   finish_action: string; finish_when: string
   auto_assign: boolean; max_concurrent: number; archived: boolean
   created_at: number
+  default_branch?: string
 }
 
 export async function fetchWorkspaces(includeArchived = false): Promise<{ workspaces: Workspace[] }> {
@@ -441,6 +457,8 @@ export interface ReviewTask {
 
 export interface ReviewDiff {
   file: string; added: number; deleted: number
+  /** Already committed on the task's branch: approving it commits nothing. */
+  committed?: boolean
 }
 
 export async function fetchReviewTasks(): Promise<{ tasks: ReviewTask[] }> {
@@ -456,9 +474,9 @@ export async function fetchReviewDiffText(taskId: string, file: string): Promise
 }
 
 export async function approveReview(
-  taskId: string, file?: string,
+  taskId: string, file?: string, keepOpen = false,
 ): Promise<{ status: string; task_status?: string; done_error?: string }> {
-  return apiFetch('/api/review/approve', jsonInit('POST', { task_id: taskId, file }))
+  return apiFetch('/api/review/approve', jsonInit('POST', { task_id: taskId, file, keep_open: keepOpen }))
 }
 
 export async function rejectReview(
@@ -467,6 +485,14 @@ export async function rejectReview(
   return apiFetch('/api/review/reject', jsonInit('POST', {
     task_id: taskId, file, reason, approved_files: approvedFiles,
   }))
+}
+
+/** Reject outright: stop the agent, delete its branch and worktree, and
+ * abandon the task. */
+export async function discardReview(
+  taskId: string, reason = '',
+): Promise<{ status: string; task_status: string; branch: string; branch_deleted: boolean }> {
+  return apiFetch('/api/review/discard', jsonInit('POST', { task_id: taskId, reason }))
 }
 
 // ── wastebin ────────────────────────────────────────────────────────────────
@@ -500,8 +526,16 @@ export async function fetchProviderModels(name: string): Promise<{ models: Provi
   return apiFetch(`/api/settings/providers/${encodeURIComponent(name)}/models`)
 }
 
-export async function updateProviderModel(name: string, model: string): Promise<void> {
-  await apiFetch(`/api/settings/providers/${encodeURIComponent(name)}`, jsonInit('PATCH', { model }))
+export async function updateProvider(name: string, data: { model?: string; base_url?: string; api_key?: string }): Promise<void> {
+  await apiFetch(`/api/settings/providers/${encodeURIComponent(name)}`, jsonInit('PATCH', data))
+}
+
+export async function copyEnvProvider(name: string): Promise<{ providers: ProviderInfo[] }> {
+  return apiFetch('/api/settings/providers/environment/copy', jsonInit('POST', { name }))
+}
+
+export async function saveRouting(data: Partial<Routing>): Promise<{ routing: Routing }> {
+  return apiFetch('/api/settings/routing', jsonInit('PUT', data))
 }
 
 export async function saveIntegrations(data: { phone_push?: boolean }): Promise<void> {
@@ -615,4 +649,16 @@ export async function fetchFsBrowse(path?: string): Promise<{ path: string; pare
 
 export async function fetchGitInfo(path: string): Promise<{ is_git: boolean; github_url: string | null }> {
   return apiFetch(`/api/fs/git-info?path=${encodeURIComponent(path)}`)
+}
+
+export interface ModelHealth {
+  name: string; host: string; model: string; is_default: boolean
+  state: 'online' | 'offline' | 'key rejected' | 'error'
+  latency_ms: number
+}
+
+/** Each configured model provider and whether it answered just now.
+ * The server caches the probe for 30s. */
+export async function fetchModelHealth(refresh = false): Promise<{ models: ModelHealth[] }> {
+  return apiFetch(`/api/models/health${refresh ? '?refresh=true' : ''}`)
 }

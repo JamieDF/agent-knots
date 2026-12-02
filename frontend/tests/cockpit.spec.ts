@@ -178,6 +178,7 @@ test.describe('cockpit — real agent flow', () => {
   })
 
   test('create task-attached session, view in cockpit, toggle Autonomous', async ({ page }) => {
+    test.setTimeout(300000)
     // The Autonomous toggle only means anything for a task-attached
     // session — there's no task to self-direct from otherwise.
     const taskRes = await page.request.post(`${BASE}/api/tasks`, {
@@ -188,7 +189,11 @@ test.describe('cockpit — real agent flow', () => {
     // 1. Create a real session via API, attached to the task.
     const sessionRes = await page.request.post(`${BASE}/api/sessions`, {
       data: {
-        prompt: 'My name is Taylor. Favourite colour: teal. Remember both facts and reply confirming.',
+        // The task is tiny, so a fast model can finish it in one turn and
+        // move it to review, which pauses autonomous mode by design and
+        // would race the toggling below. Keep it open until told.
+        prompt: 'My name is Taylor. Favourite colour: teal. Remember both facts and reply confirming. '
+          + 'Do not change the task status or move it to review until I say we are finished.',
         mode: 'agent',
         task_id: task.id,
       },
@@ -222,47 +227,47 @@ test.describe('cockpit — real agent flow', () => {
     await expect(chatInput).toBeVisible()
     await expect(chatInput).toBeEnabled()
 
-    // 4. Turn the toggle off directly — the "I see it going wrong, hold
-    // up" affordance, without needing to type anything first.
-    await page.locator('[role="switch"]').click()
-    await page.waitForTimeout(500)
-    await expect(page.locator('text=⏸ PAUSED')).toBeVisible()
+    // 4. Typing + sending while autonomous is itself the "hold up" —
+    // it interrupts the current turn and pauses, no toggle click needed.
+    // Done first, while the agent is certainly still on its first turn:
+    // a fast model can otherwise finish the task (moving it to review
+    // pauses autonomous by design) before the test gets here.
+    await chatInput.fill('Taking over now.')
+    await chatInput.press('Enter')
+    await expect(page.locator('text=⏸ PAUSED')).toBeVisible({ timeout: 10000 })
     await expect(page.locator('text=Working autonomously on the task')).toHaveCount(0)
+    await expect(page.locator('text=Taking over now.')).toBeVisible({ timeout: 5000 })
 
-    // 5. Send a message while paused — a normal back-and-forth turn,
+    // 5. Turn Autonomous back on (resumes the task — nothing is running
+    // after the interrupt, so the nudge is delivered straight away), then
+    // off again directly: the "I see it going wrong" affordance.
+    const resume = page.locator('text=Resume working on the task')
+    await page.locator('[role="switch"]').click()
+    await expect(page.locator('text=▶ AUTONOMOUS')).toBeVisible({ timeout: 5000 })
+    await expect(resume).toHaveCount(1, { timeout: 30000 })
+    await page.locator('[role="switch"]').click()
+    await expect(page.locator('text=⏸ PAUSED')).toBeVisible({ timeout: 10000 })
+
+    // 6. Send a message while paused — a normal back-and-forth turn,
     // tools still work (only reviewer/security modes are ever read-only).
     const pausedInput = page.locator('input[placeholder="Message the agent…"]')
     await expect(pausedInput).toBeVisible()
     await pausedInput.fill('What is my name?')
     await pausedInput.press('Enter')
-    await page.waitForTimeout(3000)
+    // The backend broadcasts a USER event for every delivered message.
+    await expect(page.locator('text=What is my name?')).toBeVisible({ timeout: 10000 })
 
-    // Should see the user message echoed back (the backend broadcasts a
-    // USER event for every sent message so all viewers see it).
-    await expect(page.locator('text=What is my name?')).toBeVisible({ timeout: 5000 })
-
-    // 6. Turn Autonomous back on — should resume the task (a "Resume
-    // working on the task" message gets sent under the hood).
+    // 6b. Turn Autonomous on once more — a second resume nudge, queued
+    // behind the reply above if that's still running (it never cancels a
+    // turn), so a slow model needs longer here. Nothing below depends on
+    // the agent still being autonomous afterwards.
     await page.locator('[role="switch"]').click()
-    await page.waitForTimeout(1000)
-    await expect(page.locator('text=▶ AUTONOMOUS')).toBeVisible()
-    // If the reply to "What is my name?" is still running, the resume
-    // message queues behind it (it never cancels a turn), so a slow model
-    // needs longer here.
-    await expect(page.locator('text=Resume working on the task')).toBeVisible({ timeout: 180000 })
-
-    // 6b. Typing + sending while autonomous is itself the "hold up" —
-    // pauses it, no separate toggle-off click required first.
-    const autonomousInput = page.locator('input[placeholder="Type to step in…"]')
-    await autonomousInput.fill('Taking over now.')
-    await autonomousInput.press('Enter')
-    await page.waitForTimeout(1000)
-    await expect(page.locator('text=⏸ PAUSED')).toBeVisible()
-    await expect(page.locator('text=Taking over now.')).toBeVisible({ timeout: 5000 })
+    await expect(page.locator('text=▶ AUTONOMOUS')).toBeVisible({ timeout: 5000 })
+    await expect(resume).toHaveCount(2, { timeout: 180000 })
 
     // 7. Navigate back to the Agents screen (the thread's ← goes there).
-    await page.locator('button:has-text("←")').click()
-    await page.waitForTimeout(1000)
+    await page.getByRole('button', { name: 'Back to agents' }).click()
+    await expect(page).toHaveURL(/\/agents$/)
 
     // Agent card should still be visible.
     await expect(card).toBeVisible()
@@ -482,7 +487,7 @@ test.describe('task UI', () => {
     await page.goto(`${BASE}/tasks`)
     await page.waitForTimeout(1000)
 
-    await page.locator('button:has-text("+ New task")').click()
+    await page.getByRole('button', { name: 'New task' }).click()
     await page.waitForTimeout(300)
     expect(page.url()).toContain('/tasks/new')
 
@@ -1093,7 +1098,7 @@ test.describe('task editing', () => {
     await page.goto(BASE)
     await page.waitForTimeout(1000)
 
-    await page.locator('nav >> text=Tasks').click()
+    await page.getByRole('link', { name: 'Tasks', exact: true }).click()
     await page.waitForTimeout(500)
     expect(page.url()).toContain('/tasks')
 
@@ -1200,7 +1205,10 @@ test.describe('session-task assignment', () => {
       await page.waitForTimeout(2000)
 
       // Card is visible in the Draft column.
-      const card = page.locator(`.ak-card:has-text("${task.title}")`)
+      // Match on the card's short id too: earlier runs' agents have left
+      // tasks with the same title on the board.
+      const shortId = '#' + task.id.split('-').pop()
+      const card = page.locator('.ak-card').filter({ hasText: task.title }).filter({ hasText: shortId })
       await expect(card).toBeVisible({ timeout: 5000 })
 
       // Clicking the card navigates to Task Detail, not an expand.
@@ -1217,9 +1225,7 @@ test.describe('session-task assignment', () => {
       // that wrapper is a split control holding both "start and open"
       // and "start headless", so clicking its centre lands
       // unpredictably (often on headless, which doesn't navigate).
-      const startBtn = page.locator(
-        `.ak-card:has-text("${task.title}") button[title="Start and open the thread"]`,
-      )
+      const startBtn = card.locator('button[title="Start and open the thread"]')
       await card.hover()
       await startBtn.click({ timeout: 3000 })
       await page.waitForTimeout(1000)
@@ -1232,25 +1238,20 @@ test.describe('session-task assignment', () => {
   })
 
   test('New session dialog offers open tasks to attach to', async ({ page }) => {
-    // Dashboard's own ad-hoc task-picker dropdown was replaced with a
-    // real NewSessionDialog opened from Topbar's (now-enabled) "+ New
-    // session" button — a native <select> instead of an open list of
-    // buttons, so task options are asserted via the select's contents
-    // rather than toBeVisible() (closed <select> options aren't
-    // considered "visible" by Playwright).
-    // Explicit status: 'open' — tasks default to 'draft' now, and the
-    // attach-to-task picker only offers Open tasks (a Draft task isn't
-    // ready to attach a session to yet; that's the point of Draft).
+    // The new-session dialog opens from the Agents page's "New agent"
+    // button. Its task picker is a native <select>, so options are
+    // asserted via the select's contents rather than toBeVisible()
+    // (closed <select> options aren't "visible" to Playwright).
+    // Explicit status: 'open' — tasks default to 'draft', and the
+    // attach-to-task picker only offers Open tasks.
     const t1 = await page.request.post(`${BASE}/api/tasks`, { data: { title: 'Picker task 1', status: 'open' } })
     const t2 = await page.request.post(`${BASE}/api/tasks`, { data: { title: 'Picker task 2', status: 'open' } })
     const id1 = (await t1.json()).id; const id2 = (await t2.json()).id
 
-    await page.goto(BASE)
+    await page.goto(`${BASE}/agents`)
     await page.waitForTimeout(2000)
 
-    // The Dashboard's workspace-cluster footer also has a "+ New session"
-    // link (opens the same dialog), so scope to Topbar's specifically.
-    await page.getByRole('banner').getByRole('button', { name: 'New session' }).click()
+    await page.getByRole('button', { name: 'New agent' }).click()
     await page.waitForTimeout(300)
 
     await expect(page.locator('text=Attach to task')).toBeVisible({ timeout: 3000 })
@@ -1544,7 +1545,7 @@ test.describe('agent panel tabs', () => {
     await page.request.delete(`${BASE}/api/agent/${session.id}`).catch(() => {})
   })
 
-  test('goal rail shows task details when session has task', async ({ page }) => {
+  test('the thread header links to its task, which shows the criteria', async ({ page }) => {
     test.setTimeout(120000)
 
     // Create a task with criteria and steps.
@@ -1567,14 +1568,14 @@ test.describe('agent panel tabs', () => {
     await page.goto(`${BASE}/agent/${session.id}`)
     await page.waitForTimeout(3000)
 
-    // Task title/criteria are always visible in the left goal rail —
-    // no tab click needed (that's the point of the Agent Thread redesign).
-    // The bare criterion text can also appear elsewhere on the page (a
-    // raw tool-output echo in chat, or the steering hook's "possible
-    // match" auto-log line) — the "○ " bullet prefix is unique to the
-    // rail's own rendering of an unmet criterion.
-    await expect(page.locator('text=Panel review test').first()).toBeVisible({ timeout: 10000 })
-    await expect(page.locator('text=○ Should show in panel')).toBeVisible()
+    // The header names the task and links to it; the task page holds
+    // the criteria (the thread has no goal rail, as in the design lab).
+    const link = page.getByRole('link', { name: 'Panel review test' }).first()
+    await expect(link).toBeVisible({ timeout: 10000 })
+    await link.click()
+    await page.waitForTimeout(800)
+    expect(page.url()).toContain(`/tasks/${task.id}`)
+    await expect(page.locator('text=Should show in panel').first()).toBeVisible()
 
     // Cleanup.
     await page.request.delete(`${BASE}/api/agent/${session.id}`).catch(() => {})
@@ -1691,7 +1692,7 @@ test.describe('review screen', () => {
     await authPage(page)
   })
 
-  test('list shows a task in review; detail shows its diff and approve commits + closes it out', async ({ page }) => {
+  test('review page shows the task diff, and approve commits + closes it out', async ({ page }) => {
     const { mkdtempSync, writeFileSync } = await import('fs')
     const { tmpdir } = await import('os')
     const { join } = await import('path')
@@ -1725,21 +1726,17 @@ test.describe('review screen', () => {
 
     await page.request.patch(`${BASE}/api/tasks/${task.id}`, { data: { status: 'review' } })
 
-    await page.goto(`${BASE}/review`)
+    // /review opens the first task waiting (one at a time, with a pager);
+    // the task's own URL opens it directly.
+    await page.goto(`${BASE}/review/${task.id}`)
     await page.waitForTimeout(800)
     await expect(page.locator('text=Review page task')).toBeVisible({ timeout: 5000 })
-
-    // Clicking the card head toggles the inline diff accordion now;
-    // "Review files →" is what opens the full per-file screen.
-    await page.locator('button:has-text("Review files")').first().click()
-    await page.waitForTimeout(600)
-    expect(page.url()).toContain(`/review/${task.id}`)
-    await expect(page.locator('text=a.txt')).toBeVisible()
+    await expect(page.getByRole('tab', { name: /a\.txt/ })).toBeVisible()
     await expect(page.locator('text=1 file pending')).toBeVisible()
+    // The added line shows in the diff.
+    await expect(page.locator('text=two').first()).toBeVisible()
 
-    // "Approve all" also matches a plain has-text("Approve") locator —
-    // target the per-file "Approve" button specifically.
-    await page.locator('button:has-text("Approve")').last().click()
+    await page.getByRole('button', { name: 'Approve', exact: true }).click()
     await page.waitForTimeout(500)
     await expect(page.locator('text=every file committed')).toBeVisible()
 
@@ -2036,60 +2033,6 @@ test.describe('setup wizard', () => {
 
 })
 
-// ── notification bell ────────────────────────────────────────────────────────
-
-test.describe('notification bell', () => {
-
-  test.beforeEach(async ({ page }) => {
-    await authPage(page)
-  })
-
-  test('badge count and dropdown row reflect a blocked task, and deep-links to it', async ({ page }) => {
-    const createRes = await page.request.post(`${BASE}/api/tasks`, { data: { title: 'Bell E2E task' } })
-    const task = await createRes.json()
-    await page.request.patch(`${BASE}/api/tasks/${task.id}`, { data: { status: 'blocked' } })
-
-    try {
-      await page.goto(`${BASE}/`)
-      await page.waitForTimeout(6000) // 5s notification poll interval
-
-      const badge = page.locator('button[title="Notifications"] span')
-      await expect(badge).toBeVisible()
-
-      await page.click('button[title="Notifications"]')
-      await page.waitForTimeout(300)
-      // Scoped to the topbar — a blocked task also surfaces as a card on
-      // the Dashboard itself, so an unscoped locator matches both.
-      const dropdown = page.getByRole('banner')
-      await expect(dropdown.getByText('Bell E2E task')).toBeVisible()
-      await expect(dropdown.getByText('blocked · ')).toBeVisible()
-
-      await dropdown.getByText('Bell E2E task').click()
-      await page.waitForTimeout(500)
-      expect(page.url()).toContain(`/tasks/${task.id}`)
-    } finally {
-      await page.request.delete(`${BASE}/api/tasks/${task.id}`)
-    }
-  })
-
-  test('phone-push toggle in the dropdown footer persists via the API', async ({ page }) => {
-    await page.goto(`${BASE}/`)
-    await page.waitForTimeout(600)
-
-    await page.click('button[title="Notifications"]')
-    await page.waitForTimeout(300)
-    await page.locator('text=Push blockers to phone').locator('..').getByRole('switch').click()
-    await page.waitForTimeout(300)
-
-    const settings = await (await page.request.get(`${BASE}/api/settings`)).json()
-    expect(settings.integrations.phone_push).toBe(true)
-
-    // Cleanup — restore default.
-    await page.request.put(`${BASE}/api/integrations`, { data: { phone_push: false } })
-  })
-
-})
-
 // ── workspace creation UI ────────────────────────────────────────────────────
 
 test.describe('workspace creation UI', () => {
@@ -2124,7 +2067,9 @@ test.describe('workspace creation UI', () => {
     expect(created).toBeTruthy()
     expect(created.id).toBe('dashboard-e2e')
 
-    await expect(page.locator('text=Dashboard E2E')).toBeVisible()
+    // The Agents page doesn't list workspaces; the empty-state prompt
+    // just goes away once one exists.
+    await expect(page.locator('text=No workspaces yet')).toHaveCount(0, { timeout: 5000 })
 
     await page.request.delete(`${BASE}/api/workspaces/${created.id}`)
   })
@@ -2187,17 +2132,19 @@ test.describe('workspace scope persistence', () => {
       await page.goto(`${BASE}/`)
       await page.waitForTimeout(500)
 
-      await page.click('button:has-text("All workspaces")')
+      // The shell renders a switcher per layout; role queries pick the
+      // one that's visible.
+      await page.getByRole('button', { name: /All workspaces/ }).click()
       await page.waitForTimeout(200)
-      await page.click('text=Scope E2E')
+      await page.getByRole('option', { name: /Scope E2E/ }).click()
       await page.waitForTimeout(300)
-      await expect(page.locator('button:has-text("Scope E2E")')).toBeVisible()
+      await expect(page.getByRole('button', { name: /Scope E2E/ })).toBeVisible()
 
       // Plain in-app navigation carries no ?ws= query string at all —
       // the scope must survive from React state, not the URL.
-      await page.click('nav >> text=Tasks')
+      await page.getByRole('link', { name: 'Tasks', exact: true }).click()
       await page.waitForTimeout(400)
-      await expect(page.locator('button:has-text("Scope E2E")')).toBeVisible()
+      await expect(page.getByRole('button', { name: /Scope E2E/ })).toBeVisible()
     } finally {
       await page.request.delete(`${BASE}/api/workspaces/scope-e2e`)
     }
@@ -2291,12 +2238,12 @@ test.describe('task creation and workflow protocol', () => {
       await page.goto(`${BASE}/tasks`)
       await page.waitForTimeout(600)
 
-      await page.click('button:has-text("All workspaces")')
+      await page.getByRole('button', { name: /All workspaces/ }).click()
       await page.waitForTimeout(200)
-      await page.click('text=Task Scope E2E')
+      await page.getByRole('option', { name: /Task Scope E2E/ }).click()
       await page.waitForTimeout(300)
 
-      await page.click('button:has-text("+ New task")')
+      await page.getByRole('button', { name: 'New task' }).click()
       await page.waitForTimeout(300)
       await expect(page.getByLabel('Workspace')).toHaveValue('task-scope-e2e')
       await page.getByLabel('Title').fill('Scoped task E2E')

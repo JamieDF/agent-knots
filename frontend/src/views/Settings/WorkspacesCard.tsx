@@ -1,13 +1,26 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Card, Chip, SectionLabel } from '../../components/primitives'
+import { Card, Seg, inputStyle } from '../../components/primitives'
 import ConfirmDialog from '../../components/ConfirmDialog'
 import WorkspaceDialog from '../../components/WorkspaceDialog'
-import { deleteWorkspace, fetchSettings, fetchWorkspaces, saveSettings, updateWorkspace, type Workspace } from '../../lib/api'
-import { accentTextBtnStyle, deleteBtnStyle } from './shared'
+import {
+  deleteWorkspace, fetchAgents, fetchSettings, fetchWorkflows, fetchWorkspaces, saveSettings, updateWorkspace,
+  type AgentInfo, type WorkflowInfo, type Workspace,
+} from '../../lib/api'
+import { deleteBtnStyle } from './shared'
 import { shortPath } from '../../lib/format'
+
+const FINISH: { value: string; label: string }[] = [
+  { value: 'pull_request', label: 'Open PR' },
+  { value: 'merge', label: 'Merge' },
+  { value: 'none', label: 'Leave the branch' },
+]
+const FINISH_SHORT: Record<string, string> = { pull_request: 'Open PR', merge: 'Merge', none: 'Leave branch' }
 
 export function WorkspacesCard() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
+  const [workflows, setWorkflows] = useState<WorkflowInfo[]>([])
+  const [agents, setAgents] = useState<AgentInfo[]>([])
+  const [finish, setFinish] = useState<{ action: string; when: string; gh_available: boolean }>({ action: 'merge', when: 'manual', gh_available: false })
   const [editing, setEditing] = useState<Workspace | null>(null)
   const [showAdd, setShowAdd] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<Workspace | null>(null)
@@ -17,18 +30,18 @@ export function WorkspacesCard() {
 
   const load = useCallback(() => {
     fetchWorkspaces(true).then(d => setWorkspaces(d.workspaces)).catch(() => {})
+    fetchWorkflows().then(d => setWorkflows(d.workflows)).catch(() => {})
+    fetchAgents().then(d => setAgents(d.agents)).catch(() => {})
     fetchSettings().then(s => {
       setRoot(s.workspaces.root)
       setResolvedRoot(s.workspaces.resolved_root)
+      setFinish(s.finish)
     }).catch(() => {})
   }, [])
   useEffect(() => { load() }, [load])
 
-  const saveRoot = async () => {
-    await saveSettings({
-      default_model: '', api_key: '', base_url: '', default_mode: '',
-      workspaces_root: root,
-    })
+  const saveDefaults = async (change: { workspaces_root?: string; finish_action?: string; finish_when?: string }) => {
+    await saveSettings({ default_model: '', api_key: '', base_url: '', default_mode: '', ...change })
     load()
   }
 
@@ -43,66 +56,97 @@ export function WorkspacesCard() {
 
   const active = workspaces.filter(w => !w.archived)
   const archived = workspaces.filter(w => w.archived)
+  const workflowOf = (w: Workspace) => workflows.find(f => f.used_by.includes(w.id)) ?? workflows.find(f => f.is_default)
+  const running = (w: Workspace) => agents.filter(a => a.project_id === w.id && a.role !== 'lead' && (a.running || a.pending_question)).length
 
   return (
-    <Card>
-      <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10 }}>
-        <SectionLabel>Workspaces</SectionLabel>
-        <button onClick={() => setShowAdd(true)} style={accentTextBtnStyle({ marginLeft: 'auto' })}>+ Add workspace</button>
-      </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '0 0 14px' }}>
-        <span style={{ fontSize: 12.5, color: 'var(--ink2)', whiteSpace: 'nowrap' }}>Clone workspaces into</span>
-        <input
-          aria-label="Workspaces root"
-          value={root}
-          onChange={e => setRoot(e.target.value)}
-          onBlur={saveRoot}
-          placeholder={resolvedRoot}
-          style={{
-            flex: 1, minWidth: 0, padding: '5px 8px', borderRadius: 'var(--r-sm)', fontSize: 11.5,
-            fontFamily: 'var(--font-mono)', background: 'var(--card2)', color: 'var(--ink)',
-            border: 'var(--bw) solid var(--line)',
-          }}
-        />
-      </div>
-      <div style={{ fontSize: 11, color: 'var(--mut)', margin: '-8px 0 14px' }}>
-        Leave blank for the default. Currently{' '}
-        <code style={{ fontFamily: 'var(--font-mono)' }}>{resolvedRoot}</code>. Only affects
-        workspaces created from here on — existing folders stay where they are.
-      </div>
-
-      {active.length === 0 && (
-        <div style={{ textAlign: 'center', padding: 12, color: 'var(--mut)', fontSize: 13 }}>No workspaces yet.</div>
-      )}
-      {active.map(w => (
-        <div key={w.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderBottom: 'var(--bw) solid var(--line)' }}>
-          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--mut)', minWidth: 80 }}>{w.id}</span>
-          <span style={{ fontSize: 13, color: 'var(--ink)', flex: 1 }}>{w.name}</span>
-          <span title={w.repository || undefined} style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--mut)', maxWidth: 220, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{w.repository ? shortPath(w.repository) : '—'}</span>
-          {/* Worth surfacing: it's the difference between agents
-              working on a copy and agents working in your checkout. */}
-          {w.managed && <Chip mono soft>managed</Chip>}
-          <Chip mono soft>{w.runtime || 'global'}</Chip>
-          <button onClick={() => setEditing(w)} style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--acc)' }}>Edit</button>
-          <button onClick={() => setArchived(w.id, true)} style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--mut)' }}>Archive</button>
-          <button onClick={() => setDeleteTarget(w)} style={deleteBtnStyle}>✕</button>
+    <>
+      <Card>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6, flexWrap: 'wrap' }}>
+          <div style={{ fontWeight: 600, fontSize: 16, color: 'var(--ink)', fontFamily: 'var(--font-head)', flex: 1 }}>Workspaces</div>
+          <button className="btn-secondary btn-small" onClick={() => setShowAdd(true)}>+ Add workspace</button>
         </div>
-      ))}
 
-      {archived.length > 0 && (
-        <>
-          <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--mut)', margin: '14px 0 4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Archived</div>
-          {archived.map(w => (
-            <div key={w.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderBottom: 'var(--bw) solid var(--line)', opacity: 0.6 }}>
-              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--mut)', minWidth: 80 }}>{w.id}</span>
-              <span style={{ fontSize: 13, color: 'var(--ink)', flex: 1 }}>{w.name}</span>
-              <span title={w.repository || undefined} style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--mut)', maxWidth: 220, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{w.repository ? shortPath(w.repository) : '—'}</span>
-              <button onClick={() => setArchived(w.id, false)} style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--acc)' }}>Unarchive</button>
-              <button onClick={() => setDeleteTarget(w)} style={deleteBtnStyle}>✕</button>
+        {active.length === 0 && (
+          <div style={{ textAlign: 'center', padding: 12, color: 'var(--mut)', fontSize: 13 }}>No workspaces yet.</div>
+        )}
+        {active.map(w => {
+          const wf = workflowOf(w)
+          const n = running(w)
+          return (
+            <div key={w.id} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '10px 0', borderTop: 'var(--bw) solid var(--line)' }}>
+              <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+                <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink)', overflowWrap: 'anywhere' }}>{w.name}</div>
+                <div title={w.repository || undefined} style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--mut)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {w.repository ? shortPath(w.repository) : 'no folder'}{w.default_branch ? ` ⎇ ${w.default_branch}` : ''}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                {wf && <Tag>⇄ {wf.name}</Tag>}
+                <Tag>{FINISH_SHORT[w.finish_action || finish.action] ?? 'Merge'}{w.finish_action ? '' : ' · default'}</Tag>
+                {w.managed && <Tag>managed</Tag>}
+                <Tag tone={n ? 'ok' : undefined}>{n} agent{n === 1 ? '' : 's'}</Tag>
+              </div>
+              <div style={{ display: 'flex', gap: 2, alignItems: 'center' }}>
+                <button onClick={() => setEditing(w)} className="btn-ghost btn-small" style={{ color: 'var(--acc)' }}>Settings</button>
+                <button onClick={() => setArchived(w.id, true)} className="btn-ghost btn-small" style={{ color: 'var(--mut)' }}>Archive</button>
+                <button onClick={() => setDeleteTarget(w)} aria-label={`Delete ${w.name}`} className="btn-ghost btn-small" style={deleteBtnStyle}>✕</button>
+              </div>
             </div>
-          ))}
-        </>
-      )}
+          )
+        })}
+
+        {archived.length > 0 && (
+          <>
+            <div className="section-label" style={{ margin: '14px 0 4px' }}>Archived</div>
+            {archived.map(w => (
+              <div key={w.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderTop: 'var(--bw) solid var(--line)', opacity: 0.6 }}>
+                <span style={{ fontSize: 13, color: 'var(--ink)', flex: 1 }}>{w.name}</span>
+                <span title={w.repository || undefined} style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--mut)', maxWidth: 220, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{w.repository ? shortPath(w.repository) : '—'}</span>
+                <button onClick={() => setArchived(w.id, false)} className="btn-ghost btn-small" style={{ color: 'var(--acc)' }}>Unarchive</button>
+                <button onClick={() => setDeleteTarget(w)} aria-label={`Delete ${w.name}`} className="btn-ghost btn-small" style={deleteBtnStyle}>✕</button>
+              </div>
+            ))}
+          </>
+        )}
+      </Card>
+
+      <Card style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div style={{ fontWeight: 600, fontSize: 16, color: 'var(--ink)', fontFamily: 'var(--font-head)', marginBottom: 4 }}>Defaults for new workspaces</div>
+        <div className="defaults-grid">
+          <div>
+            <div className="section-label" style={{ marginBottom: 6 }}>Each agent works on</div>
+            <div style={{ fontSize: 13.5, color: 'var(--ink)' }}>Its own branch, in its own worktree</div>
+            <div style={{ fontSize: 12, color: 'var(--mut)', marginTop: 2 }}>So agents on the same repo never step on each other or on your checkout.</div>
+          </div>
+          <div>
+            <div className="section-label" style={{ marginBottom: 6 }}>Approved work</div>
+            <Seg label="Approved work" value={finish.action} onChange={v => saveDefaults({ finish_action: v })}
+              options={FINISH.filter(f => f.value !== 'pull_request' || finish.gh_available || finish.action === 'pull_request')} />
+            <label style={{ display: 'flex', gap: 8, alignItems: 'center', minHeight: 40, fontSize: 13, color: 'var(--ink2)', marginTop: 4 }}>
+              <input type="checkbox" checked={finish.when === 'on_approve'} disabled={finish.action === 'none'}
+                onChange={e => saveDefaults({ finish_when: e.target.checked ? 'on_approve' : 'manual' })} style={{ width: 18, height: 18 }} />
+              Do it as soon as you approve
+            </label>
+            {!finish.gh_available && <div style={{ fontSize: 12, color: 'var(--mut)' }}>Opening a PR needs the gh CLI.</div>}
+          </div>
+          <div style={{ gridColumn: '1 / -1' }}>
+            <div className="section-label" style={{ marginBottom: 6 }}>Clone new repos into</div>
+            <input
+              aria-label="Workspaces root"
+              value={root}
+              onChange={e => setRoot(e.target.value)}
+              onBlur={() => saveDefaults({ workspaces_root: root })}
+              placeholder={resolvedRoot}
+              style={{ ...inputStyle, fontFamily: 'var(--font-mono)', fontSize: 12.5, minHeight: 40 }}
+            />
+            <div style={{ fontSize: 12, color: 'var(--mut)', marginTop: 4 }}>
+              Leave blank for the default ({resolvedRoot}). Existing folders stay where they are.
+            </div>
+          </div>
+        </div>
+        <div style={{ fontSize: 12, color: 'var(--mut)', marginTop: 4 }}>A workspace's own settings override these.</div>
+      </Card>
 
       {(showAdd || editing) && (
         <WorkspaceDialog
@@ -133,7 +177,14 @@ export function WorkspacesCard() {
           </label>
         )}
       </ConfirmDialog>
-    </Card>
+    </>
+  )
+}
+
+function Tag({ tone, children }: { tone?: 'ok'; children: React.ReactNode }) {
+  return (
+    <span style={{ fontSize: 12, fontWeight: 600, padding: '3px 8px', borderRadius: 'var(--r-sm)', whiteSpace: 'nowrap',
+      background: tone === 'ok' ? 'var(--ok-soft)' : 'var(--card2)', color: tone === 'ok' ? 'var(--ok)' : 'var(--ink2)' }}>{children}</span>
   )
 }
 

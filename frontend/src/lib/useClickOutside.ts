@@ -1,7 +1,7 @@
 import { useEffect, type RefObject } from 'react'
 
 /** Closes a dropdown/menu on a mousedown outside its ref'd container —
- * was duplicated identically in WorkspaceSwitcher and NotificationBell.
+ * is shared by the dropdowns (workspace switcher, menus).
  * Only depends on `open`, matching both original call sites — `ref` is
  * a stable ref object and `onOutside` is read fresh via closure each
  * time the listener fires, so there's no staleness risk from omitting

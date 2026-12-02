@@ -598,6 +598,39 @@ class TestTaskEdits:
         assert delivered == []
 
 
+class TestTaskParentAndWhoMet:
+    """Split tasks point at the task they came from, and each met
+    criterion records who marked it."""
+
+    @pytest.mark.asyncio
+    async def test_parent_and_children_round_trip(self, authed_client):
+        big = (await authed_client.post("/api/tasks", json={"title": "Big"})).json()
+        part = (await authed_client.post("/api/tasks", json={"title": "Part", "parent": big["id"]})).json()
+        assert part["parent"] == {"id": big["id"], "title": "Big"}
+        got = (await authed_client.get(f"/api/tasks/{big['id']}")).json()
+        assert [c["id"] for c in got["children"]] == [part["id"]]
+        listed = (await authed_client.get("/api/tasks")).json()["tasks"]
+        assert next(t for t in listed if t["id"] == part["id"])["parent"] == big["id"]
+
+        cleared = (await authed_client.patch(f"/api/tasks/{part['id']}", json={"parent": ""})).json()
+        assert cleared["parent"] is None
+
+    @pytest.mark.asyncio
+    async def test_a_task_cannot_be_its_own_parent(self, authed_client):
+        t = (await authed_client.post("/api/tasks", json={"title": "Loop"})).json()
+        resp = await authed_client.patch(f"/api/tasks/{t['id']}", json={"parent": t["id"]})
+        assert resp.status_code == 422
+
+    @pytest.mark.asyncio
+    async def test_toggling_a_criterion_records_who_and_unmarking_clears_it(self, authed_client):
+        t = (await authed_client.post("/api/tasks", json={"title": "C", "acceptance_criteria": ["One"]})).json()
+        met = (await authed_client.post(f"/api/tasks/{t['id']}/criteria/toggle", json={"criterion": "One", "met": True})).json()
+        assert met["criteria_met_by"]["One"]["by"] == "human"
+        assert met["criteria_met_by"]["One"]["at"]
+        unmet = (await authed_client.post(f"/api/tasks/{t['id']}/criteria/toggle", json={"criterion": "One", "met": False})).json()
+        assert unmet["criteria_met_by"] == {}
+
+
 class TestTaskDependencyGate:
     """Ticket dependencies: task A can declare it depends on task B, and
     can't be started (moved to in_progress) until B is done."""
@@ -982,7 +1015,7 @@ class TestWorkspaceAPI:
             # "" on both = inherit the global finish defaults.
             "finish_action": "", "finish_when": "",
             "runtime": "", "provider": "", "tags": [], "auto_assign": False, "max_concurrent": 2,
-            "workflow": "", "archived": False,
+            "workflow": "", "default_branch": "main", "archived": False,
             "created_at": resp.json()["created_at"],
         }
 
@@ -1812,6 +1845,32 @@ class TestReviewAPI:
 
         updated = (await authed_client.get(f"/api/tasks/{task['id']}")).json()
         assert updated["status"] == "review"
+
+    @pytest.mark.asyncio
+    async def test_discard_deletes_the_branch_and_worktree_and_abandons_the_task(self, authed_client, tmp_path):
+        task, repo, branch = await self._reviewable_task(authed_client, tmp_path, "rtd1")
+        # Move the work into a linked worktree, the way agents run.
+        subprocess.run(["git", "checkout", "-q", "-b", "elsewhere"], cwd=repo, capture_output=True)
+        wt = tmp_path / "rtd1-wt"
+        subprocess.run(["git", "worktree", "add", "-q", str(wt), branch], cwd=repo, capture_output=True)
+        (wt / "a.txt").write_text("thrown away\n")
+
+        resp = await authed_client.post("/api/review/discard", json={"task_id": task["id"]})
+        assert resp.status_code == 200
+        assert resp.json()["branch_deleted"] is True
+        assert not wt.exists()
+        branches = subprocess.run(["git", "branch"], cwd=repo, capture_output=True, text=True).stdout
+        assert branch not in branches
+        assert (await authed_client.get(f"/api/tasks/{task['id']}")).json()["status"] == "abandoned"
+
+    @pytest.mark.asyncio
+    async def test_discard_refuses_the_branch_checked_out_in_your_own_copy(self, authed_client, tmp_path):
+        task, repo, branch = await self._reviewable_task(authed_client, tmp_path, "rtd2")
+        resp = await authed_client.post("/api/review/discard", json={"task_id": task["id"]})
+        assert resp.status_code == 409
+        branches = subprocess.run(["git", "branch"], cwd=repo, capture_output=True, text=True).stdout
+        assert branch in branches
+        assert (await authed_client.get(f"/api/tasks/{task['id']}")).json()["status"] == "review"
 
     @pytest.mark.asyncio
     async def test_reject_does_not_discard_changes_and_moves_task_back_to_in_progress(
@@ -2653,6 +2712,36 @@ class TestProvidersAndIntegrationsAPI:
         assert data["providers"][0]["is_default"] is True
 
     @pytest.mark.asyncio
+    async def test_the_environment_provider_is_listed_copied_and_made_default(self, authed_client, monkeypatch):
+        monkeypatch.setenv("AGENT_KNOTS_MODEL", "env-model")
+        monkeypatch.setenv("AGENT_KNOTS_API_KEY", "sk-env-secret")
+        await authed_client.post("/api/settings/providers", json={"name": "minimax", "model": "m", "api_key": "k"})
+        await authed_client.post("/api/settings/providers/minimax/default")
+        listed = (await authed_client.get("/api/settings")).json()["providers"]
+        env = next(p for p in listed if p["name"] == "environment")
+        assert env["from_env"] and env["model"] == "env-model" and not env["is_default"]
+
+        copied = await authed_client.post("/api/settings/providers/environment/copy", json={"name": "local"})
+        assert copied.status_code == 200 and "sk-env-secret" not in copied.text
+        assert any(p["name"] == "local" and p["key_set"] for p in copied.json()["providers"])
+
+        assert (await authed_client.post("/api/settings/providers/environment/default")).status_code == 200
+        listed = (await authed_client.get("/api/settings")).json()["providers"]
+        assert next(p for p in listed if p["name"] == "environment")["is_default"]
+
+    @pytest.mark.asyncio
+    async def test_routing_saves_and_checks_names(self, authed_client):
+        await authed_client.post("/api/settings/providers", json={"name": "minimax", "api_key": "k"})
+        ok = await authed_client.put("/api/settings/routing", json={"lead": "minimax", "offline": "fallback"})
+        assert ok.json()["routing"] == {"lead": "minimax", "agents": "", "offline": "fallback"}
+        assert (await authed_client.get("/api/settings")).json()["routing"]["lead"] == "minimax"
+        assert (await authed_client.put("/api/settings/routing", json={"agents": "nope"})).status_code == 400
+        assert (await authed_client.put("/api/settings/routing", json={"offline": "maybe"})).status_code == 400
+        # Removing the provider sends what was routed to it back to the default.
+        await authed_client.delete("/api/settings/providers/minimax")
+        assert (await authed_client.get("/api/settings")).json()["routing"]["lead"] == ""
+
+    @pytest.mark.asyncio
     async def test_delete_unknown_provider_404s(self, authed_client):
         resp = await authed_client.delete("/api/settings/providers/nonexistent")
         assert resp.status_code == 404
@@ -3106,3 +3195,88 @@ class TestReviewInWorktrees:
         assert head == "main"
         assert (repo / "a.txt").read_text() == "one\n"
         await authed_client.delete(f"/api/agent/{session.id}")
+
+
+class TestReviewShowsCommittedWork:
+    """Review used to diff only uncommitted changes, so an agent that
+    committed as it went left Review empty. It now shows everything the
+    branch changed since it left main, marking which files are already
+    committed."""
+
+    async def _task_with_committed_work(self, authed_client, tmp_path, ws_id):
+        from agent_knots.gitutil import session_branch_name
+
+        repo = tmp_path / ws_id
+        repo.mkdir()
+        run = lambda *a: subprocess.run(["git", *a], cwd=repo, capture_output=True)  # noqa: E731
+        run("init", "-q", "-b", "main")
+        run("config", "user.email", "t@example.com")
+        run("config", "user.name", "T")
+        (repo / "a.txt").write_text("one\n")
+        run("add", "a.txt")
+        run("commit", "-qm", "init")
+
+        await authed_client.post("/api/workspaces", json={"id": ws_id, "name": ws_id, "repository": str(repo)})
+        task = (await authed_client.post("/api/tasks", json={"title": "Committed work", "project": ws_id})).json()
+        run("checkout", "-q", "-b", session_branch_name(task["id"], "Committed work", ""))
+        (repo / "b.txt").write_text("new\nfile\n")
+        run("add", "b.txt")
+        run("commit", "-qm", "agent work")
+        await authed_client.patch(f"/api/tasks/{task['id']}", json={"status": "review"})
+        return task, repo
+
+    @pytest.mark.asyncio
+    async def test_committed_files_are_listed_with_their_diff(self, authed_client, tmp_path):
+        task, repo = await self._task_with_committed_work(authed_client, tmp_path, "rc1")
+        (repo / "a.txt").write_text("one\ntwo\n")  # plus one uncommitted edit
+
+        diffs = (await authed_client.get("/api/review/diffs", params={"task_id": task["id"]})).json()["diffs"]
+        by_file = {d["file"]: d for d in diffs}
+        assert set(by_file) == {"a.txt", "b.txt"}
+        assert by_file["b.txt"]["committed"] is True
+        assert by_file["b.txt"]["added"] == 2
+        assert by_file["a.txt"]["committed"] is False
+
+        text = (await authed_client.get(
+            "/api/review/diff", params={"task_id": task["id"], "file": "b.txt"},
+        )).json()["diff"]
+        assert "+new" in text
+
+        listed = (await authed_client.get("/api/review/tasks")).json()["tasks"]
+        assert listed[0]["file_count"] == 2
+
+    @pytest.mark.asyncio
+    async def test_approving_a_committed_file_commits_nothing_and_keep_open_holds_review(
+        self, authed_client, tmp_path,
+    ):
+        task, repo = await self._task_with_committed_work(authed_client, tmp_path, "rc2")
+        (repo / "a.txt").write_text("one\ntwo\n")
+        log_before = subprocess.run(["git", "log", "--oneline"], cwd=repo, capture_output=True, text=True).stdout
+
+        resp = await authed_client.post(
+            "/api/review/approve", json={"task_id": task["id"], "file": "b.txt", "keep_open": True},
+        )
+        assert resp.json()["status"] == "reviewed"
+        assert subprocess.run(["git", "log", "--oneline"], cwd=repo, capture_output=True, text=True).stdout == log_before
+        assert (await authed_client.get(f"/api/tasks/{task['id']}")).json()["status"] == "review"
+
+        # Approving the last pending file commits it and closes the task.
+        resp = await authed_client.post("/api/review/approve", json={"task_id": task["id"], "file": "a.txt"})
+        assert resp.json()["status"] == "committed"
+        assert resp.json()["task_status"] == "done"
+
+    @pytest.mark.asyncio
+    async def test_keep_open_commits_the_file_but_leaves_the_task_in_review(self, authed_client, tmp_path):
+        task, repo = await self._task_with_committed_work(authed_client, tmp_path, "rc3")
+        (repo / "a.txt").write_text("one\ntwo\n")
+
+        resp = await authed_client.post(
+            "/api/review/approve", json={"task_id": task["id"], "file": "a.txt", "keep_open": True},
+        )
+        assert resp.json()["status"] == "committed"
+        assert "task_status" not in resp.json()
+        assert (await authed_client.get(f"/api/tasks/{task['id']}")).json()["status"] == "review"
+
+        # Still listed for review, now as committed.
+        diffs = (await authed_client.get("/api/review/diffs", params={"task_id": task["id"]})).json()["diffs"]
+        assert {d["file"]: d["committed"] for d in diffs} == {"a.txt": True, "b.txt": True}

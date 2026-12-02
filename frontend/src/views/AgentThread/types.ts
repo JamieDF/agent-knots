@@ -1,7 +1,7 @@
 import type { SSEEvent } from '../../lib/sse'
 
 export interface EventItem extends SSEEvent { id: number; result?: SSEEvent }
-export type Tab = 'terminal' | 'files' | 'commands' | 'browser'
+export type Tab = 'terminal' | 'files' | 'diff' | 'commands' | 'browser'
 
 export interface BrowserTab { id: string; url: string }
 

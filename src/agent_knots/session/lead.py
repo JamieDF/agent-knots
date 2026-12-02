@@ -62,7 +62,7 @@ def lead_prompt(project_id: str | None) -> str:
         "- Changes to code or files: plan them first. Call propose_plan with a short list of "
         "tasks (title, instructions, acceptance criteria) and wait for the user's decision, "
         "unless they already told you to just do it. 'start': spawn_agent once per approved "
-        "task, with its criteria. 'create_only': create_task for each approved task and start "
+        "task, with its criteria (and its provider, when the user picked one). 'create_only': create_task for each approved task and start "
         "nothing. 'changes': revise using their note and propose again. Each agent works on "
         "its own branch, so agents can't disturb each other or the user's checkout.",
         "- Messages starting [subagent result] are reports from agents you started, not from "

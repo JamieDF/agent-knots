@@ -110,10 +110,17 @@ class Task:
     # required before the task can transition to DONE.
     acceptance_criteria: list[str] = field(default_factory=list)
     criteria_met: list[str] = field(default_factory=list)
+    # Who marked each met criterion and when: {criterion: {"by", "at"}}.
+    # "by" is "human" or "agent:<name>". Only kept for criteria still met.
+    criteria_met_by: dict[str, dict] = field(default_factory=dict)
     out_of_scope: list[str] = field(default_factory=list)
 
     # Structured plan.
     steps: list[Step] = field(default_factory=list)
+
+    # The task this one was split out of ("" for a top-level task): set
+    # when an agent working a task creates another, or by hand.
+    parent: str = ""
 
     # Dependencies on other task IDs.
     dependencies: list[str] = field(default_factory=list)

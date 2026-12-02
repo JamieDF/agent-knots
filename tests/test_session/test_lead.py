@@ -348,6 +348,12 @@ class TestPlanApproval:
             "note": "make it smaller",
         }
         assert interpret_plan_answer(json.dumps({"decision": "start", "approved": []}), self.TASKS)["decision"] == "changes"
+        # The card can pick a provider per task; it rides along on the task.
+        picked = interpret_plan_answer(json.dumps({
+            "decision": "start", "approved": [0, 1], "providers": {"1": "secondary"},
+        }), self.TASKS)
+        assert "provider" not in picked["approved"][0]
+        assert picked["approved"][1]["provider"] == "secondary"
 
     @pytest.mark.asyncio
     async def test_the_lead_waits_on_the_plan_card_and_gets_the_decision(self, home, sessions_dir, workspaces):

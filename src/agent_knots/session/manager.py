@@ -116,6 +116,9 @@ class Session:
     tokens_used: int = 0
     cost_usd: float = 0.0
     model: str = ""
+    # The provider profile this session's model came from ("primary"
+    # when no profiles are saved). Display only.
+    provider_name: str = ""
     started_at: float = field(default_factory=time.time)
 
     # Git branch this session works on. None = no branch (not a repo, no
@@ -320,6 +323,7 @@ class SessionManager:
         resume_messages: list[Any] | None = None,
         resume_history: list[dict[str, Any]] | None = None,
         resume_started_at: float | None = None,
+        provider: str = "",
     ) -> Session:
         """Start a new Strands-powered agent session.
 
@@ -366,7 +370,19 @@ class SessionManager:
         # are handled inside resolve_provider itself).
         from agent_knots.provider import resolve_provider
 
-        if not model and not api_key and not base_url and (role or project_id):
+        provider_name = ""
+        if provider and not model and not api_key and not base_url:
+            # A provider profile picked by name (a plan's per-task choice).
+            from agent_knots.provider import resolve_provider_profile
+
+            cfg = resolve_provider_profile(provider)
+            if cfg is None:
+                raise RuntimeError(f"No provider named {provider!r}. See Settings → Models.")
+            model, api_key, base_url = cfg.model, cfg.api_key, cfg.base_url
+            provider_name = provider
+        elif not model and not api_key and not base_url:
+            provider_name = self._provider_name_for_session(role, project_id)
+        if not model and not api_key and not base_url:
             # No explicit override — check role then workspace for a
             # named provider profile.
             resolved = self._resolve_provider_for_session(role, project_id)
@@ -374,6 +390,10 @@ class SessionManager:
                 model, api_key, base_url = resolved
 
         provider = resolve_provider(model=model, api_key=api_key, base_url=base_url)
+        if provider_name and not resume_id:
+            swap = await self._apply_offline_policy(provider_name)
+            if swap:
+                provider_name, provider = swap
         if not provider.is_configured:
             raise RuntimeError(
                 "No API key configured. Set one via:\n"
@@ -483,6 +503,7 @@ class SessionManager:
             project_id=project_id,
             working_dir=resolved_working_dir,
             model=provider.model,
+            provider_name=provider_name,
             branch=branch_result.name,
             branch_created=branch_result.created,
             worktree_created=branch_result.worktree_created,
@@ -1792,6 +1813,93 @@ class SessionManager:
         return get_runtime_type()
 
     @staticmethod
+    async def _apply_offline_policy(name: str) -> tuple[str, Any] | None:
+        """Settings → Models → "When a provider is offline", applied as an
+        agent starts. Returns a (name, ProviderConfig) to start on instead,
+        or None to go ahead; raises if the policy says not to start."""
+        from agent_knots.settings import load as load_settings
+
+        policy = load_settings().offline_policy
+        if policy == "try":
+            return None
+        try:
+            from agent_knots.cockpit.web.routes.models import check_models
+
+            health = await check_models()
+        except Exception:
+            return None
+        state = next((h["state"] for h in health if h["name"] == name), None)
+        if state is None or state == "online":
+            return None
+        if policy == "stop":
+            raise RuntimeError(
+                f"The {name} provider is {state}, so the agent wasn't started. "
+                "Settings → Models says not to start agents on an offline provider."
+            )
+        from agent_knots.provider import resolve_provider_profile
+
+        for h in health:
+            if h["state"] == "online" and h["name"] != name:
+                cfg = resolve_provider_profile(h["name"])
+                if cfg is None and h["name"] == "primary":
+                    continue
+                if cfg is not None and cfg.is_configured:
+                    return h["name"], cfg
+        return None
+
+    @staticmethod
+    def _provider_name_for_session(role_key: str, project_id: str | None) -> str:
+        """Which provider a session with no explicit model ends up on, by
+        name, following _resolve_provider_for_session's tiers, then the
+        default. "primary" when no profiles are saved (what the sidebar
+        calls the env/settings one); "environment" for the environment
+        variables' config beside saved profiles."""
+        from agent_knots.provider import ENV_PROVIDER, env_provider
+        from agent_knots.settings import load as load_settings
+
+        try:
+            s = load_settings()
+            names = {p.name for p in s.providers}
+            if not names:
+                return "primary"
+            has_env = env_provider() is not None
+            if has_env:
+                names.add(ENV_PROVIDER)
+            routed = SessionManager._routed_provider_name(role_key, project_id)
+            if routed in names:
+                return routed
+            if s.default_provider in names:
+                return s.default_provider
+            return ENV_PROVIDER if has_env else ""
+        except Exception:
+            return ""
+
+    @staticmethod
+    def _routed_provider_name(role_key: str, project_id: str | None) -> str:
+        """The provider name the tiers pick, before the default: the
+        lead's routing for a lead; otherwise the workflow role's, the
+        workspace's, then spawned agents' routing. "" if none is set."""
+        from agent_knots.settings import load as load_settings
+
+        s = load_settings()
+        if role_key == "lead":
+            return s.lead_provider
+        if role_key:
+            from agent_knots.workflows.store import WorkflowStore
+
+            roles = WorkflowStore().for_project(project_id).roles
+            role = next((r for r in roles if r.key == role_key), None)
+            if role and role.provider:
+                return role.provider
+        if project_id:
+            from agent_knots.storage import project_store
+
+            proj = project_store().get(project_id)
+            if proj and proj.provider:
+                return proj.provider
+        return s.agent_provider
+
+    @staticmethod
     def _resolve_provider_for_session(
         role_key: str, project_id: str | None,
     ) -> tuple[str, str, str | None] | None:
@@ -1803,6 +1911,15 @@ class SessionManager:
         Mirrors _resolve_runtime_type's pattern: most specific wins.
         """
         from agent_knots.provider import resolve_provider_profile
+        from agent_knots.settings import load as load_settings
+
+        routing = load_settings()
+        # A lead runs on the lead's provider (Settings → Models → Who
+        # runs what), when one is set.
+        if role_key == "lead" and routing.lead_provider:
+            cfg = resolve_provider_profile(routing.lead_provider)
+            if cfg:
+                return (cfg.model, cfg.api_key, cfg.base_url)
 
         # Role tier — a role-triggered session (Planner/Builder/Reviewer)
         # can specify its own provider for e.g. a cheaper review model.
@@ -1829,6 +1946,12 @@ class SessionManager:
                 cfg = resolve_provider_profile(proj.provider)
                 if cfg:
                     return (cfg.model, cfg.api_key, cfg.base_url)
+
+        # Spawned agents' provider (Who runs what), for any non-lead.
+        if role_key != "lead" and routing.agent_provider:
+            cfg = resolve_provider_profile(routing.agent_provider)
+            if cfg:
+                return (cfg.model, cfg.api_key, cfg.base_url)
 
         return None
 

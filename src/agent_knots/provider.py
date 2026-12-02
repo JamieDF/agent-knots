@@ -5,6 +5,11 @@ API keys and model settings are resolved in this order of precedence:
   2. Environment variables (AGENT_KNOTS_API_KEY, AGENT_KNOTS_MODEL, AGENT_KNOTS_BASE_URL)
   3. Settings in state.db — persistent configuration
 
+except that a saved provider picked as the default in Settings → Models
+outranks the environment: picking one there is an explicit choice. The
+environment's config is itself listed there as the "environment"
+provider, and can be made the default again.
+
 The settings agent section fields:
     default_model: openai/gpt-4o-mini
     api_key: sk-...
@@ -28,6 +33,10 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+
+# The name the environment-variable config goes by beside saved profiles.
+ENV_PROVIDER = "environment"
+_ENV_VARS = ("AGENT_KNOTS_MODEL", "AGENT_KNOTS_API_KEY", "AGENT_KNOTS_BASE_URL")
 
 
 @dataclass
@@ -60,17 +69,16 @@ def resolve_provider(
     # Start with settings file (lowest priority).
     settings = _load_settings()
 
-    resolved_model = settings.get("default_model", "openai/gpt-4o-mini")
-    resolved_key = settings.get("api_key", "")
-    resolved_url = settings.get("base_url", None)
-
-    # Env vars override settings file.
-    if env_model := os.environ.get("AGENT_KNOTS_MODEL"):
-        resolved_model = env_model
-    if env_key := os.environ.get("AGENT_KNOTS_API_KEY"):
-        resolved_key = env_key
-    if env_url := os.environ.get("AGENT_KNOTS_BASE_URL"):
-        resolved_url = env_url
+    cfg = {
+        "model": settings.get("default_model", "openai/gpt-4o-mini"),
+        "key": settings.get("api_key", ""),
+        "url": settings.get("base_url", None),
+    }
+    # Env vars override settings file, unless a saved profile was picked
+    # as the default (Settings → Models → Set default).
+    if not settings.get("profile_is_default"):
+        _apply_env(cfg)
+    resolved_model, resolved_key, resolved_url = cfg["model"], cfg["key"], cfg["url"]
 
     # CLI flags override everything.
     if model:
@@ -87,6 +95,27 @@ def resolve_provider(
     )
 
 
+def _apply_env(cfg: dict) -> None:
+    if env_model := os.environ.get("AGENT_KNOTS_MODEL"):
+        cfg["model"] = env_model
+    if env_key := os.environ.get("AGENT_KNOTS_API_KEY"):
+        cfg["key"] = env_key
+    if env_url := os.environ.get("AGENT_KNOTS_BASE_URL"):
+        cfg["url"] = env_url
+
+
+def env_provider() -> ProviderConfig | None:
+    """The provider the environment variables describe, or None if none
+    of them is set. A variable that isn't set falls back to settings."""
+    if not any(os.environ.get(v) for v in _ENV_VARS):
+        return None
+    settings = _load_settings()
+    cfg = {"model": settings.get("default_model") or "openai/gpt-4o-mini",
+           "key": settings.get("api_key", ""), "url": settings.get("base_url") or None}
+    _apply_env(cfg)
+    return ProviderConfig(model=cfg["model"], api_key=cfg["key"], base_url=cfg["url"])
+
+
 def _load_settings() -> dict[str, str]:
     """Load the agent section from settings, if present."""
     from agent_knots.settings import load as load_settings
@@ -96,6 +125,7 @@ def _load_settings() -> dict[str, str]:
         "default_model": s.agent.default_model,
         "api_key": s.agent.api_key,
         "base_url": s.agent.base_url,
+        "profile_is_default": any(p.name == s.default_provider for p in s.providers),
     }
 
 
@@ -110,6 +140,8 @@ def resolve_provider_profile(name: str) -> ProviderConfig | None:
     """
     if not name:
         return None
+    if name == ENV_PROVIDER:
+        return env_provider()
     from agent_knots.settings import load as load_settings
 
     s = load_settings()

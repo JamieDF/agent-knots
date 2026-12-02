@@ -2,11 +2,15 @@
 approve/reject flow for each one's file changes.
 
 Diffs are still derived live from git (no separate capture/staging
-layer) — pending diffs are just the task's branch's current uncommitted
-changes in its workspace. Approve stages+commits a file (or everything
-remaining); once nothing is left pending, the task is moved to done
-(refused, staying in review, if acceptance criteria aren't met — the
-commit itself still stands either way).
+layer): everything the task's branch changed since it left its base,
+whether the agent committed it or left it uncommitted. Each file says
+which (`committed`). Approve stages+commits a file (or everything
+remaining); approving a file that's already committed commits nothing
+and only records that you've looked at it, which the screen tracks.
+Once nothing uncommitted is left, the task is moved to done unless the
+request says to keep it open (`keep_open`, sent while files you haven't
+approved remain) — refused, staying in review, if acceptance criteria
+aren't met; the commit itself still stands either way.
 
 Git is optional throughout. A workspace can be a plain folder — for
 writing, research, planning, or just a repo the user never initialised
@@ -35,12 +39,19 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 
-from agent_knots.cockpit.web.models import ReviewApproveRequest, ReviewRejectRequest
+from agent_knots.cockpit.web.models import (
+    ReviewApproveRequest,
+    ReviewDiscardRequest,
+    ReviewRejectRequest,
+)
 from agent_knots.gitutil import (
-    _git_diff_for_file,
     _git_diff_stat,
+    _git_review_diff_for_file,
+    _git_review_stat,
     _run_git,
     current_branch,
+    discard_branch_async,
+    review_base,
     task_branch,
     worktree_for_branch,
 )
@@ -96,6 +107,21 @@ def _task_branch(task: Task, session: Any) -> str:
     """The branch a task's work is on, falling back to the
     deterministic name when there's no live session to ask."""
     return (session.branch if session and session.branch else None) or task_branch(task)
+
+
+def _task_review_base(task: Task, repo: Path, session: Any) -> str | None:
+    """The commit this task's branch started from: the merge-base with
+    the branch the session forked from, else the workspace's default
+    branch. None if neither can be found here."""
+    proj = project_store().get(task.project) if task.project else None
+    base = (session.branch_base if session is not None and getattr(session, "branch_base", "") else "") \
+        or (proj.default_branch if proj else "") or "main"
+    return review_base(repo, base)
+
+
+def _review_stat(task: Task, repo: Path, session_manager: Any) -> list[dict]:
+    session = _task_session(task, session_manager)
+    return _git_review_stat(repo, _task_review_base(task, repo, session))
 
 
 def _require_repo(task: Task) -> Path:
@@ -180,7 +206,7 @@ def create_router(session_manager: Any) -> APIRouter:
             total_added = 0
             total_deleted = 0
             if repo is not None:
-                stat = _git_diff_stat(repo)
+                stat = _review_stat(task, repo, session_manager)
                 file_count = len(stat)
                 total_added = sum(f["added"] for f in stat)
                 total_deleted = sum(f["deleted"] for f in stat)
@@ -215,15 +241,18 @@ def create_router(session_manager: Any) -> APIRouter:
             "has_repo": True,
             "branch": current_branch(repo),
             "diffs": [
-                {"file": f["path"], "added": f["added"], "deleted": f["deleted"]}
-                for f in _git_diff_stat(repo)
+                {"file": f["path"], "added": f["added"], "deleted": f["deleted"],
+                 "committed": f["committed"]}
+                for f in _review_stat(task, repo, session_manager)
             ],
         }
 
     @router.get("/api/review/diff")
     async def get_review_diff(task_id: str = Query(...), file: str = Query(...)):
         task = _task_or_404(task_id)
-        return {"diff": _git_diff_for_file(_require_repo(task), file)}
+        repo = _require_repo(task)
+        base = _task_review_base(task, repo, _task_session(task, session_manager))
+        return {"diff": _git_review_diff_for_file(repo, base, file)}
 
     @router.post("/api/review/approve")
     async def approve_review(body: ReviewApproveRequest):
@@ -241,7 +270,13 @@ def create_router(session_manager: Any) -> APIRouter:
         # cases: an agent that committed its own work to the branch, and
         # a freshly cloned repo whose task branches exist only as remote
         # refs (which is exactly what the playground ships).
-        if repo is not None and _git_diff_stat(repo):
+        # A file that's already committed on the branch has nothing to
+        # stage: approving it is only the reviewer saying they've read it.
+        pending = _git_diff_stat(repo) if repo is not None else []
+        if body.file and not any(f["path"] == body.file for f in pending):
+            pending = []
+            result["status"] = "reviewed"
+        if pending:
             branch = _task_branch(task, _task_session(task, session_manager))
             actual = current_branch(repo)
             if actual != branch:
@@ -267,7 +302,7 @@ def create_router(session_manager: Any) -> APIRouter:
         # immediately. The gate itself is task logic, not git logic:
         # set_status refusing on unmet acceptance criteria is what makes
         # this a real review either way.
-        if repo is None or not _git_diff_stat(repo):
+        if not body.keep_open and (repo is None or not _git_diff_stat(repo)):
             store = task_store()
             old_status = task.status.value
             try:
@@ -309,7 +344,10 @@ def create_router(session_manager: Any) -> APIRouter:
         if body.file:
             rejected_files = [body.file]
         elif repo is not None:
-            rejected_files = [f["path"] for f in _git_diff_stat(repo)]
+            rejected_files = [
+                f["path"] for f in _review_stat(task, repo, session_manager)
+                if f["path"] not in body.approved_files
+            ]
         else:
             rejected_files = []
         message = _feedback_message(body.approved_files, rejected_files, body.reason)
@@ -331,5 +369,31 @@ def create_router(session_manager: Any) -> APIRouter:
             resumed_session_id = resumed.id
 
         return {"status": "rejected", "task_status": task.status.value, "session_id": resumed_session_id}
+
+    @router.post("/api/review/discard")
+    async def discard_review(body: ReviewDiscardRequest):
+        """Reject the work outright: stop the agent, delete its branch
+        and worktree with everything on them, and abandon the task."""
+        task = _task_or_404(body.task_id)
+        if task.status != TaskStatus.REVIEW:
+            raise HTTPException(status_code=400, detail="Task is not in review")
+        session = _task_session(task, session_manager)
+        branch = _task_branch(task, session)
+        if session is not None:
+            await session_manager.stop(session.id)
+        repo = _task_repo(task)
+        deleted = False
+        if repo is not None:
+            deleted = await discard_branch_async(repo, branch)
+            if not deleted:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Couldn't delete {branch}: it's checked out in your own copy of the repo",
+                )
+        store = task_store()
+        old_status = task.status.value
+        task = store.set_status(task.id, TaskStatus.ABANDONED, actor="human")
+        maybe_fire_role_triggers(session_manager, old_status, task.status.value, task)
+        return {"status": "discarded", "task_status": task.status.value, "branch": branch, "branch_deleted": deleted}
 
     return router

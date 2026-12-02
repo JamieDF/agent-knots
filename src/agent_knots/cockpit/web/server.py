@@ -26,6 +26,7 @@ from agent_knots.cockpit.web.routes import (
     fs,
     lead,
     mcp,
+    models,
     playground,
     review,
     tasks,
@@ -158,6 +159,7 @@ def create_app(
     app.include_router(workflows.create_router())
     app.include_router(review.create_router(session_manager))
     app.include_router(fs.create_router())
+    app.include_router(models.create_router())
     app.include_router(wastebin.create_router(session_manager))
 
     @app.get("/api/health")
