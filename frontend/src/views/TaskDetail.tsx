@@ -2,23 +2,24 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import {
   fetchTask, updateTask, deleteTask, toggleCriterion, createSession, fetchTaskAgents, fetchTaskHistory, answerAgent,
-  mergeTask, openTaskPullRequest, pushWorkspaceBranch,
-  type TaskDetail as TDetail, type AgentInfo, type PastSession,
+  mergeTask, openTaskPullRequest, pushWorkspaceBranch, fetchWorkflows,
+  type TaskDetail as TDetail, type WorkflowInfo, type AgentInfo, type PastSession,
 } from '../lib/api'
 import { useWorkspaceScope } from '../lib/workspaceContext'
-import { statusStyle } from '../lib/statusColors'
+import { priorityBadge, statusBadge, statusStyle } from '../lib/statusColors'
 import { computeAgentState, AGENT_STATE_TOKENS } from '../lib/agentState'
-import { timeAgo } from '../lib/format'
+import { createdByLabel, shortTaskId, timeAgo } from '../lib/format'
 import { useClickOutside } from '../lib/useClickOutside'
-import { Card, Chip, SectionLabel, Spinner } from '../components/primitives'
+import { Badge, Card, Spinner } from '../components/primitives'
 import DeskLayout from '../components/DeskLayout'
-import TaskDialog from '../components/TaskDialog'
+import Markdown from '../components/Markdown'
+import TaskHeader from './tasks/TaskHeader'
 
-const LIFECYCLE = ['draft', 'open', 'in_progress', 'review', 'done']
+const MOVE_TO = ['draft', 'open', 'in_progress', 'review', 'done', 'abandoned']
 const REVIEW_GATE_LABELS: Record<string, string> = {
-  auto: '🛡 auto-review on completion',
-  manual: 'review: ask me',
-  none: 'no review gate',
+  auto: 'automatic, on completion',
+  manual: 'you review it',
+  none: 'no review',
 }
 
 function ts(e: number) { return new Date(e * 1000).toLocaleString() }
@@ -29,11 +30,16 @@ function TaskDetail() {
   const { workspace } = useWorkspaceScope()
   const [task, setTask] = useState<TDetail | null>(null)
   const [loading, setLoading] = useState(true)
-  const [showEdit, setShowEdit] = useState(false)
   // The kebab menu in the header. useRef + useClickOutside mirrors the
-  // pattern in NotificationBell/WorkspaceSwitcher so it closes on an
+  // pattern in WorkspaceSwitcher so it closes on an
   // outside mousedown without each call site re-rolling the listener.
   const [menuOpen, setMenuOpen] = useState(false)
+  const [moveOpen, setMoveOpen] = useState(false)
+  const moveRef = useRef<HTMLDivElement>(null)
+  useClickOutside(moveRef, moveOpen, () => setMoveOpen(false))
+  const [newStep, setNewStep] = useState('')
+  const [workflows, setWorkflows] = useState<WorkflowInfo[]>([])
+  useEffect(() => { fetchWorkflows().then(d => setWorkflows(d.workflows)).catch(() => {}) }, [])
   const menuRef = useRef<HTMLDivElement>(null)
   useClickOutside(menuRef, menuOpen, () => setMenuOpen(false))
   const [agents, setAgents] = useState<AgentInfo[]>([])
@@ -109,6 +115,16 @@ function TaskDetail() {
     }
   }
 
+  const handleMove = async (status: string) => {
+    if (!id) return
+    setError('')
+    try {
+      setTask(await updateTask(id, { status }))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : `Couldn't move it to ${status}`)
+    }
+  }
+
   const handleDelete = async () => {
     if (!id) return
     await deleteTask(id)
@@ -132,338 +148,362 @@ function TaskDetail() {
     : null
   const st = agentState ? AGENT_STATE_TOKENS[agentState] : null
 
-  const stageIndex = LIFECYCLE.indexOf(task.status === 'blocked' ? 'in_progress' : task.status === 'planned' ? 'open' : task.status)
+  const blocked = task.unmet_dependencies.length > 0
+  const workflow = workflows.find(w => task.project && w.used_by.includes(task.project)) ?? workflows.find(w => w.is_default)
+  const menuItem: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, width: '100%', minHeight: 40, padding: '0 10px', border: 'none', background: 'transparent', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, fontWeight: 500, color: 'var(--ink2)', borderRadius: 'var(--r-sm)', textAlign: 'left' }
+  const writerFirst = [...agents].sort((a, b) => Number(a.advisory) - Number(b.advisory))
+  const menuBox: React.CSSProperties = { position: 'absolute', right: 0, top: 50, minWidth: 190, zIndex: 200, background: 'var(--card)', border: 'var(--bw) solid var(--line2)', borderRadius: 'var(--r)', boxShadow: 'var(--shadow-lg)', padding: 5 }
+  const headBtn: React.CSSProperties = { display: 'inline-flex', alignItems: 'center', gap: 8, minHeight: 44, padding: '0 14px', borderRadius: 'var(--r-sm)', fontSize: 13.5, fontWeight: 600, background: 'var(--card2)', color: 'var(--ink)', border: 'var(--bw) solid var(--line2)' }
+  // Roles from the task's workflow that will join later (e.g. the
+  // Reviewer when it enters Review) and aren't on the task yet.
+  const upcoming = (workflow?.roles ?? []).filter(r => r.enabled && r.trigger !== 'manual' && !agents.some(a => a.role === r.key))
+  const metBy = task.criteria_met_by ?? {}
+  const go = (to: string) => (e: React.MouseEvent) => { e.preventDefault(); navigate(to) }
+  const addStep = async () => {
+    const title = newStep.trim()
+    if (!title || !id) return
+    setNewStep('')
+    try { setTask(await updateTask(id, { steps: [...task.steps.map(s => s.title), title] })) }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not add the step') }
+  }
 
   return (
-    <DeskLayout scale="narrow">
-      {/* Header — title-led. The bar carries the task's identity (title +
-          status/project chips); priority lives in the Metadata side block.
-          The right-hand action zone is either a single primary Start (idle),
-          or a green "watch card" when an agent is live — the thing you most
-          want to do (jump to the thread) becomes the whole action zone.
-          Rare + destructive actions (headless, edit, delete) sit behind a
-          kebab so Delete is never a mis-click away from Start. */}
-      <Card
-        raised
-        style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14, padding: '10px 14px' }}
-      >
-        <button
-          onClick={() => navigate('/tasks')}
-          title="Back to tasks"
-          style={{ color: 'var(--ink2)', fontSize: 17, width: 30, height: 30, borderRadius: 8, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-        >←</button>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
-          <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{task.title}</span>
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-            <Chip color={statusStyle(task.status).color} soft>{statusStyle(task.status).label}</Chip>
-            {task.project && <Chip mono>{task.project}</Chip>}
-          </div>
-        </div>
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
-          {activeWriter && st ? (
-            <button
-              onClick={() => navigate(`/agent/${activeWriter.id}`)}
-              title={`Open ${activeWriter.name}'s thread · ${st.label}`}
-              style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '4px 6px 4px 11px', borderRadius: 9, cursor: 'pointer', background: st.soft, border: `1px solid color-mix(in srgb, ${st.color} 35%, transparent)` }}
-            >
-              <span
-                className={agentState === 'running' ? 'ak-pulse' : undefined}
-                style={{ width: 8, height: 8, borderRadius: '50%', background: st.color, color: st.color, flexShrink: 0, position: 'relative' }}
-              />
-              <span style={{ fontSize: 12.5, fontWeight: 700, color: st.color }}>{activeWriter.name}</span>
-              <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--acc-ink)', background: st.color, padding: '3px 9px', borderRadius: 6, display: 'inline-flex', alignItems: 'center', gap: 4 }}>Watch →</span>
-            </button>
-          ) : (
-            <button
-              onClick={() => handleStart(false)}
-              disabled={task.unmet_dependencies.length > 0}
-              title={task.unmet_dependencies.length > 0 ? 'Blocked by unfinished dependencies — see below' : 'Start and open the thread now'}
-              style={{ padding: '6px 13px', borderRadius: 8, fontSize: 12.5, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)', opacity: task.unmet_dependencies.length > 0 ? 0.5 : 1, cursor: task.unmet_dependencies.length > 0 ? 'not-allowed' : 'pointer' }}
-            >
-              ▶ Start
-            </button>
-          )}
-          <div ref={menuRef} style={{ position: 'relative' }}>
-            <button
-              onClick={() => setMenuOpen(o => !o)}
-              title="More"
-              style={{ width: 32, height: 30, borderRadius: 8, background: 'var(--card2)', color: 'var(--ink2)', fontSize: 16, fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
-            >⋯</button>
-            {menuOpen && (
-              <div style={{ position: 'absolute', right: 0, top: 36, minWidth: 172, zIndex: 200, background: 'var(--card)', border: '1px solid var(--line2)', borderRadius: 10, boxShadow: 'var(--shadow)', padding: 5 }}>
-                {/* Headless start only makes sense when there's no active
-                    writer (you can't start a second writer on the same
-                    task) and the task isn't blocked. */}
-                {!activeWriter && (
-                  <button
-                    onClick={() => { setMenuOpen(false); handleStart(true) }}
-                    disabled={task.unmet_dependencies.length > 0}
-                    style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '7px 10px', border: 'none', background: 'transparent', cursor: task.unmet_dependencies.length > 0 ? 'not-allowed' : 'pointer', fontFamily: 'inherit', fontSize: 12.5, fontWeight: 500, color: 'var(--ink2)', borderRadius: 7, textAlign: 'left', opacity: task.unmet_dependencies.length > 0 ? 0.5 : 1 }}
-                  >⏵ Start headless</button>
-                )}
-                <button
-                  onClick={() => { setMenuOpen(false); setShowEdit(true) }}
-                  style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '7px 10px', border: 'none', background: 'transparent', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12.5, fontWeight: 500, color: 'var(--ink2)', borderRadius: 7, textAlign: 'left' }}
-                >✎ Edit task</button>
-                <div style={{ height: 1, background: 'var(--line)', margin: '4px 6px' }} />
-                <button
-                  onClick={() => { setMenuOpen(false); handleDelete() }}
-                  style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '7px 10px', border: 'none', background: 'transparent', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12.5, fontWeight: 500, color: 'var(--err)', borderRadius: 7, textAlign: 'left' }}
-                >✕ Delete task</button>
-              </div>
-            )}
-          </div>
-        </div>
-      </Card>
-
-      {/* Agent pending question — answerable from here, no need to open the thread.
-          Any agent on the task can block, not just the writer, so this scans all of them. */}
-      {agents.filter(a => a.pending_question).map(a => (
-        <PendingQuestionCard key={a.id} agentId={a.id} pq={a.pending_question!} onAnswered={load} />
-      ))}
-
-      {/* Lifecycle strip */}
-      <Card style={{ marginBottom: 20, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-          {LIFECYCLE.map((stage, i) => {
-            const past = i < stageIndex
-            const current = i === stageIndex
-            const color = current
-              ? (task.status === 'blocked' ? 'var(--warn)' : 'var(--acc)')
-              : past ? 'var(--ok)' : 'var(--mut2)'
-            return (
-              <div key={stage} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                  <span style={{ width: 7, height: 7, borderRadius: '50%', background: color }} />
-                  <span style={{ fontSize: 11.5, fontWeight: current ? 700 : 500, color }}>{stage.replace('_', ' ')}</span>
-                </div>
-                {i < LIFECYCLE.length - 1 && <span style={{ color: 'var(--line2)', margin: '0 4px' }}>→</span>}
-              </div>
-            )
-          })}
-          {(task.status === 'blocked' || task.status === 'planned' || task.status === 'abandoned') && (
-            <span style={{ fontSize: 11, color: 'var(--mut)', marginLeft: 8 }}>({task.status})</span>
-          )}
-        </div>
-        <span style={{ fontSize: 11.5, color: 'var(--mut)' }}>{REVIEW_GATE_LABELS[task.review_gate] || task.review_gate}</span>
-      </Card>
-
-      {task.unmet_dependencies.length > 0 && (
-        <Card style={{ marginBottom: 20, background: 'var(--warn-soft)', border: '1px solid var(--warn)' }}>
-          <span style={{ fontSize: 13, color: 'var(--ink)' }}>
-            🔗 Blocked by: {task.unmet_dependencies.map((d, i) => (
-              <span key={d.id}>
-                {i > 0 && ', '}
-                <a onClick={() => navigate(`/tasks/${d.id}`)} style={{ color: 'var(--warn-ink)', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }}>{d.title}</a>
-              </span>
-            ))} — this task can't be started until {task.unmet_dependencies.length > 1 ? 'these are' : 'it is'} done.
-          </span>
-        </Card>
-      )}
-
-      {error && <div style={{ fontSize: 12.5, color: 'var(--err)', marginBottom: 14 }}>{error}</div>}
-
-      {task.status === 'review' && task.review_gate === 'auto' && (
-        <Card style={{ marginBottom: 20, background: 'var(--acc-soft)', border: '1px solid var(--acc)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: 13, color: 'var(--ink)' }}>🛡 Auto-review queued — all criteria must be met before this can complete.</span>
-            <button onClick={handleRunReview} style={{ padding: '5px 12px', borderRadius: 8, fontSize: 12.5, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)' }}>
-              Run review now
-            </button>
-          </div>
-        </Card>
-      )}
-
-      <FinishBanner task={task} onChanged={load} />
-
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 220px', gap: 20 }}>
-        <div>
-          {/* Tags — title now lives in the header bar, so this is just the
-              tag row. Kept as its own block so an empty tags list doesn't
-              leave a gap (marginBottom only applied when there are tags). */}
-          {task.tags.length > 0 && (
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 20 }}>
-              {task.tags.map(tag => <Chip key={tag}>{tag}</Chip>)}
+    <DeskLayout scale="full">
+      <TaskHeader task={task} workflow={workflow} actions={<>
+        <button onClick={() => navigate(`/tasks/${task.id}/edit`)} className="btn-secondary" style={headBtn}>✎ Edit</button>
+        {activeWriter && st ? (
+          <button onClick={() => navigate(`/agent/${activeWriter.id}`)} title={`Open ${activeWriter.name}'s thread · ${st.label}`} style={headBtn}>
+            <span className={agentState === 'running' ? 'ak-pulse' : undefined}
+              style={{ width: 8, height: 8, borderRadius: '50%', background: st.color, color: st.color, flexShrink: 0, position: 'relative' }} />
+            Message {activeWriter.role && activeWriter.role !== 'lead' ? activeWriter.role : 'builder'}
+          </button>
+        ) : (
+          <button onClick={() => handleStart(false)} disabled={blocked}
+            title={blocked ? 'Waiting on unfinished dependencies' : 'Start an agent on this task and open its thread'}
+            style={{ ...headBtn, background: 'var(--acc)', color: 'var(--acc-ink)', border: 'none', opacity: blocked ? 0.5 : 1, cursor: blocked ? 'not-allowed' : 'pointer' }}>
+            ▶ Start an agent
+          </button>
+        )}
+        <div ref={moveRef} style={{ position: 'relative' }}>
+          <button onClick={() => setMoveOpen(o => !o)} aria-expanded={moveOpen} style={{ ...headBtn, background: 'transparent', border: 'none', color: 'var(--acc)' }}>Move to ▾</button>
+          {moveOpen && (
+            <div style={menuBox}>
+              {MOVE_TO.filter(m => m !== task.status).map(m => (
+                <button key={m} onClick={() => { setMoveOpen(false); handleMove(m) }} style={menuItem}>
+                  <span aria-hidden="true" style={{ color: statusStyle(m).color }}>{statusStyle(m).glyph}</span> {statusStyle(m).label}
+                </button>
+              ))}
             </div>
           )}
-
-          {task.description && (
-            <Section label="Description">
-              <Card style={{ fontSize: 13.5, lineHeight: 1.6, color: 'var(--ink2)' }}>{task.description}</Card>
-            </Section>
-          )}
-
-          {task.steps.length > 0 && (
-            <Section label={`Steps · ${stepsDone}/${task.steps.length} done`}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {task.steps.map(s => {
-                  const done = s.status === 'done'; const active = s.status === 'in_progress'
-                  return (
-                    <div key={s.id} style={{ fontSize: 13, color: done ? 'var(--mut)' : 'var(--ink2)', textDecoration: done ? 'line-through' : undefined, display: 'flex', gap: 8 }}>
-                      <span>{done ? '✓' : active ? '●' : '○'}</span>
-                      <span>{s.title}</span>
-                      {s.sub_steps.length > 0 && (
-                        <ul style={{ marginLeft: 20, marginTop: 4 }}>
-                          {s.sub_steps.map(ss => <li key={ss.id} style={{ fontSize: 12, color: 'var(--mut)' }}>{ss.title}</li>)}
-                        </ul>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            </Section>
-          )}
-
-          {task.acceptance_criteria.length > 0 && (
-            <Section label="Acceptance criteria">
-              <div style={{ fontSize: 11.5, color: 'var(--mut)', marginBottom: 8 }}>Done is gated on all criteria being marked met.</div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {task.acceptance_criteria.map((c, i) => {
-                  const met = metSet.has(c)
-                  return (
-                    <label
-                      key={i}
-                      onClick={() => handleToggleCriterion(c, !met)}
-                      style={{
-                        display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13, cursor: 'pointer',
-                        padding: '6px 8px', borderRadius: 6, background: met ? 'var(--acc-soft)' : undefined,
-                      }}
-                    >
-                      <span style={{
-                        width: 15, height: 15, borderRadius: 4, flexShrink: 0, marginTop: 1,
-                        border: `1px solid ${met ? 'var(--acc)' : 'var(--line2)'}`,
-                        background: met ? 'var(--acc)' : 'transparent',
-                        color: 'var(--acc-ink)', fontSize: 11, display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      }}>{met ? '✓' : ''}</span>
-                      <span style={{ color: met ? 'var(--ink)' : 'var(--ink2)' }}>{c}</span>
-                    </label>
-                  )
-                })}
-              </div>
-            </Section>
-          )}
-
-          {task.progress.length > 0 && (
-            <Section label="Progress log">
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {[...task.progress].reverse().map((p, i) => {
-                  const blocked = p.status === 'blocked' || !!p.blocker
-                  return (
-                    <Card key={i} style={blocked ? { border: '1px solid var(--warn)' } : {}}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-                        <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: blocked ? 'var(--warn-ink)' : 'var(--mut)' }}>{p.status.replace('_', ' ')}</span>
-                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--mut)' }}>{timeAgo(p.timestamp)}</span>
-                      </div>
-                      <div style={{ fontSize: 13, color: 'var(--ink2)', lineHeight: 1.5 }}>{p.entry}</div>
-                      {p.blocker?.question && (
-                        <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 6, background: 'var(--warn-soft)', fontStyle: 'italic', fontSize: 13, color: 'var(--ink)' }}>
-                          {p.blocker.question}
-                        </div>
-                      )}
-                      {p.next_step && <div style={{ fontSize: 12, color: 'var(--mut)', marginTop: 6 }}>Next: {p.next_step}</div>}
-                    </Card>
-                  )
-                })}
-              </div>
-            </Section>
+        </div>
+        <div ref={menuRef} style={{ position: 'relative' }}>
+          <button onClick={() => setMenuOpen(o => !o)} aria-label="More actions" aria-expanded={menuOpen}
+            style={{ minWidth: 44, minHeight: 44, borderRadius: 'var(--r-sm)', background: 'var(--card2)', color: 'var(--ink2)', fontSize: 16, border: 'var(--bw) solid var(--line2)' }}>⋯</button>
+          {menuOpen && (
+            <div style={menuBox}>
+              {!activeWriter && (
+                <button onClick={() => { setMenuOpen(false); handleStart(true) }} disabled={blocked}
+                  style={{ ...menuItem, opacity: blocked ? 0.5 : 1, cursor: blocked ? 'not-allowed' : 'pointer' }}>⏵ Start in the background</button>
+              )}
+              <button onClick={() => { setMenuOpen(false); handleDelete() }} style={{ ...menuItem, color: 'var(--err)' }}>✕ Delete task</button>
+            </div>
           )}
         </div>
+      </>} />
 
-        {/* Side blocks */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {/* One block per active session on this task — the writer plus
-              any read-only advisory agents (e.g. a reviewer role) sharing
-              its working tree. Writer sorts first. */}
-          {[...agents].sort((a, b) => Number(a.advisory) - Number(b.advisory)).map(a => (
-            <SideBlock key={a.id} label={a.advisory ? `🛡 ${a.name} · ${a.role || 'agent'}` : a.name}>
-              <Row l="Mode" v={a.mode} />
-              {a.branch && <Row l="Branch" v={a.branch} mono />}
-              <Row l="Tokens" v={a.tokens_used.toLocaleString()} />
-              <button
-                onClick={() => navigate(`/agent/${a.id}`)}
-                style={{ marginTop: 6, fontSize: 11.5, fontWeight: 600, color: 'var(--acc)' }}
-              >
-                Open thread →
-              </button>
-            </SideBlock>
+      <div className="task-page">
+        <div className="task-main">
+          {/* Anything waiting on you comes first. */}
+          {agents.filter(a => a.pending_question).map(a => (
+            <PendingQuestionCard key={a.id} agentId={a.id} agentName={a.name} pq={a.pending_question!} onAnswered={load}
+              onOpenChat={() => navigate(`/agent/${a.id}`)} />
           ))}
-          {/* Finished sessions — stopped, but their full transcript
-              survives in the wastebin and can still be reopened
-              read-only via /agent/{id} (routes/agents.py falls back to
-              it once the session's no longer live). */}
-          {pastSessions.length > 0 && (
-            <SideBlock label="Past sessions">
-              {pastSessions.map(s => (
-                <div key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0' }}>
-                  <span style={{ fontSize: 11.5, color: 'var(--ink2)', flex: 1 }}>
-                    {s.advisory ? `🛡 ${s.role || 'advisory'}` : 'writer'} · {timeAgo(s.stopped_at)}
+
+          {blocked && (
+            <Card style={{ background: 'var(--warn-soft)', border: 'var(--bw) solid var(--warn)' }}>
+              <span style={{ fontSize: 13, color: 'var(--ink)' }}>
+                Waiting on: {task.unmet_dependencies.map((d, i) => (
+                  <span key={d.id}>
+                    {i > 0 && ', '}
+                    <a href={`/tasks/${d.id}`} onClick={e => { e.preventDefault(); navigate(`/tasks/${d.id}`) }} style={{ color: 'var(--warn-ink)', fontWeight: 600, textDecoration: 'underline' }}>{d.title}</a>
                   </span>
-                  <button
-                    onClick={() => navigate(`/agent/${s.id}`)}
-                    style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--acc)' }}
-                  >
-                    Watch {s.name} →
-                  </button>
-                </div>
-              ))}
-            </SideBlock>
+                ))}. This task can't start until {task.unmet_dependencies.length > 1 ? 'they are' : 'it is'} done.
+              </span>
+            </Card>
           )}
-          <SideBlock label="Tools used">
-            {toolCounts(task.progress).length === 0 && <span style={{ fontSize: 12, color: 'var(--mut)' }}>None yet</span>}
-            {toolCounts(task.progress).map(([name, count]) => (
-              <Row key={name} l={name} v={`×${count}`} mono />
+
+          {error && <div role="alert" style={{ fontSize: 13, color: 'var(--err)' }}>{error}</div>}
+
+          {task.status === 'review' && task.review_gate === 'auto' && (
+            <Card style={{ background: 'var(--acc-soft)', border: 'var(--bw) solid var(--acc)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 13, color: 'var(--ink)' }}>Auto review: it moves to Done once every criterion is met.</span>
+                <button onClick={handleRunReview} style={{ minHeight: 40, padding: '0 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)' }}>Check now</button>
+              </div>
+            </Card>
+          )}
+
+          <FinishBanner task={task} onChanged={load} />
+
+          <Panel title="Description" action={<LinkButton onClick={() => navigate(`/tasks/${task.id}/edit`)}>Edit</LinkButton>}>
+            {task.description
+              ? <div style={{ maxWidth: '68ch' }}><Markdown>{task.description}</Markdown></div>
+              : <span style={{ fontSize: 13, color: 'var(--mut)' }}>No description.</span>}
+          </Panel>
+
+          <Panel title="Acceptance criteria" meta={task.acceptance_criteria.length ? `${metSet.size}/${task.acceptance_criteria.length} met` : undefined}>
+            {task.acceptance_criteria.length === 0
+              ? <span style={{ fontSize: 13, color: 'var(--mut)' }}>None yet. Add some so “done” means something.</span>
+              : (
+                <div role="list">
+                  {task.acceptance_criteria.map((c, i) => {
+                    const met = metSet.has(c)
+                    return (
+                      <button key={i} role="listitem" aria-pressed={met} onClick={() => handleToggleCriterion(c, !met)}
+                        style={{ display: 'flex', gap: 12, alignItems: 'center', width: '100%', minHeight: 48, padding: '6px 0', textAlign: 'left', borderTop: i ? 'var(--bw) solid var(--line)' : 'none' }}>
+                        <span aria-hidden="true" style={{
+                          width: 20, height: 20, borderRadius: 'var(--r-xs)', flexShrink: 0,
+                          border: `var(--bw) solid ${met ? 'var(--acc)' : 'var(--line2)'}`, background: met ? 'var(--acc)' : 'transparent',
+                          color: 'var(--acc-ink)', fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        }}>{met ? '✓' : ''}</span>
+                        <span style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+                          <span style={{ fontSize: 13.5, color: 'var(--ink)' }}>{c}</span>
+                          {met && metBy[c] && (
+                            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--mut)' }} title={ts(metBy[c].at)}>
+                              met · {whoLabel(metBy[c].by)} · {timeAgo(metBy[c].at)}
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    )
+                  })}
+                  <div style={{ fontSize: 12, color: 'var(--mut)', marginTop: 8 }}>Done needs all of them met. Agents can mark them; only you can move a task to Done.</div>
+                </div>
+              )}
+          </Panel>
+
+          <Panel title="Steps" meta={task.steps.length ? `${stepsDone}/${task.steps.length} done · kept up to date by the agent` : 'written by the Planner, kept up to date by the Builder'}>
+            {task.steps.length === 0 && <div style={{ fontSize: 13, color: 'var(--mut)', marginBottom: 6 }}>No steps yet.</div>}
+            {task.steps.map((s, i) => (
+              <div key={s.id}>
+                <StepRow title={s.title} status={s.status} first={i === 0} />
+                {s.sub_steps.map((ss: { id: string; title: string; status: string }) => <StepRow key={ss.id} title={ss.title} status={ss.status} nested />)}
+              </div>
             ))}
-          </SideBlock>
-          {related.length > 0 && (
-            <SideBlock label="Depends on">
-              {related.map(r => (
-                <div key={r.id} onClick={() => navigate(`/tasks/${r.id}`)} style={{ fontSize: 12, color: statusStyle(r.status).color, cursor: 'pointer', marginBottom: 4 }}>
-                  {r.status === 'done' ? '✓' : '○'} {r.title}
+            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+              <input aria-label="Add a step" value={newStep} onChange={e => setNewStep(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') addStep() }} placeholder="Add a step…"
+                style={{ flex: 1, minHeight: 40, padding: '0 10px', borderRadius: 'var(--r-sm)', border: 'var(--bw) solid var(--line2)', background: 'var(--card2)', color: 'var(--ink)', fontSize: 13 }} />
+              <LinkButton onClick={addStep}>＋ Add step</LinkButton>
+            </div>
+          </Panel>
+
+          <Panel title="Activity" meta="progress log, newest first">
+            {task.progress.length === 0
+              ? <span style={{ fontSize: 13, color: 'var(--mut)' }}>Nothing logged yet.</span>
+              : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  {[...task.progress].reverse().map((p, i) => {
+                    const isBlocker = !!p.blocker
+                    return (
+                      <div key={i} style={{ display: 'flex', gap: 10 }}>
+                        <Avatar who={p.caller} tone={isBlocker ? 'var(--warn)' : undefined} />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
+                            <span style={{ fontWeight: 600, fontSize: 13, color: 'var(--ink)', fontFamily: isAgent(p.caller) ? 'var(--font-mono)' : undefined }}>{whoLabel(p.caller)}</span>
+                            <span style={{ fontSize: 11.5, color: isBlocker ? 'var(--warn-ink)' : 'var(--mut)', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '.04em' }}>{p.status.replace('_', ' ')}</span>
+                            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--mut)' }} title={ts(p.timestamp)}>{timeAgo(p.timestamp)}</span>
+                          </div>
+                          <div style={{ fontSize: 13.5, color: 'var(--ink2)', lineHeight: 1.5, marginTop: 2, overflowWrap: 'anywhere' }}><Markdown>{p.entry}</Markdown></div>
+                          {p.actions_taken.length > 0 && (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 4 }}>
+                              {p.actions_taken.map((a, k) => <span key={k} style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--mut)', overflowWrap: 'anywhere' }}>› {a}</span>)}
+                            </div>
+                          )}
+                          {p.blocker?.question && (
+                            <div style={{ marginTop: 6, padding: '8px 10px', borderRadius: 'var(--r-sm)', background: 'var(--warn-soft)', fontSize: 13, color: 'var(--ink)' }}>Asked: {p.blocker.question}</div>
+                          )}
+                          {p.resolution && <div style={{ fontSize: 12.5, color: 'var(--ok)', marginTop: 4 }}>✓ {p.resolution}</div>}
+                          {p.next_step && <div style={{ fontSize: 12.5, color: 'var(--mut)', marginTop: 4 }}>Next: {p.next_step}</div>}
+                        </div>
+                      </div>
+                    )
+                  })}
                 </div>
-              ))}
-            </SideBlock>
-          )}
-          {task.required_credentials.length > 0 && (
-            <SideBlock label="Vault credentials">
-              {task.required_credentials.map(c => <Row key={c} l="⚿" v={c} mono />)}
-            </SideBlock>
-          )}
-          <SideBlock label="Metadata">
-            {/* Priority lives here rather than as a chip in the header —
-                the header carries status + project (identity), while
-                priority is a property you check occasionally, not glance
-                at. Colored to match the priority's accent so it still
-                reads at a glance. */}
-            <Row l="Priority" v={task.priority} />
-            <Row l="Created" v={ts(task.created_at)} />
+              )}
+          </Panel>
+        </div>
+
+        <div className="task-side">
+          <Panel title="Details">
+            <Row l="Status" v={<Badge tone={statusBadge(task.status)[1]}>{statusBadge(task.status)[0]}</Badge>} />
+            <Row l="Priority" v={<Badge tone={priorityBadge(task.priority)[1]}>{priorityBadge(task.priority)[0]}</Badge>} />
+            {workflow && <Row l="Workflow" v={<a href={`/workflows/${workflow.id}`} onClick={e => { e.preventDefault(); navigate(`/workflows/${workflow.id}`) }}>⇄ {workflow.name}</a>} />}
+            <Row l="Review" v={REVIEW_GATE_LABELS[task.review_gate] || task.review_gate} />
+            {task.branch && <Row l="Branch" v={task.branch} mono />}
+            {task.branch && (
+              <Row l="Pull request" v={task.pull_request_url
+                ? <a href={task.pull_request_url} target="_blank" rel="noreferrer">{task.pull_request_url.replace(/^https:\/\/github\.com\//, '')}</a>
+                : task.merged_into ? <span>merged into {task.merged_into}</span>
+                : <span style={{ color: 'var(--mut)' }}>{task.finish?.finish_action === 'pull_request' ? 'opens when approved' : 'none'}</span>} />
+            )}
+            {related.length > 0 && (
+              <div style={{ marginBottom: 8 }}>
+                <div style={{ fontSize: 12, color: 'var(--mut)', marginBottom: 4 }}>Depends on</div>
+                {related.map(r => (
+                  <a key={r.id} href={`/tasks/${r.id}`} onClick={e => { e.preventDefault(); navigate(`/tasks/${r.id}`) }}
+                    style={{ display: 'block', fontSize: 12.5, color: 'var(--ink2)', marginBottom: 3 }}>
+                    <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--mut)' }}>#{shortTaskId(r.id)}</span> {r.title}{' '}
+                    <Badge tone={statusBadge(r.status)[1]}>{statusBadge(r.status)[0]}</Badge>
+                  </a>
+                ))}
+              </div>
+            )}
+            <Row l="Credentials" v={task.required_credentials.length ? task.required_credentials.join(', ') : 'none needed'} mono={task.required_credentials.length > 0} />
+            <Row l="Created" v={`${createdByLabel(task.created_by)} · ${timeAgo(task.created_at)}`} />
             <Row l="Updated" v={timeAgo(task.updated_at)} />
-          </SideBlock>
+          </Panel>
+
+          <Panel title="Agents on this task">
+            {writerFirst.length === 0 && pastSessions.length === 0 && (
+              <span style={{ fontSize: 13, color: 'var(--mut)' }}>None yet.</span>
+            )}
+            {writerFirst.map(a => (
+              <a key={a.id} href={`/agent/${a.id}`} onClick={e => { e.preventDefault(); navigate(`/agent/${a.id}`) }}
+                style={{ display: 'flex', gap: 10, alignItems: 'center', padding: 10, borderRadius: 'var(--r-sm)', background: 'var(--card2)', marginBottom: 8, minHeight: 48 }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: 13, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</div>
+                  <div style={{ fontSize: 12, color: 'var(--mut)' }}>
+                    {a.advisory ? `${a.role || 'advisory'} · read-only` : 'writer · own branch'} · {a.running ? 'working' : a.pending_question ? 'waiting on you' : 'idle'}
+                  </div>
+                </div>
+                <span aria-hidden="true" style={{ color: 'var(--acc)' }}>→</span>
+              </a>
+            ))}
+            {upcoming.map(r => (
+              <div key={r.key} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: 10, borderRadius: 'var(--r-sm)', border: '1px dashed var(--line2)', marginBottom: 8, minHeight: 48 }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 13, color: 'var(--ink)' }}>{r.name}</div>
+                  <div style={{ fontSize: 12, color: 'var(--mut)' }}>Starts {TRIGGER_WORDS[r.trigger] ?? r.trigger}{r.advisory ? ' · read-only' : ''}</div>
+                </div>
+              </div>
+            ))}
+            {pastSessions.length > 0 && (
+              <>
+                <div style={{ fontSize: 12, color: 'var(--mut)', margin: '6px 0 4px' }}>Earlier</div>
+                {pastSessions.map(s => (
+                  <a key={s.id} href={`/agent/${s.id}`} onClick={e => { e.preventDefault(); navigate(`/agent/${s.id}`) }}
+                    style={{ display: 'flex', gap: 8, alignItems: 'center', minHeight: 36, fontSize: 12.5, color: 'var(--ink2)' }}>
+                    <span style={{ fontFamily: 'var(--font-mono)', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</span>
+                    <span style={{ color: 'var(--mut)' }}>{s.advisory ? s.role || 'advisory' : 'writer'} · {timeAgo(s.stopped_at)}</span>
+                  </a>
+                ))}
+              </>
+            )}
+          </Panel>
+
+          <Panel title="Where it came from">
+            <div style={{ fontSize: 13, color: 'var(--ink2)', lineHeight: 1.55 }}>
+              Created by {createdByLabel(task.created_by)} {timeAgo(task.created_at)}
+              {task.parent && <>, as part of{' '}
+                <a href={`/tasks/${task.parent.id}`} onClick={go(`/tasks/${task.parent.id}`)}>#{shortTaskId(task.parent.id)}{task.parent.title ? ` ${task.parent.title}` : ''}</a></>}.
+            </div>
+            {(task.children?.length ?? 0) > 0 && (
+              <div style={{ marginTop: 10 }}>
+                <div style={{ fontSize: 12, color: 'var(--mut)', marginBottom: 4 }}>Split into</div>
+                {task.children!.map(c => (
+                  <a key={c.id} href={`/tasks/${c.id}`} onClick={go(`/tasks/${c.id}`)}
+                    style={{ display: 'flex', gap: 8, alignItems: 'center', minHeight: 32, fontSize: 12.5, color: 'var(--ink2)' }}>
+                    <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--mut)' }}>#{shortTaskId(c.id)}</span>
+                    <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.title}</span>
+                    <Badge tone={statusBadge(c.status)[1]}>{statusBadge(c.status)[0]}</Badge>
+                  </a>
+                ))}
+              </div>
+            )}
+          </Panel>
+
+          {task.out_of_scope.length > 0 && (
+            <Panel title="Out of scope">
+              <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: 'var(--ink2)', lineHeight: 1.7 }}>
+                {task.out_of_scope.map(x => <li key={x}>{x}</li>)}
+              </ul>
+            </Panel>
+          )}
+
+          {toolCounts(task.progress).length > 0 && (
+            <Panel title="Tools used">
+              {toolCounts(task.progress).map(([name, count]) => <Row key={name} l={name} v={`×${count}`} mono />)}
+            </Panel>
+          )}
         </div>
       </div>
-
-      <TaskDialog
-        open={showEdit}
-        task={task}
-        onClose={() => setShowEdit(false)}
-        onSaved={() => { setShowEdit(false); load() }}
-      />
     </DeskLayout>
   )
 }
 
-function Section({ label, children }: { label: string; children: React.ReactNode }) {
-  return <div style={{ marginBottom: 22 }}><div style={{ marginBottom: 10 }}><SectionLabel>{label}</SectionLabel></div>{children}</div>
+const TRIGGER_WORDS: Record<string, string> = {
+  leaves_draft: 'when it leaves Draft', is_started: 'when it starts', enters_review: 'when it enters Review', manual: 'when you ask',
 }
 
-function SideBlock({ label, children }: { label: string; children: React.ReactNode }) {
-  return <Card><div style={{ marginBottom: 10 }}><SectionLabel>{label}</SectionLabel></div>{children}</Card>
+const isAgent = (caller: string) => caller.startsWith('agent:')
+
+/** "you" for the person, "the lead", or the agent's name. */
+function whoLabel(caller: string): string {
+  if (!caller || caller === 'user' || caller === 'human') return 'you'
+  if (caller === 'lead') return 'the lead'
+  return caller.replace(/^agent:/, '')
 }
 
-function Row({ l, v, mono }: { l: string; v: string; mono?: boolean }) {
+function Avatar({ who, tone }: { who: string; tone?: string }) {
+  const label = whoLabel(who)
+  const lead = label === 'the lead', you = label === 'you'
   return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 6 }}>
-      <span style={{ color: 'var(--mut)', fontFamily: mono ? 'var(--font-mono)' : undefined }}>{l}</span>
-      <span style={{ color: 'var(--ink2)', fontFamily: mono ? 'var(--font-mono)' : undefined }}>{v}</span>
+    <span aria-hidden="true" style={{
+      width: 28, height: 28, flex: 'none', borderRadius: lead ? 'var(--r-sm)' : '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+      fontSize: 12, fontWeight: 700, fontFamily: you || lead ? undefined : 'var(--font-mono)',
+      background: lead ? 'var(--acc)' : you ? 'var(--acc-soft)' : 'var(--card2)',
+      color: lead ? 'var(--acc-ink)' : 'var(--ink)',
+      border: tone ? `2px solid ${tone}` : you || lead ? 'none' : 'var(--bw) solid var(--line2)',
+    }}>{lead ? 'K' : you ? 'Y' : label[0]?.toUpperCase()}</span>
+  )
+}
+
+function Panel({ title, meta, action, children }: { title: string; meta?: string; action?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <Card style={{ padding: 16 }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 10 }}>
+        <h2 style={{ fontSize: 15, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', color: 'var(--ink)' }}>{title}</h2>
+        {meta && <span style={{ fontSize: 12, color: 'var(--mut)' }}>{meta}</span>}
+        <span style={{ flex: 1 }} />
+        {action}
+      </div>
+      {children}
+    </Card>
+  )
+}
+
+function LinkButton({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
+  return <button onClick={onClick} style={{ minHeight: 32, padding: '0 8px', fontSize: 12.5, fontWeight: 600, color: 'var(--acc)', borderRadius: 'var(--r-sm)' }}>{children}</button>
+}
+
+function StepRow({ title, status, nested, first }: { title: string; status: string; nested?: boolean; first?: boolean }) {
+  const label = { done: '✓ done', in_progress: '● working', blocked: '▲ blocked' }[status] ?? 'to do'
+  const color = { done: 'var(--ok)', in_progress: 'var(--acc)', blocked: 'var(--warn-ink)' }[status] ?? 'var(--mut)'
+  return (
+    <div style={{ display: 'flex', gap: 10, alignItems: 'center', minHeight: 44, paddingLeft: nested ? 24 : 0, borderTop: first ? 'none' : 'var(--bw) solid var(--line)' }}>
+      {nested && <span aria-hidden="true" style={{ color: 'var(--mut)' }}>↳</span>}
+      <span style={{ flex: 1, minWidth: 0, fontSize: 13.5, color: status === 'done' ? 'var(--mut)' : 'var(--ink)' }}>{title}</span>
+      <span style={{ fontSize: 12, fontWeight: 600, color, whiteSpace: 'nowrap' }}>{label}</span>
+    </div>
+  )
+}
+
+function Row({ l, v, mono }: { l: string; v: React.ReactNode; mono?: boolean }) {
+  return (
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, fontSize: 13, minHeight: 36, borderBottom: '1px solid var(--line)' }}>
+      <span style={{ color: 'var(--mut)', flexShrink: 0 }}>{l}</span>
+      <span style={{ color: 'var(--ink)', fontFamily: mono ? 'var(--font-mono)' : undefined, textAlign: 'right', minWidth: 0, overflowWrap: 'anywhere' }}>{v}</span>
     </div>
   )
 }
@@ -477,7 +517,7 @@ function toolCounts(progress: TDetail['progress']): [string, number][] {
   return [...counts.entries()]
 }
 
-function PendingQuestionCard({ agentId, pq, onAnswered }: { agentId: string; pq: { question: string; options: string[] | null }; onAnswered: () => void }) {
+function PendingQuestionCard({ agentId, agentName, pq, onAnswered, onOpenChat }: { agentId: string; agentName: string; pq: { question: string; options: string[] | null }; onAnswered: () => void; onOpenChat: () => void }) {
   const [answer, setAnswer] = useState('')
   const [sending, setSending] = useState(false)
 
@@ -492,17 +532,24 @@ function PendingQuestionCard({ agentId, pq, onAnswered }: { agentId: string; pq:
   }
 
   return (
-    <Card style={{ marginBottom: 20, border: '2px solid var(--acc)', borderLeft: '4px solid var(--acc)' }}>
-      <div style={{ fontSize: 12.5, color: 'var(--ink)', fontStyle: 'italic', marginBottom: 8, lineHeight: 1.5 }}>
-        ❓ {pq.question}
+    <Card style={{ background: 'var(--warn-soft)', border: 'var(--bw) solid var(--warn)' }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6 }}>
+        <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--warn-ink)' }}>▲ waiting on you</span>
+        <span style={{ fontSize: 12, color: 'var(--ink2)', fontFamily: 'var(--font-mono)' }}>asked by {agentName}</span>
       </div>
+      <div style={{ fontSize: 15, color: 'var(--ink)', marginBottom: 10, lineHeight: 1.45 }}>{pq.question}</div>
       {pq.options && pq.options.length > 0 && (
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
           {pq.options.map((o, i) => (
             <button key={i} disabled={sending} onClick={() => handleAnswer(o)}
-              style={{ fontSize: 12.5, padding: '5px 12px', borderRadius: 8, background: 'var(--acc-soft)', color: 'var(--acc)', fontWeight: 600, opacity: sending ? 0.6 : 1 }}
+              style={{
+                minHeight: 44, fontSize: 13, padding: '0 14px', borderRadius: 'var(--r-sm)', fontWeight: 600, opacity: sending ? 0.6 : 1,
+                background: i === 0 ? 'var(--acc)' : 'var(--card)', color: i === 0 ? 'var(--acc-ink)' : 'var(--ink)',
+                border: i === 0 ? 'none' : 'var(--bw) solid var(--line2)',
+              }}
             >{o}</button>
           ))}
+          <button onClick={onOpenChat} style={{ minHeight: 44, fontSize: 13, padding: '0 10px', fontWeight: 600, color: 'var(--acc)', background: 'transparent' }}>Answer in chat</button>
         </div>
       )}
       <div style={{ display: 'flex', gap: 8 }}>
@@ -512,13 +559,13 @@ function PendingQuestionCard({ agentId, pq, onAnswered }: { agentId: string; pq:
           onKeyDown={e => { if (e.key === 'Enter') handleAnswer(answer) }}
           placeholder="Answer…"
           disabled={sending}
-          style={{ flex: 1, padding: '6px 10px', borderRadius: 8, border: '1px solid var(--line2)', background: 'var(--card2)', color: 'var(--ink)', fontSize: 12.5, outline: 'none', fontFamily: 'inherit', opacity: sending ? 0.6 : 1 }}
+          style={{ flex: 1, padding: '6px 10px', borderRadius: 'var(--r-sm)', border: 'var(--bw) solid var(--line2)', background: 'var(--card2)', color: 'var(--ink)', fontSize: 12.5, outline: 'none', fontFamily: 'inherit', opacity: sending ? 0.6 : 1 }}
         />
         {/* Same padding as every other primary-action button in this
             file (header Edit/Delete/Start/Watch, Run review now) — was
             6px 16px here, an unexplained one-off. */}
         <button onClick={() => handleAnswer(answer)} disabled={sending || !answer.trim()}
-          style={{ padding: '5px 12px', borderRadius: 8, fontSize: 12.5, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)', whiteSpace: 'nowrap', opacity: sending || !answer.trim() ? 0.6 : 1 }}
+          style={{ padding: '5px 12px', borderRadius: 'var(--r-sm)', fontSize: 12.5, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)', whiteSpace: 'nowrap', opacity: sending || !answer.trim() ? 0.6 : 1 }}
         >Answer</button>
       </div>
     </Card>
@@ -625,7 +672,7 @@ function FinishBanner({ task, onChanged }: { task: TDetail; onChanged: () => voi
           onClick={() => run(() => (isPr ? openTaskPullRequest(task.id) : mergeTask(task.id)))}
           disabled={busy}
           style={{
-            padding: '6px 14px', borderRadius: 8, fontSize: 12.5, fontWeight: 600,
+            padding: '6px 14px', borderRadius: 'var(--r-sm)', fontSize: 12.5, fontWeight: 600,
             background: 'var(--acc)', color: 'var(--acc-ink)', opacity: busy ? 0.6 : 1,
           }}
         >

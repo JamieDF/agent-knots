@@ -6,6 +6,8 @@ Settings screen, unlike task/agent/vault which are separate domains
 with their own stores.
 """
 
+from dataclasses import asdict
+
 from fastapi import APIRouter, HTTPException
 
 from agent_knots import provider as provider_module
@@ -29,13 +31,25 @@ def _providers_to_response(s: settings.Settings) -> list[dict]:
     so existing installs don't see an empty list. Never returns a raw
     api_key — only whether one is set."""
     if s.providers:
-        return [
+        names = {p.name for p in s.providers}
+        out = [
             {
                 "name": p.name, "model": p.model, "base_url": p.base_url,
                 "key_set": bool(p.api_key), "is_default": p.name == s.default_provider,
+                "from_env": False,
             }
             for p in s.providers
         ]
+        # The environment variables' config, listed so it can be tested,
+        # made the default again, or copied into the app to edit.
+        env = provider_module.env_provider()
+        if env is not None:
+            out.append({
+                "name": provider_module.ENV_PROVIDER, "model": env.model, "base_url": env.base_url or "",
+                "key_set": bool(env.api_key), "is_default": s.default_provider not in names,
+                "from_env": True,
+            })
+        return out
     if s.agent.api_key:
         return [{
             "name": "default", "model": s.agent.default_model, "base_url": s.agent.base_url,
@@ -77,6 +91,9 @@ def create_router() -> APIRouter:
             },
             "providers": _providers_to_response(s),
             "default_provider": s.default_provider,
+            "routing": {
+                "lead": s.lead_provider, "agents": s.agent_provider, "offline": s.offline_policy,
+            },
             "integrations": {
                 "phone_push": s.integrations.phone_push,
             },
@@ -99,6 +116,24 @@ def create_router() -> APIRouter:
                 "resolved_root": str(workspaces_root()),
             },
         }
+
+    @router.get("/api/settings/appearance")
+    async def get_appearance():
+        return asdict(settings.load().appearance)
+
+    @router.put("/api/settings/appearance")
+    async def save_appearance(body: dict):
+        """Change any of theme, palette, font, mode, text_size,
+        content_width. Unknown values are refused, not silently dropped."""
+        s = settings.load()
+        merged = {**asdict(s.appearance), **body}
+        checked = asdict(settings._appearance_from(merged))
+        bad = sorted(k for k in body if k not in checked or checked[k] != body[k])
+        if bad:
+            raise HTTPException(status_code=422, detail=f"Invalid appearance value(s): {', '.join(bad)}")
+        s.appearance = settings.AppearanceSettings(**checked)
+        settings.save(s)
+        return checked
 
     @router.put("/api/settings")
     async def save_settings(body: SaveSettingsRequest):
@@ -167,6 +202,11 @@ def create_router() -> APIRouter:
         s.providers = remaining
         if s.default_provider == name:
             s.default_provider = ""
+        # Anything routed to it goes back to the default.
+        if s.lead_provider == name:
+            s.lead_provider = ""
+        if s.agent_provider == name:
+            s.agent_provider = ""
         settings.save(s)
         return {"providers": _providers_to_response(s)}
 
@@ -201,8 +241,17 @@ def create_router() -> APIRouter:
     async def set_default_provider(name: str):
         """Make a saved provider profile the active one — copies its
         model/key/url into `agent`, which is what resolve_provider()
-        actually reads. Never touches env-var precedence."""
+        actually reads. A saved profile picked here outranks the
+        environment variables; "environment" hands it back to them."""
         s = settings.load()
+        if name == provider_module.ENV_PROVIDER:
+            # Back to the environment variables' config: no saved profile
+            # is the default, so resolve_provider() lets them win again.
+            if provider_module.env_provider() is None:
+                raise HTTPException(status_code=404, detail="No provider is set by environment variables")
+            s.default_provider = name
+            settings.save(s)
+            return {"status": "ok", "default_provider": name}
         profile = next((p for p in s.providers if p.name == name), None)
         if profile is None:
             raise HTTPException(status_code=404, detail="Provider not found")
@@ -212,6 +261,48 @@ def create_router() -> APIRouter:
         s.default_provider = name
         settings.save(s)
         return {"status": "ok", "default_provider": name}
+
+    @router.post("/api/settings/providers/environment/copy")
+    async def copy_env_provider(body: dict):
+        """Save the environment variables' provider as a profile, so it
+        can be edited in the app. The key is copied server-side; it never
+        goes to the browser."""
+        env = provider_module.env_provider()
+        if env is None:
+            raise HTTPException(status_code=404, detail="No provider is set by environment variables")
+        name = str(body.get("name") or "").strip()
+        if not name or name == provider_module.ENV_PROVIDER:
+            raise HTTPException(status_code=400, detail="Give it a name other than 'environment'")
+        s = settings.load()
+        if any(p.name == name for p in s.providers):
+            raise HTTPException(status_code=409, detail=f"Provider {name!r} already exists")
+        s.providers.append(settings.ProviderProfile(
+            name=name, model=env.model, api_key=env.api_key, base_url=env.base_url or "",
+        ))
+        settings.save(s)
+        return {"providers": _providers_to_response(s)}
+
+    @router.put("/api/settings/routing")
+    async def save_routing(body: dict):
+        """Who runs what: the lead's provider, spawned agents' provider,
+        and what to do when a provider is offline. Provider names must be
+        saved profiles, "environment", or "" for the default."""
+        s = settings.load()
+        known = {p.name for p in s.providers}
+        if provider_module.env_provider() is not None:
+            known.add(provider_module.ENV_PROVIDER)
+        for field_name, key in (("lead_provider", "lead"), ("agent_provider", "agents")):
+            if key in body:
+                value = str(body[key] or "")
+                if value and value not in known:
+                    raise HTTPException(status_code=400, detail=f"No provider named {value!r}")
+                setattr(s, field_name, value)
+        if "offline" in body:
+            if body["offline"] not in settings.OFFLINE_POLICIES:
+                raise HTTPException(status_code=400, detail=f"offline must be one of {', '.join(settings.OFFLINE_POLICIES)}")
+            s.offline_policy = body["offline"]
+        settings.save(s)
+        return {"routing": {"lead": s.lead_provider, "agents": s.agent_provider, "offline": s.offline_policy}}
 
     @router.get("/api/settings/providers/{name}/models")
     @raises_as(400)

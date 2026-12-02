@@ -37,7 +37,7 @@ function FolderPicker({ open, initialPath, onClose, onSelect }: Props) {
 
   return (
     <Dialog open onClose={onClose} width={460}>
-      <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>Choose a folder</div>
+      <div style={{ fontSize: 16, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', marginBottom: 12 }}>Choose a folder</div>
 
       <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
         <input
@@ -52,7 +52,7 @@ function FolderPicker({ open, initialPath, onClose, onSelect }: Props) {
 
       {error && <div style={{ fontSize: 11.5, color: 'var(--err)', marginBottom: 8 }}>{error}</div>}
 
-      <div style={{ maxHeight: 280, overflowY: 'auto', border: '1px solid var(--line)', borderRadius: 8 }}>
+      <div style={{ maxHeight: 280, overflowY: 'auto', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r-sm)' }}>
         {parent !== null && (
           <div onClick={() => load(parent)} style={rowStyle}>
             <span style={{ color: 'var(--mut)' }}>⬆</span>
@@ -72,8 +72,8 @@ function FolderPicker({ open, initialPath, onClose, onSelect }: Props) {
       </div>
 
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
-        <button onClick={onClose} style={{ padding: '7px 14px', borderRadius: 8, fontSize: 13, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)' }}>Cancel</button>
-        <button onClick={() => onSelect(path)} style={{ padding: '7px 14px', borderRadius: 8, fontSize: 13, fontWeight: 700, background: 'var(--acc)', color: 'var(--acc-ink)' }}>
+        <button onClick={onClose} style={{ padding: '7px 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)' }}>Cancel</button>
+        <button onClick={() => onSelect(path)} style={{ padding: '7px 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 700, background: 'var(--acc)', color: 'var(--acc-ink)' }}>
           Use this folder
         </button>
       </div>
@@ -82,18 +82,18 @@ function FolderPicker({ open, initialPath, onClose, onSelect }: Props) {
 }
 
 const inputStyle: React.CSSProperties = {
-  flex: 1, padding: '8px 10px', borderRadius: 8, border: '1px solid var(--line2)',
+  flex: 1, padding: '8px 10px', borderRadius: 'var(--r-sm)', border: 'var(--bw) solid var(--line2)',
   background: 'var(--card2)', color: 'var(--ink)', fontSize: 12.5, outline: 'none',
   fontFamily: 'var(--font-mono)',
 }
 
 const goBtnStyle: React.CSSProperties = {
-  padding: '0 14px', borderRadius: 8, fontSize: 12.5, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)',
+  padding: '0 14px', borderRadius: 'var(--r-sm)', fontSize: 12.5, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)',
 }
 
 const rowStyle: React.CSSProperties = {
   display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', fontSize: 12.5,
-  borderBottom: '1px solid var(--line)', cursor: 'pointer',
+  borderBottom: 'var(--bw) solid var(--line)', cursor: 'pointer',
 }
 
 export default FolderPicker

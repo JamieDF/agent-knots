@@ -96,7 +96,7 @@ function WorkspaceDialog({ workspace, onClose, onSaved }: Props) {
 
   return (
     <Dialog open onClose={onClose} width={440}>
-      <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 14 }}>{workspace ? `Edit ${workspace.name}` : '+ New workspace'}</div>
+      <div style={{ fontSize: 16, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', marginBottom: 14 }}>{workspace ? `Edit ${workspace.name}` : '+ New workspace'}</div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <Field label="Name">
           <input aria-label="Workspace name" value={name} onChange={e => setName(e.target.value)} placeholder="My project" style={inputStyle} autoFocus />
@@ -215,14 +215,14 @@ function WorkspaceDialog({ workspace, onClose, onSaved }: Props) {
           </select>
         </Field>
         {error && (
-          <div style={{ fontSize: 12, color: 'var(--err)', border: '1px solid var(--err)', padding: '8px 10px', borderRadius: 8, wordBreak: 'break-word' }}>
+          <div style={{ fontSize: 12, color: 'var(--err)', border: 'var(--bw) solid var(--err)', padding: '8px 10px', borderRadius: 'var(--r-sm)', wordBreak: 'break-word' }}>
             {error}
           </div>
         )}
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
-          <button onClick={onClose} style={{ padding: '7px 14px', borderRadius: 8, fontSize: 13, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)' }}>Cancel</button>
-          <button onClick={handleSave} disabled={saving || !name.trim()} style={{ padding: '7px 14px', borderRadius: 8, fontSize: 13, fontWeight: 700, background: 'var(--acc)', color: 'var(--acc-ink)', opacity: saving || !name.trim() ? 0.6 : 1 }}>
+          <button onClick={onClose} style={{ padding: '7px 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)' }}>Cancel</button>
+          <button onClick={handleSave} disabled={saving || !name.trim()} style={{ padding: '7px 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 700, background: 'var(--acc)', color: 'var(--acc-ink)', opacity: saving || !name.trim() ? 0.6 : 1 }}>
             {saving ? (cloning ? 'Cloning…' : 'Saving…') : workspace ? 'Save' : 'Create'}
           </button>
         </div>
@@ -265,9 +265,9 @@ function ModeButton({ active, onClick, title, subtitle }: {
       onClick={onClick}
       aria-pressed={active}
       style={{
-        flex: 1, textAlign: 'left', padding: '8px 10px', borderRadius: 8,
+        flex: 1, textAlign: 'left', padding: '8px 10px', borderRadius: 'var(--r-sm)',
         background: active ? 'var(--acc-soft)' : 'var(--card2)',
-        border: `1px solid ${active ? 'var(--acc)' : 'transparent'}`,
+        border: `var(--bw) solid ${active ? 'var(--acc)' : 'transparent'}`,
       }}
     >
       <div style={{ fontSize: 12.5, fontWeight: 700, color: active ? 'var(--acc)' : 'var(--ink)' }}>{title}</div>
@@ -281,7 +281,7 @@ const hintStyle: React.CSSProperties = {
 }
 
 const browseBtnStyle: React.CSSProperties = {
-  padding: '0 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, color: 'var(--ink2)',
+  padding: '0 12px', borderRadius: 'var(--r-sm)', fontSize: 12, fontWeight: 600, color: 'var(--ink2)',
   background: 'var(--card2)', whiteSpace: 'nowrap',
 }
 

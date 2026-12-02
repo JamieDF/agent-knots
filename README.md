@@ -69,7 +69,9 @@ ask. See [`docs/quickstart.md`](docs/quickstart.md).
   to agents it starts. Their reports and questions show up in the
   conversation as cards, and a side rail lists the lead's agents and
   anything waiting on you. Messages sent while the lead is busy are
-  queued, not run on top of what it's doing.
+  queued, not run on top of what it's doing. Before changing anything it
+  proposes a plan as a card: tick the tasks you want, then start agents,
+  only create the tasks, or ask for changes.
 - **Subagents**: any top-level agent can start up to four others
   (`spawn_agent`), check on them, message them, or stop them. Each child
   works in the same workspace on its own branch, and its result or
@@ -92,6 +94,13 @@ ask. See [`docs/quickstart.md`](docs/quickstart.md).
   the task reaches done or abandoned.
 - **Advisory agents**: an advisory role (e.g. a read-only reviewer) can
   share a task alongside the main agent.
+- **Workflows**: named sets of board stages and agent roles (Planner,
+  Builder, Reviewer: when each starts, which model, its prompt). Each
+  workspace uses one; switching never changes a task's status.
+- **Appearance**: four themes (shape and type) and four palettes
+  (colour) in any combination, a font choice, light / dark / match
+  system, text size and width. Saved in your settings, so it follows
+  you between devices.
 - **Live observability and control**: watch an agent's terminal, files, and
   command log in real time, not just its chat output, and take over any
   agent mid-task from a browser or terminal.

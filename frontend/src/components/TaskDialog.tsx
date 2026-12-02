@@ -146,7 +146,7 @@ function TaskDialog({ open, onClose, onSaved, task, initialStatus }: Props) {
 
   return (
     <Dialog open={open} onClose={onClose} width={560}>
-      <div style={{ fontSize: 17, fontWeight: 700, marginBottom: 4 }}>{isEdit ? 'Edit task' : 'New task'}</div>
+      <div style={{ fontSize: 17, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', marginBottom: 4 }}>{isEdit ? 'Edit task' : 'New task'}</div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 14 }}>
         <Field label="Title">
           <div style={{ display: 'flex', gap: 8 }}>
@@ -155,7 +155,7 @@ function TaskDialog({ open, onClose, onSaved, task, initialStatus }: Props) {
               onClick={handleDraft}
               disabled={!title.trim() || drafting}
               style={{
-                whiteSpace: 'nowrap', padding: '0 12px', borderRadius: 8, fontSize: 12, fontWeight: 600,
+                whiteSpace: 'nowrap', padding: '0 12px', borderRadius: 'var(--r-sm)', fontSize: 12, fontWeight: 600,
                 background: 'var(--acc-soft)', color: 'var(--acc)',
                 opacity: !title.trim() || drafting ? 0.5 : 1,
                 cursor: !title.trim() || drafting ? 'not-allowed' : 'pointer',
@@ -192,7 +192,7 @@ function TaskDialog({ open, onClose, onSaved, task, initialStatus }: Props) {
         </Field>
 
         <Field label="Tags">
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, padding: '6px 8px', border: '1px solid var(--line2)', borderRadius: 8, background: 'var(--card2)' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, padding: '6px 8px', border: 'var(--bw) solid var(--line2)', borderRadius: 'var(--r-sm)', background: 'var(--card2)' }}>
             {tags.map(t => (
               <Chip key={t} onClick={() => setTags(tags.filter(x => x !== t))}>{t} ×</Chip>
             ))}
@@ -252,12 +252,12 @@ function TaskDialog({ open, onClose, onSaved, task, initialStatus }: Props) {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
           <span style={{ fontSize: 11, color: 'var(--mut)', fontFamily: 'var(--font-mono)' }}>Esc to cancel</span>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button onClick={onClose} style={{ padding: '7px 14px', borderRadius: 8, fontSize: 13, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)' }}>Cancel</button>
+            <button onClick={onClose} style={{ padding: '7px 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)' }}>Cancel</button>
             <button
               onClick={handleSave}
               disabled={saving || !title.trim()}
               style={{
-                padding: '7px 14px', borderRadius: 8, fontSize: 13, fontWeight: 600,
+                padding: '7px 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600,
                 background: title.trim() ? 'var(--acc)' : 'var(--card2)',
                 color: title.trim() ? 'var(--acc-ink)' : 'var(--mut)',
                 cursor: saving || !title.trim() ? 'not-allowed' : 'pointer',
@@ -299,7 +299,7 @@ function RowList({ items, prefix, draft, onDraftChange, onAdd, onRemove, placeho
           onChange={e => onDraftChange(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); onAdd() } }}
           placeholder={placeholder}
-          style={{ flex: 1, border: '1px solid var(--line2)', borderRadius: 6, padding: '5px 8px', fontSize: 13, background: 'var(--card2)', color: 'var(--ink)', outline: 'none' }}
+          style={{ flex: 1, border: 'var(--bw) solid var(--line2)', borderRadius: 'var(--r-sm)', padding: '5px 8px', fontSize: 13, background: 'var(--card2)', color: 'var(--ink)', outline: 'none' }}
         />
         <button onClick={onAdd} style={{ fontSize: 12, color: 'var(--acc)', fontWeight: 600, padding: '0 6px' }}>+ Add</button>
       </div>

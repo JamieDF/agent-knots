@@ -325,3 +325,62 @@ class TestLeadMessages:
         assert _agent_to_response(mgr.get(info["agent_id"]))["parent_id"] == lead.id
         assert _agent_to_response(lead)["parent_id"] is None
         await _stop_all(mgr)
+
+
+class TestPlanApproval:
+    """The lead's propose_plan: a plan card the user approves per task."""
+
+    TASKS = [
+        {"title": "Add endpoint", "instructions": "GET /health", "acceptance_criteria": ["returns 200"]},
+        {"title": "Write docs", "instructions": "", "acceptance_criteria": []},
+    ]
+
+    def test_interpreting_answers(self):
+        from agent_knots.session.features import interpret_plan_answer
+
+        start = interpret_plan_answer(json.dumps({"decision": "start", "approved": [1]}), self.TASKS)
+        assert start["decision"] == "start"
+        assert [t["title"] for t in start["approved"]] == ["Write docs"]
+        assert start["skipped"] == ["Add endpoint"]
+        # Typed text is a request for changes, as is approving nothing.
+        assert interpret_plan_answer("make it smaller", self.TASKS) == {
+            "decision": "changes", "approved": [], "skipped": ["Add endpoint", "Write docs"],
+            "note": "make it smaller",
+        }
+        assert interpret_plan_answer(json.dumps({"decision": "start", "approved": []}), self.TASKS)["decision"] == "changes"
+        # The card can pick a provider per task; it rides along on the task.
+        picked = interpret_plan_answer(json.dumps({
+            "decision": "start", "approved": [0, 1], "providers": {"1": "secondary"},
+        }), self.TASKS)
+        assert "provider" not in picked["approved"][0]
+        assert picked["approved"][1]["provider"] == "secondary"
+
+    @pytest.mark.asyncio
+    async def test_the_lead_waits_on_the_plan_card_and_gets_the_decision(self, home, sessions_dir, workspaces):
+        from agent_knots.cockpit.web.auth import load_or_create_token
+        from agent_knots.cockpit.web.server import create_app
+        from agent_knots.config import cockpit_token_file
+
+        mgr = SessionManager(sessions_dir)
+        lead, _ = await get_or_start_lead(mgr, "ws-a")
+        assert "propose_plan" in lead._agent.tool_names and "propose_plan" in lead.allowed_tools
+        propose = _fn(lead._agent.tool_registry.registry["propose_plan"])
+
+        waiting = asyncio.create_task(asyncio.to_thread(propose, summary="Health check", tasks=self.TASKS))
+        token = load_or_create_token(cockpit_token_file())
+        async with AsyncClient(transport=ASGITransport(app=create_app(mgr)), base_url="http://test") as c:
+            c.cookies.set("agent-knots-session", token)
+            for _ in range(100):
+                pq = (await c.get(f"/api/agent/{lead.id}")).json()["pending_question"]
+                if pq:
+                    break
+                await asyncio.sleep(0.02)
+            assert pq["plan"]["summary"] == "Health check"
+            assert [t["title"] for t in pq["plan"]["tasks"]] == ["Add endpoint", "Write docs"]
+            await c.post(f"/api/agent/{lead.id}/answer",
+                         data={"answer": json.dumps({"decision": "create_only", "approved": [0], "note": ""})})
+        result = await asyncio.wait_for(waiting, 2)
+        assert result["decision"] == "create_only"
+        assert [t["title"] for t in result["approved"]] == ["Add endpoint"]
+        assert lead._pending_question is None
+        await _stop_all(mgr)

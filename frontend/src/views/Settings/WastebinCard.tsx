@@ -52,7 +52,7 @@ export function WastebinCard() {
           disabled={saving}
           onChange={e => handleRetentionChange(Math.max(0, parseInt(e.target.value, 10) || 0))}
           style={{
-            width: 60, padding: '4px 8px', borderRadius: 6, border: '1px solid var(--line2)',
+            width: 60, padding: '4px 8px', borderRadius: 'var(--r-sm)', border: 'var(--bw) solid var(--line2)',
             background: 'var(--card2)', color: 'var(--ink)', fontSize: 12.5, textAlign: 'center',
           }}
         />
@@ -70,7 +70,7 @@ export function WastebinCard() {
           key={e.session_id}
           style={{
             display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0',
-            borderBottom: '1px solid var(--line)',
+            borderBottom: 'var(--bw) solid var(--line)',
           }}
         >
           <div style={{ flex: 1, minWidth: 0 }}>
@@ -88,7 +88,7 @@ export function WastebinCard() {
           </span>
           <button
             onClick={() => handleDelete(e.session_id)}
-            style={{ fontSize: 11.5, fontWeight: 600, padding: '3px 10px', borderRadius: 6, background: 'var(--card2)', color: 'var(--err)' }}
+            style={{ fontSize: 11.5, fontWeight: 600, padding: '3px 10px', borderRadius: 'var(--r-sm)', background: 'var(--card2)', color: 'var(--err)' }}
           >
             Delete
           </button>

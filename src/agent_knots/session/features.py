@@ -121,12 +121,20 @@ def make_ask_user_tool(session_manager: Any, session_id: str) -> Any:
             "options": options,
         }
 
+        # The task shows as Blocked (waiting on you) for as long as the
+        # agent is stuck here, and goes back to in progress on the answer.
+        from agent_knots.task.lifecycle import clear_waiting_on_user, mark_waiting_on_user
+
+        blocked = mark_waiting_on_user(parent, question, options)
+
         event.wait()
 
         # Retrieve and clear the answer.
         pending = parent._pending_question
         answer = (pending or {}).get("answer", "") if pending else ""
         parent._pending_question = None
+        if blocked:
+            clear_waiting_on_user(parent, str(answer or ""), question)
 
         return {
             "question": question,
@@ -189,3 +197,95 @@ def register_steering_hook(agent: Any, task_id: str, session: Any = None) -> Non
                 break  # One suggestion per tool call.
 
     agent.add_hook(on_tool, AfterToolCallEvent)
+
+
+def make_propose_plan_tool(session_manager: Any, session_id: str) -> Any:
+    """The lead's way to get a go-ahead for a plan: shows the user a plan
+    card (a box per task, start / only create the tasks / ask for
+    changes) and waits, like ask_user, for their decision."""
+
+    import threading
+
+    @_tool_dec(description=(
+        "Propose a plan of tasks and wait for the user's decision. Use this before changing "
+        "code or files, instead of ask_user. Each task: title, instructions (what it involves) "
+        "and acceptance_criteria (how we'll know it's done). Returns the decision: 'start' "
+        "(spawn_agent for each approved task, passing its provider if it has one), "
+        "'create_only' (create_task for each, start "
+        "nothing) or 'changes' (revise the plan using the note, then propose again)."
+    ))
+    def propose_plan(summary: str, tasks: list[dict]) -> dict:
+        """Show the user a plan and wait for approval.
+
+        Args:
+            summary: One or two sentences: what the plan achieves and why.
+            tasks: The tasks, each {"title": str, "instructions": str,
+                "acceptance_criteria": [str, ...]}.
+
+        Returns:
+            {"decision": "start" | "create_only" | "changes", "approved": [the
+            approved tasks], "skipped": [titles left out], "note": the user's note}.
+        """
+        session = session_manager.get(session_id)
+        if session is None:
+            return {"error": "Session not found"}
+        clean = []
+        for t in tasks or []:
+            if not isinstance(t, dict) or not str(t.get("title", "")).strip():
+                continue
+            crit = t.get("acceptance_criteria") or []
+            clean.append({
+                "title": str(t["title"]).strip(),
+                "instructions": str(t.get("instructions", "")).strip(),
+                "acceptance_criteria": [str(c) for c in crit] if isinstance(crit, list) else [str(crit)],
+            })
+        if not clean:
+            return {"error": "A plan needs at least one task with a title."}
+
+        plan = {"summary": summary, "tasks": clean}
+        session._broadcast(Event(
+            type=EventType.BLOCKER, session_id=session_id, message=summary,
+            data={"kind": "plan", "plan": plan},
+        ))
+        event = threading.Event()
+        session._pending_question = {
+            "event": event, "answer": None, "question": summary, "options": None, "plan": plan,
+        }
+        event.wait()
+        pending = session._pending_question or {}
+        raw = pending.get("answer") or ""
+        session._pending_question = None
+        return interpret_plan_answer(raw, clean)
+
+    return propose_plan
+
+
+def interpret_plan_answer(raw: str, tasks: list[dict]) -> dict:
+    """The plan card answers with JSON ({"decision", "approved": [indexes],
+    "note"}); anything else (typed into the generic answer box) is a
+    request for changes."""
+    import json
+
+    try:
+        answer = json.loads(raw) if raw.strip().startswith("{") else None
+    except ValueError:
+        answer = None
+    if not isinstance(answer, dict) or answer.get("decision") not in ("start", "create_only", "changes"):
+        return {"decision": "changes", "approved": [], "skipped": [t["title"] for t in tasks],
+                "note": raw.strip()}
+    picked = {i for i in answer.get("approved", []) if isinstance(i, int) and 0 <= i < len(tasks)}
+    if answer["decision"] != "changes" and not picked:
+        return {"decision": "changes", "approved": [], "skipped": [t["title"] for t in tasks],
+                "note": answer.get("note") or "No tasks were ticked."}
+    # Per-task provider picks from the card ({index: provider name}).
+    raw_providers = answer.get("providers") if isinstance(answer.get("providers"), dict) else {}
+    providers = {str(k): str(v) for k, v in raw_providers.items() if isinstance(v, str) and v}
+    return {
+        "decision": answer["decision"],
+        "approved": [
+            {**t, "provider": providers[str(i)]} if str(i) in providers else t
+            for i, t in enumerate(tasks) if i in picked
+        ],
+        "skipped": [t["title"] for i, t in enumerate(tasks) if i not in picked],
+        "note": str(answer.get("note") or ""),
+    }

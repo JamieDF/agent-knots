@@ -2,11 +2,12 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { updateTask, createSession, type TaskSummary } from '../../lib/api'
 import { enabledStages, stageForStatus } from '../../lib/stages'
-import { priorityColor } from '../../lib/priorityColors'
+import { priorityBadge } from '../../lib/statusColors'
+import { createdByLabel, shortTaskId } from '../../lib/format'
 import { computeAgentState, AGENT_STATE_TOKENS } from '../../lib/agentState'
 import { useTaskList } from '../../lib/useTaskList'
 import TaskDialog from '../../components/TaskDialog'
-import { Spinner } from '../../components/primitives'
+import { Badge, Progress, Spinner } from '../../components/primitives'
 
 /** Board tab of the Tasks screen — stage-driven columns backed by the
  * real Workflows stage config. */
@@ -37,6 +38,15 @@ function Board({ reloadSignal }: { reloadSignal?: number } = {}) {
   const stages = enabledStages(allStages)
   const tasksForStage = (stageKey: string) =>
     tasks.filter(t => stageForStatus(allStages, t.status)?.key === stageKey)
+  // A workflow can turn a stage off, or a workspace can switch workflow:
+  // tasks keep their status either way, so ones whose stage isn't shown
+  // get a column of their own rather than vanishing. (Abandoned tasks
+  // are hidden on purpose when that stage is off.)
+  const strays = tasks.filter(t => {
+    if (t.status === 'abandoned') return false
+    const st = stageForStatus(allStages, t.status)
+    return !st || !st.enabled
+  })
 
   if (loading) {
     return (
@@ -69,18 +79,19 @@ function Board({ reloadSignal }: { reloadSignal?: number } = {}) {
 	            }}
 	            style={{
 	              flex: '1 1 0', minWidth: 260, maxWidth: 290, display: 'flex', flexDirection: 'column',
-	              borderRadius: 12, transition: 'background 0.1s',
+	              borderRadius: 'var(--r)', transition: 'background 0.1s',
 	              background: dragOverStage === stage.key ? 'var(--acc-soft)' : undefined,
 	            }}
 	          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px', marginBottom: 8, borderRadius: 10, background: 'var(--card2)' }}>
-              <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--mut)', flexShrink: 0 }} />
-              <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink)' }}>{stage.label}</span>
-              <span style={{ fontSize: 11, color: 'var(--mut)', fontFamily: 'var(--font-mono)' }}>{items.length}</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 4px', minHeight: 36, marginBottom: 4 }}>
+              <span className="section-label">{stage.label}</span>
+              <span className="section-label" style={{ fontFamily: 'var(--font-mono)' }}>{items.length}</span>
               <button
                 onClick={() => setDialogStatus(stage.statuses[0])}
                 title="Add task"
-                style={{ marginLeft: 'auto', width: 20, height: 20, borderRadius: 6, color: 'var(--mut)', fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                aria-label={`Add a task to ${stage.label}`}
+                className="ak-col-add"
+                style={{ marginLeft: 'auto', width: 32, height: 32, borderRadius: 'var(--r-sm)', color: 'var(--mut)', fontSize: 15, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
               >+</button>
             </div>
 
@@ -95,6 +106,7 @@ function Board({ reloadSignal }: { reloadSignal?: number } = {}) {
                   onOpen={() => navigate(`/tasks/${task.id}`)}
                   onStart={(headless: boolean) => handleStart(task, headless)}
                   onOpenAgent={() => navigate(`/agent/${task.assigned_to}`)}
+                  showProject={!workspace}
                 />
               ))}
               {items.length === 0 && (
@@ -104,6 +116,31 @@ function Board({ reloadSignal }: { reloadSignal?: number } = {}) {
           </div>
         )
       })}
+
+      {strays.length > 0 && (
+        <div style={{ flex: '1 1 0', minWidth: 260, maxWidth: 290, display: 'flex', flexDirection: 'column' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 4px', minHeight: 36, marginBottom: 4 }}
+            title="These tasks' status has no stage in this workspace's workflow. Drag one into a column to move it.">
+            <span className="section-label" style={{ color: 'var(--warn-ink)' }}>▲ Not in this workflow</span>
+            <span className="section-label" style={{ fontFamily: 'var(--font-mono)' }}>{strays.length}</span>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 4 }}>
+            {strays.map(task => (
+              <TaskCard
+                key={task.id}
+                task={task}
+                dragging={draggingId === task.id}
+                onDragStart={() => setDraggingId(task.id)}
+                onDragEnd={() => { setDraggingId(null); setDragOverStage(null) }}
+                onOpen={() => navigate(`/tasks/${task.id}`)}
+                onStart={(headless: boolean) => handleStart(task, headless)}
+                onOpenAgent={() => navigate(`/agent/${task.assigned_to}`)}
+                showProject={!workspace}
+              />
+            ))}
+          </div>
+        </div>
+      )}
 
       {dialogStatus !== null && (
         <TaskDialog
@@ -117,7 +154,7 @@ function Board({ reloadSignal }: { reloadSignal?: number } = {}) {
       {moveError && (
         <div style={{
           position: 'fixed', bottom: 16, left: '50%', transform: 'translateX(-50%)', zIndex: 200,
-          padding: '8px 16px', borderRadius: 10, background: 'var(--err)', color: '#fff',
+          padding: '8px 16px', borderRadius: 'var(--r)', background: 'var(--err)', color: '#fff',
           fontSize: 13, fontWeight: 600, boxShadow: 'var(--shadow-lg)', cursor: 'pointer',
         }} onClick={() => setMoveError(null)}>
           {moveError}
@@ -127,15 +164,13 @@ function Board({ reloadSignal }: { reloadSignal?: number } = {}) {
   )
 }
 
-/** A board card. The whole card is a click target for Task Detail; a
- * hover-revealed ▶ starts an agent (or jumps to the thread if one's
- * already running). Priority is the left-border color only — no text.
- * Drag-and-drop handles stage moves, so there are no stage buttons.
- *
- * The agent strip reuses the same green/amber/red dot as TaskDetail so
- * the live state reads the same everywhere. */
-function TaskCard({ task, dragging, onDragStart, onDragEnd, onOpen, onStart, onOpenAgent }: {
+/** A board card, as in the design lab: id and who made it, the title,
+ * then badges for what the column doesn't say and the agent on it. The
+ * whole card opens the task; a hover-revealed ▶ starts an agent (or
+ * jumps to the thread if one's running). Drag to change stage. */
+function TaskCard({ task, dragging, onDragStart, onDragEnd, onOpen, onStart, onOpenAgent, showProject }: {
   task: TaskSummary
+  showProject: boolean
   dragging: boolean
   onDragStart: () => void
   onDragEnd: () => void
@@ -161,65 +196,43 @@ function TaskCard({ task, dragging, onDragStart, onDragEnd, onOpen, onStart, onO
       title="Open task"
       style={{
         position: 'relative',
-        background: 'var(--card)', border: '1px solid var(--line)', borderRadius: 10,
-        borderLeft: `3px solid ${priorityColor(task.priority)}`,
-        padding: '11px 12px', cursor: 'pointer', boxShadow: 'var(--shadow)',
+        background: 'var(--card)', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r)',
+        padding: '10px 12px', cursor: 'pointer', boxShadow: 'var(--shadow)',
         opacity: dragging ? 0.4 : 1,
         transition: 'box-shadow 0.12s ease, transform 0.12s ease',
       }}
     >
-      <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)', marginBottom: 7, lineHeight: 1.35, paddingRight: 22 }}>{task.title}</div>
-
-      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-        {task.project && (
-          <span style={{ fontSize: 10, fontFamily: 'var(--font-mono)', color: 'var(--ink2)', background: 'var(--card2)', padding: '1.5px 6px', borderRadius: 6 }}>{task.project}</span>
-        )}
-        {/* Status badges — only the ones the column doesn't already imply. */}
-        {task.status === 'blocked' && (
-          <span style={{ fontSize: 9.5, fontWeight: 700, padding: '1px 6px', borderRadius: 6, background: 'var(--warn-soft)', color: 'var(--warn-ink)' }}>⚠ BLOCKED</span>
-        )}
-        {task.blocked_by_deps && (
-          <span title="Waiting on an unfinished dependency" style={{ fontSize: 9.5, fontWeight: 700, padding: '1px 6px', borderRadius: 6, background: 'var(--warn-soft)', color: 'var(--warn-ink)' }}>🔗 DEP</span>
-        )}
-        {task.status === 'planned' && (
-          <span style={{ fontSize: 9.5, fontWeight: 700, padding: '1px 6px', borderRadius: 6, background: 'var(--acc-soft)', color: 'var(--acc)' }}>PLANNED</span>
-        )}
-        {/* Step progress pips — only if the task has steps and is still
-            in flight. Steps aren't ticked off when a task finishes, so a
-            done task used to show "0/4", which read as unmet criteria. */}
-        {task.steps_count > 0 && task.status !== 'done' && task.status !== 'abandoned' && (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-            {Array.from({ length: task.steps_count }, (_, i) => (
-              <span key={i} style={{ width: 6, height: 6, borderRadius: '50%', background: i < task.steps_done ? 'var(--ok)' : 'var(--line2)' }} />
-            ))}
-            <span style={{ fontSize: 10, color: 'var(--mut)', fontFamily: 'var(--font-mono)', marginLeft: 2 }}>{task.steps_done}/{task.steps_count}</span>
-          </span>
-        )}
+      <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--mut)', marginBottom: 3, paddingRight: 26 }}>
+        <span>#{shortTaskId(task.id)}</span>
+        <span style={{ marginLeft: 'auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>by {createdByLabel(task.created_by)}</span>
       </div>
+      <div style={{ fontSize: 14, fontWeight: 500, color: 'var(--ink)', lineHeight: 1.35 }}>{task.title}</div>
 
-      {/* Live agent strip — same green/amber/red dot as TaskDetail.
-          Given its own inset tinted background so it reads as a distinct
-          footer section even at rest, not just on hover. */}
+      {(showProject || task.status === 'blocked' || task.blocked_by_deps || task.status === 'planned' || (task.priority === 'high' || task.priority === 'urgent')
+        || (task.steps_count > 0 && task.status !== 'done' && task.status !== 'abandoned')) && (
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
+          {showProject && task.project && <Badge tone="mut">{task.project}</Badge>}
+          {(task.priority === 'high' || task.priority === 'urgent') && <Badge tone="warn">{priorityBadge(task.priority)[0]}</Badge>}
+          {/* Only the states the column doesn't already say. */}
+          {task.status === 'blocked' && <Badge tone="warn">▲ Blocked</Badge>}
+          {task.blocked_by_deps && <Badge tone="warn" title="Waiting on an unfinished dependency">waits on a task</Badge>}
+          {task.status === 'planned' && <Badge tone="acc">Planned</Badge>}
+          {/* Steps aren't ticked off when a task finishes, so a done
+              task would show "0/4"; only in-flight tasks get the bar. */}
+          {task.steps_count > 0 && task.status !== 'done' && task.status !== 'abandoned' && <Progress done={task.steps_done} total={task.steps_count} width={50} />}
+        </div>
+      )}
+
       {st && (
-        <div
+        <button
           onClick={e => { e.stopPropagation(); onOpenAgent() }}
           title={`Open ${task.agent_name}'s thread · ${st.label}`}
-          style={{
-            display: 'flex', alignItems: 'center', gap: 7,
-            marginTop: 9, marginLeft: -12, marginRight: -12, marginBottom: -11,
-            padding: '7px 12px',
-            background: st.soft,
-            borderBottomLeftRadius: 10, borderBottomRightRadius: 10,
-            borderTop: '1px solid var(--line)',
-          }}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 8, minHeight: 28, padding: '0 8px', borderRadius: 'var(--r-sm)', background: st.soft, maxWidth: '100%' }}
         >
-          <span
-            className={agentState === 'running' ? 'ak-pulse' : undefined}
-            style={{ width: 7, height: 7, borderRadius: '50%', background: st.color, color: st.color, flexShrink: 0, position: 'relative' }}
-          />
-          <span style={{ fontSize: 11, fontWeight: 600, color: st.color }}>{task.agent_name}</span>
-          <span style={{ fontSize: 11, color: 'var(--mut)' }}>· {st.label}</span>
-        </div>
+          <span className={agentState === 'running' ? 'ak-pulse' : undefined}
+            style={{ width: 7, height: 7, borderRadius: '50%', background: st.color, color: st.color, flexShrink: 0, position: 'relative' }} />
+          <span style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{task.agent_name}</span>
+        </button>
       )}
 
       {/* Hover-revealed action. When an agent is live, it's a single
@@ -233,7 +246,7 @@ function TaskCard({ task, dragging, onDragStart, onDragEnd, onOpen, onStart, onO
           title="Open thread"
           style={{
             position: 'absolute', right: 8, top: 9,
-            width: 24, height: 24, borderRadius: 6, padding: 0,
+            width: 24, height: 24, borderRadius: 'var(--r-sm)', padding: 0,
             background: st.color, color: 'var(--acc-ink)',
             fontSize: 10, fontWeight: 700,
             display: 'flex', alignItems: 'center', justifyContent: 'center',

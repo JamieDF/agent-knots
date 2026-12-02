@@ -2,7 +2,7 @@
  * (Terminal/Files/Commands) — was copy-pasted across all three. */
 export function PanelHeader({ children }: { children: React.ReactNode }) {
   return (
-    <div style={{ padding: '6px 10px', fontSize: 10, color: 'var(--mut)', borderBottom: '1px solid var(--line)', fontFamily: 'var(--font-mono)' }}>
+    <div style={{ padding: '6px 10px', fontSize: 10, color: 'var(--mut)', borderBottom: 'var(--bw) solid var(--line)', fontFamily: 'var(--font-mono)' }}>
       {children}
     </div>
   )

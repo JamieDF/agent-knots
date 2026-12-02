@@ -23,7 +23,7 @@ export function PoliciesCard() {
         Rules every agent follows. They apply to running agents straight away.
       </div>
       {shown.map(p => (
-        <div key={p.key} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderBottom: '1px solid var(--line)' }}>
+        <div key={p.key} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderBottom: 'var(--bw) solid var(--line)' }}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>{p.label}</div>
             <div style={{ fontSize: 11.5, color: 'var(--mut)' }}>{p.description}</div>

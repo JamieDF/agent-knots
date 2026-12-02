@@ -5,6 +5,88 @@ All notable changes to agent-knots are documented here.
 ## [Unreleased]
 
 ### Added
+- **Settings → Appearance: pick a theme, colours, font and light/dark.**
+  Four themes (Atelier, Console, Workshop, Editorial) set shape and type:
+  corners, border weight, shadows, heading font. Four palettes (Violet,
+  Terminal, Paper, Tide) set colour. Any theme goes with any palette, and
+  four quick picks pair them up. Also: a font override, light / dark /
+  match system, text size and content width. Text colours are computed
+  against the surface they sit on, so every combination passes contrast
+  (checked for all 32 theme × palette × mode combinations). The choice is
+  saved in your settings (`GET`/`PUT /api/settings/appearance`), so it
+  follows you to other devices, and cached locally so pages open in it
+  without a flash. The default is still Atelier · Violet, now following
+  the system's light or dark setting. This replaces the Accessibility
+  section and the light/dark-only toggle's local setting.
+- **Agents: Live and History.**
+  - The Agents screen has a header with the scope and live counts
+    (running, waiting on you).
+  - A Live / History switch: Live is the per-workspace view from
+    before; History lists ended sessions newest first, including ones
+    interrupted when agent-knots went down. Each row shows its task,
+    workspace, how it ended, branch, tokens and when it ended, and
+    opens the full transcript read-only.
+- **Plans get their own approval card in the lead chat.** Before changing
+  code, the lead calls a new tool, `propose_plan(summary, tasks)`, instead
+  of asking in plain text. The chat shows the plan with a box per task,
+  each with what it involves and its criteria. You choose **Start N
+  agents**, **Only create the tasks**, or **Ask for changes** (with a
+  note). The lead gets your decision with the approved tasks and acts on
+  it. The header shows "waiting on you" while it waits. Tested with a
+  local model: it proposed a two-task plan, and "only create" made two
+  draft tasks and started nothing. Tasks the lead creates or spawns
+  record `lead` as their creator.
+- **Several workflows, one per workspace.**
+  - A workflow is a named set of board stages and agent roles (Planner,
+    Builder, Reviewer). Workflows has a list page and an editor
+    (`/workflows/:id`). In the editor you rename the workflow, turn
+    stages on or off, relabel them, and set each role's trigger,
+    provider profile, model override and prompt. You also choose which
+    workspaces use the workflow.
+  - New workflows start as a copy of an existing one.
+  - Your current stages and roles become the default "Code change"
+    workflow the first time it's read, so nothing changes until you make
+    another.
+  - Role triggers, a role's provider and the board's columns now follow
+    the task's workspace.
+  - Switching a workspace's workflow, or turning a stage off, never
+    changes a task's status. Tasks whose status has no stage get a "Not
+    in this workflow" column on the board instead of vanishing.
+  - Deleting a workflow moves its workspaces back to the default.
+  - API: `GET`/`POST /api/workflows`, `GET`/`PUT`/`DELETE
+    /api/workflows/{id}`, `PUT /api/workflows/{id}/workspaces`, and
+    `GET /api/stages?project=`. `/api/roles` and `/api/stages/{key}/toggle`
+    act on the default workflow, or on `?workflow=`.
+- **Task screens, redesigned.**
+  - **The list is the default view.** It has search (title, tags, agent,
+    id), filters for Active / All / By you / By the lead and agents, and a
+    priority filter. Each row shows who created the task, its criteria
+    count, status, priority, agent and when it changed. Tasks waiting on
+    you sort first. On a phone, rows stack.
+  - **The task page** puts anything waiting on you first, then the
+    description (rendered Markdown), acceptance criteria, steps and the
+    activity log. Next to that is a details column: status, priority,
+    review, branch, dependencies, credentials, who created it, the agents
+    on it (current and earlier) and what's out of scope. Status moves are
+    in its ⋯ menu.
+  - **New task is a page** (`/tasks/new`) with the full form: workspace,
+    description with preview, criteria, out of scope, priority, review,
+    tags, dependencies and steps. There's also "have it written for you",
+    which drafts the fields from one sentence. You can create and start
+    an agent straight away, or save it as a draft.
+  - **Edit mode** (`/tasks/:id/edit`) marks each criterion as new, edited
+    or removed (removals can be undone), warns when editing a met
+    criterion will un-mark it, and keeps a save bar pinned with a summary
+    of the changes.
+  - **An agent working a task is told what you changed.** Its next turn
+    starts with a note listing added and removed criteria, changed scope,
+    priority and so on. If it's mid-turn, the note waits in its queue.
+  - The API accepts `out_of_scope` (and `steps` on create). Tasks record
+    who made them: `lead` or `agent:<name>` instead of always `user`.
+- **Settings is split into pages**: Appearance, Models, Workspaces, Tools
+  (tools, policies, integrations), Vault and System (usage, wastebin), at
+  `/settings/<page>`, instead of one long scrolling page. Old links
+  (`/settings#vault`, `/vault`, `/tools`) land on the right page.
 - **CI.** GitHub Actions runs on every pull request and push to `main`:
   ruff and pytest for the backend, and the type-checked build plus oxlint
   for the frontend. Ruff enforces every configured rule except long lines
@@ -247,6 +329,10 @@ All notable changes to agent-knots are documented here.
   poll, instead of a bare "working…"/"idle" word with no content.
 
 ### Fixed
+- **A deleted task could come back.** Every task update reads the task,
+  then saves it, and the save was an upsert. A delete in between (say,
+  you delete a task while its agent logs progress) was undone by the
+  save. Updates now only update, and fail if the task is gone.
 - **A local model's thinking shows up.** Models that send their reasoning
   in a separate `reasoning_content` field (Qwen on llama.cpp, among
   others) reach agent-knots as Strands reasoning events, which were

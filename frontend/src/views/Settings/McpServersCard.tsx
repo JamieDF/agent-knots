@@ -28,7 +28,7 @@ export function McpServersCard() {
         <div style={{ textAlign: 'center', padding: 12, color: 'var(--mut)', fontSize: 13 }}>No MCP servers configured.</div>
       )}
       {servers.map(s => (
-        <div key={s.name} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderBottom: '1px solid var(--line)' }}>
+        <div key={s.name} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderBottom: 'var(--bw) solid var(--line)' }}>
           <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)', flex: 1 }}>{s.name}</span>
           <span style={{ fontSize: 11, color: 'var(--mut)' }}>{s.tool_count} tools exposed</span>
           <Toggle checked={s.enabled} onChange={async checked => { await toggleMcpServer(s.name, checked); load() }} />
@@ -39,7 +39,7 @@ export function McpServersCard() {
         <div style={{ marginTop: 10, display: 'flex', gap: 8 }}>
           <input aria-label="MCP server name" value={name} onChange={e => setName(e.target.value)} placeholder="filesystem" style={{ ...inputStyle, flex: 1 }} />
           <input aria-label="MCP server URL" value={url} onChange={e => setUrl(e.target.value)} placeholder="stdio://..." style={{ ...inputStyle, flex: 1 }} />
-          <button onClick={handleAdd} style={{ fontSize: 12, fontWeight: 600, color: 'var(--acc-ink)', background: 'var(--acc)', padding: '6px 12px', borderRadius: 8, whiteSpace: 'nowrap' }}>Add</button>
+          <button onClick={handleAdd} style={{ fontSize: 12, fontWeight: 600, color: 'var(--acc-ink)', background: 'var(--acc)', padding: '6px 12px', borderRadius: 'var(--r-sm)', whiteSpace: 'nowrap' }}>Add</button>
         </div>
       ) : (
         <button onClick={() => setShowAdd(true)} style={accentTextBtnStyle({ marginTop: 10 })}>+ Add MCP server</button>

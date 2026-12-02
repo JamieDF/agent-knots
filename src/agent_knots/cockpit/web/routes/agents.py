@@ -91,6 +91,7 @@ def _agent_to_response(session) -> dict:
         pending = {
             "question": pq.get("question", ""),
             "options": pq.get("options"),
+            "plan": pq.get("plan"),
         }
     return {
         "id": session.id,
@@ -110,6 +111,28 @@ def _agent_to_response(session) -> dict:
         "role": session.role,
         "last_activity": _summarize_last_activity(session),
         "parent_id": session.parent_id,
+        "provider": getattr(session, "provider_name", "") or "",
+        **_task_progress(session.task_id),
+    }
+
+
+def _task_progress(task_id: str | None) -> dict:
+    """The task's title and how many criteria are met, for the agent
+    cards in the lead chat's rail."""
+    if not task_id:
+        return {}
+    try:
+        from agent_knots.storage import task_store
+
+        task = task_store().get(task_id)
+    except Exception:
+        return {}
+    if task is None:
+        return {}
+    return {
+        "task_title": task.title,
+        "criteria_met": len([c for c in task.criteria_met if c in task.acceptance_criteria]),
+        "criteria_total": len(task.acceptance_criteria),
     }
 
 

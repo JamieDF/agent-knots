@@ -2,10 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import { subscribeToAgent, type SSEEvent } from '../../lib/sse'
 import { answerAgent } from '../../lib/api'
 import Markdown from '../../components/Markdown'
+import { Badge } from '../../components/primitives'
 import { type EventItem, reduceEvent } from './types'
 
-export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onToggleDelegate, onOpenPreview, agentId, sessionEnded }: {
+export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onToggleDelegate, onOpenPreview, agentId, sessionEnded, agentName = 'agent', isLead }: {
   evt: EventItem
+  agentName?: string
+  /** The lead's own chat: its mark is the filled "K" square. */
+  isLead?: boolean
   collapsed: boolean
   onToggleCollapse: () => void
   delegateOpen: boolean
@@ -19,9 +23,9 @@ export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onTog
 
   if (evt.type === 'message') {
     return (
-      <Bubble align="left" bg="var(--card2)" ts={tsStr}>
+      <AgentMessage name={agentName} ts={tsStr} lead={isLead}>
         <Markdown onLinkClick={onOpenPreview}>{evt.message}</Markdown>
-      </Bubble>
+      </AgentMessage>
     )
   }
 
@@ -36,21 +40,7 @@ export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onTog
   }
 
   if (evt.type === 'tool_call' && evt.tool_call) {
-    const args = Object.entries(evt.tool_call.args).map(([k, v]) => `${k}=${truncate(String(v), 60)}`).join(', ')
-    return (
-      <div data-testid="tool-card" style={{ margin: '6px 0 6px 36px', background: 'var(--card2)', border: '1px solid var(--line)', borderRadius: 8, padding: '8px 10px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: args ? 4 : 0 }}>
-          <span style={{ width: 16, height: 16, borderRadius: 4, background: 'var(--card)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 9, fontWeight: 700, color: 'var(--acc)' }}>$</span>
-          <span style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--ink2)' }}>{evt.tool_call.name}</span>
-        </div>
-        {args && <div style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--mut)', whiteSpace: 'pre-wrap' }}>{args}</div>}
-        {evt.result && (
-          <div style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: evt.result.tool_result?.error ? 'var(--err)' : 'var(--ok)', marginTop: 4, whiteSpace: 'pre-wrap' }}>
-            {truncate(evt.result.message, 300)}
-          </div>
-        )}
-      </div>
-    )
+    return <ToolRow name={evt.tool_call.name} args={evt.tool_call.args} result={evt.result} />
   }
 
   if (evt.type === 'auto_log') {
@@ -59,7 +49,7 @@ export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onTog
 
   if (evt.type === 'steer') {
     return (
-      <div style={{ fontSize: 12, fontStyle: 'italic', color: 'var(--acc)', background: 'var(--acc-soft)', padding: '6px 10px', margin: '4px 0 4px 36px', borderRadius: 8 }}>
+      <div style={{ fontSize: 12, fontStyle: 'italic', color: 'var(--acc)', background: 'var(--acc-soft)', padding: '6px 10px', margin: '4px 0 4px 36px', borderRadius: 'var(--r-sm)' }}>
         ⌁ {evt.message}
       </div>
     )
@@ -69,7 +59,7 @@ export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onTog
     const subId = evt.data?.sub_session_id as string | undefined
     const subTitle = evt.data?.title as string | undefined
     return (
-      <div style={{ margin: '8px 0', border: '1px solid var(--line)', borderRadius: 10, overflow: 'hidden' }}>
+      <div style={{ margin: '8px 0', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r)', overflow: 'hidden' }}>
         <div onClick={onToggleDelegate} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', cursor: 'pointer', background: 'var(--card2)' }}>
           <span style={{ fontSize: 10 }}>{delegateOpen ? '▾' : '▸'}</span>
           <span style={{ fontSize: 9.5, fontWeight: 700, letterSpacing: '0.04em', color: 'var(--acc)' }}>SUB-AGENT</span>
@@ -83,7 +73,7 @@ export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onTog
 
   if (evt.type === 'checkpoint') {
     return (
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '10px 0', paddingTop: 10, borderTop: '1px dashed var(--line2)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '10px 0', paddingTop: 10, borderTop: 'var(--bw) dashed var(--line2)' }}>
         {/* Reverting never restored anything (no snapshot exists), so
             there's no "revert to here" button; old checkpoints just show. */}
         <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--mut)' }}>⚑ checkpoint · {evt.message}</span>
@@ -114,11 +104,65 @@ export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onTog
   }
 
   if (evt.type === 'ended') {
-    return <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--mut)', padding: '12px 0', borderTop: '1px solid var(--line)', margin: '8px 0' }}>session ended</div>
+    return <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--mut)', padding: '12px 0', borderTop: 'var(--bw) solid var(--line)', margin: '8px 0' }}>session ended</div>
   }
 
-  // state_change / default — subtle info line.
-  return <div style={{ fontSize: 11.5, color: 'var(--mut)', padding: '4px 0 4px 36px' }}>{evt.message}</div>
+  // state_change / default: a quiet centred system line, as in the lab.
+  return <div style={{ textAlign: 'center', fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--mut)', padding: '4px 0' }}>{evt.message}</div>
+}
+
+/** The lab's agent message: an initial, the agent's name and the time,
+ * then the text, with no bubble. */
+export function AgentMessage({ name, ts, lead, children }: { name: string; ts: string; lead?: boolean; children: React.ReactNode }) {
+  return (
+    <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', margin: '14px 0' }}>
+      <span aria-hidden="true" style={lead ? {
+        width: 28, height: 28, flex: 'none', borderRadius: 'var(--r-sm)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+        background: 'var(--acc)', color: 'var(--acc-ink)', fontWeight: 700, fontSize: 13,
+      } : {
+        width: 30, height: 30, flex: 'none', borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+        background: 'var(--card)', border: 'var(--bw) solid var(--line)', fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: 13, color: 'var(--ink)',
+      }}>{lead ? 'K' : name.charAt(0)}</span>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', marginBottom: 4 }}>
+          <span style={{ fontWeight: 700, color: 'var(--ink)', fontFamily: lead ? undefined : 'var(--font-mono)', fontSize: lead ? 14 : 13 }}>{name}</span>
+          <span style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--mut)' }}>{ts}</span>
+        </div>
+        <div style={{ fontSize: 14, lineHeight: 1.55, color: 'var(--ink)' }}>{children}</div>
+      </div>
+    </div>
+  )
+}
+
+// The argument most worth showing on one line, per common tool shape.
+const MAIN_ARG = ['command', 'cmd', 'path', 'file_path', 'file', 'url', 'query', 'pattern', 'title', 'task_id', 'name']
+
+/** One tool call as a compact card: "$ name", its main argument, and
+ * ok / failed / running. Output shows only when the call failed; click
+ * to see it otherwise. */
+function ToolRow({ name, args, result }: { name: string; args: Record<string, unknown>; result?: EventItem['result'] }) {
+  const [open, setOpen] = useState(false)
+  const key = MAIN_ARG.find(k => typeof args[k] === 'string' && args[k])
+  const summary = key ? String(args[key])
+    : Object.entries(args).map(([k, v]) => `${k}=${truncate(typeof v === 'string' ? v : JSON.stringify(v), 60)}`).join(', ')
+  const failed = !!result?.tool_result?.error
+  const output = result?.message ?? ''
+  const showOutput = output && (failed || open)
+  return (
+    <div data-testid="tool-card" style={{ margin: '8px 0 8px 42px', background: 'var(--card)', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r)', padding: 10 }}>
+      <button onClick={() => setOpen(o => !o)} aria-expanded={open} title={output ? (open ? 'Hide output' : 'Show output') : undefined}
+        style={{ display: 'flex', gap: 8, alignItems: 'center', width: '100%', minHeight: 28, textAlign: 'left', cursor: output ? 'pointer' : 'default' }}>
+        <Badge tone="mut">$ {name}</Badge>
+        <span style={{ flex: 1, minWidth: 0, fontFamily: 'var(--font-mono)', fontSize: 12.5, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={summary}>{summary}</span>
+        {!result ? <Badge tone="acc">● running</Badge> : failed ? <Badge tone="err">✕ failed</Badge> : <Badge tone="ok">ok</Badge>}
+      </button>
+      {showOutput && (
+        <pre style={{ margin: '8px 0 0', padding: '8px 10px', background: 'var(--card2)', color: failed ? 'var(--err)' : 'var(--ink)', borderRadius: 'var(--r-sm)', fontFamily: 'var(--font-mono)', fontSize: 11.5, whiteSpace: 'pre-wrap', lineHeight: 1.5, maxHeight: 260, overflow: 'auto' }}>
+          {truncate(output, 4000)}
+        </pre>
+      )}
+    </div>
+  )
 }
 
 /** Interactive blocker card — the agent asked a question via ask_user().
@@ -157,12 +201,12 @@ function BlockerCard({ evt, agentId, options, live, tsStr, onOpenPreview }: {
     return (
       <div style={{ alignSelf: 'flex-start', maxWidth: '88%', display: 'flex', flexDirection: 'column' }}>
         <div style={{
-          padding: '10px 14px', borderRadius: 12,
-          background: 'var(--card2)', border: '1px solid var(--line)',
+          padding: '10px 14px', borderRadius: 'var(--r)',
+          background: 'var(--card2)', border: 'var(--bw) solid var(--line)',
           borderLeft: '3px solid var(--acc)',
         }}>
           <Markdown onLinkClick={onOpenPreview}>{evt.message}</Markdown>
-          <div style={{ marginTop: 8, padding: '6px 10px', borderRadius: 8, background: 'var(--ok-soft)', fontSize: 12, color: 'var(--ok)', fontWeight: 600 }}>
+          <div style={{ marginTop: 8, padding: '6px 10px', borderRadius: 'var(--r-sm)', background: 'var(--ok-soft)', fontSize: 12, color: 'var(--ok)', fontWeight: 600 }}>
             ✓ Answered — {answer}
           </div>
         </div>
@@ -177,7 +221,7 @@ function BlockerCard({ evt, agentId, options, live, tsStr, onOpenPreview }: {
       <div style={{
         padding: '12px 16px',
         borderRadius: live ? '12px 12px 0 0' : 12,
-        background: 'var(--card2)', border: '1px solid var(--line)',
+        background: 'var(--card2)', border: 'var(--bw) solid var(--line)',
         borderLeft: '3px solid var(--acc)',
         borderBottom: live ? 'none' : undefined,
       }}>
@@ -189,9 +233,9 @@ function BlockerCard({ evt, agentId, options, live, tsStr, onOpenPreview }: {
         <div style={{
           padding: '10px 14px 12px',
           borderRadius: '0 0 12px 12px',
-          border: '1px solid var(--line)',
+          border: 'var(--bw) solid var(--line)',
           borderLeft: '3px solid var(--acc)',
-          borderTop: '1px solid var(--line)',
+          borderTop: 'var(--bw) solid var(--line)',
           background: 'var(--card)',
         }}>
           {options && options.length > 0 && (
@@ -202,8 +246,8 @@ function BlockerCard({ evt, agentId, options, live, tsStr, onOpenPreview }: {
                   onClick={() => handleChip(opt)}
                   disabled={sending}
                   style={{
-                    padding: '5px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600,
-                    border: '1px solid var(--line2)', background: 'var(--card2)',
+                    padding: '5px 12px', borderRadius: 'var(--r-sm)', fontSize: 12, fontWeight: 600,
+                    border: 'var(--bw) solid var(--line2)', background: 'var(--card2)',
                     color: 'var(--ink2)', cursor: 'pointer', fontFamily: 'inherit',
                     opacity: sending ? 0.6 : 1,
                   }}
@@ -221,8 +265,8 @@ function BlockerCard({ evt, agentId, options, live, tsStr, onOpenPreview }: {
               placeholder="Type your answer…"
               disabled={sending}
               style={{
-                flex: 1, padding: '7px 10px', borderRadius: 8,
-                border: '1px solid var(--line2)', background: 'var(--card2)',
+                flex: 1, padding: '7px 10px', borderRadius: 'var(--r-sm)',
+                border: 'var(--bw) solid var(--line2)', background: 'var(--card2)',
                 color: 'var(--ink)', fontSize: 12.5, outline: 'none',
                 fontFamily: 'inherit', opacity: sending ? 0.6 : 1,
               }}
@@ -231,7 +275,7 @@ function BlockerCard({ evt, agentId, options, live, tsStr, onOpenPreview }: {
               onClick={() => handleAnswer(answer)}
               disabled={sending || !answer.trim()}
               style={{
-                padding: '7px 16px', borderRadius: 8, fontSize: 12, fontWeight: 700,
+                padding: '7px 16px', borderRadius: 'var(--r-sm)', fontSize: 12, fontWeight: 700,
                 background: 'var(--acc)', color: 'var(--acc-ink)', border: 'none',
                 cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap',
                 opacity: sending || !answer.trim() ? 0.6 : 1,
@@ -255,7 +299,7 @@ function BlockerCard({ evt, agentId, options, live, tsStr, onOpenPreview }: {
 function Bubble({ align, bg, ts, children }: { align: 'left' | 'right'; bg?: string; ts: string; children: React.ReactNode }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: align === 'right' ? 'flex-end' : 'flex-start', padding: '4px 0' }}>
-      <div style={{ maxWidth: '78%', padding: bg ? '8px 12px' : 0, borderRadius: 12, background: bg }}>
+      <div style={{ maxWidth: '78%', padding: bg ? '8px 12px' : 0, borderRadius: 'var(--r)', background: bg }}>
         {children}
       </div>
       <div style={{ fontSize: 10, fontFamily: 'var(--font-mono)', color: 'var(--mut2)', marginTop: 3, padding: bg ? '0 3px' : 0 }}>{ts}</div>
@@ -276,14 +320,16 @@ function DelegateSubThread({ sessionId }: { sessionId: string }) {
 
   useEffect(() => {
     const es = subscribeToAgent(sessionId, (evt: SSEEvent) => {
-      counterRef.current += 1
-      setEvents(prev => reduceEvent(prev, evt, counterRef.current, 100))
+      // Take the id now: the updater runs later, after a burst of
+      // events may have moved the counter on, and ids must be unique.
+      const nextId = ++counterRef.current
+      setEvents(prev => reduceEvent(prev, evt, nextId, 100))
     })
     return () => es.close()
   }, [sessionId])
 
   return (
-    <div style={{ padding: '8px 12px 8px 24px', borderTop: '1px solid var(--line)' }}>
+    <div style={{ padding: '8px 12px 8px 24px', borderTop: 'var(--bw) solid var(--line)' }}>
       {events.length === 0 && <div style={{ fontSize: 11.5, color: 'var(--mut)' }}>Waiting for sub-agent events…</div>}
       {events.map(evt => (
         <div key={evt.id} style={{ fontSize: 11.5, color: 'var(--ink2)', padding: '3px 0' }}>

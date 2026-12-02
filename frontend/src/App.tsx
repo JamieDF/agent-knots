@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Outlet } from 'react-router-dom'
-import Topbar from './components/Topbar'
+import Shell from './components/Shell'
 import { ThemeProvider } from './theme/ThemeContext'
-import { AccessibilityProvider } from './theme/AccessibilityContext'
 import { WorkspaceProvider } from './lib/workspaceContext'
 import { fetchAgents, type AgentInfo } from './lib/api'
 import './App.css'
@@ -25,14 +24,11 @@ function App() {
 
   return (
     <ThemeProvider>
-      <AccessibilityProvider>
-        <WorkspaceProvider>
-          <Topbar agents={agents} />
-          <main className="canvas">
-            <Outlet />
-          </main>
-        </WorkspaceProvider>
-      </AccessibilityProvider>
+      <WorkspaceProvider>
+        <Shell agents={agents}>
+          <Outlet />
+        </Shell>
+      </WorkspaceProvider>
     </ThemeProvider>
   )
 }

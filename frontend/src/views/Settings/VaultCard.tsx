@@ -90,11 +90,11 @@ export function VaultCard() {
         <SectionLabel>Vault</SectionLabel>
         <div style={{ textAlign: 'center', padding: '16px 0 4px' }}>
           <div style={{
-            width: 52, height: 52, borderRadius: 14, background: 'var(--card2)',
+            width: 52, height: 52, borderRadius: 'var(--r)', background: 'var(--card2)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             fontSize: 24, margin: '0 auto 14px',
           }}>🔒</div>
-          <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 4 }}>
+          <div style={{ fontSize: 15, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', marginBottom: 4 }}>
             {lockState === 'uninitialized' ? 'Set up the vault' : 'Vault is locked'}
           </div>
           <div style={{ fontSize: 12, color: 'var(--mut)', marginBottom: 16 }}>
@@ -116,7 +116,7 @@ export function VaultCard() {
               onClick={handleUnlock}
               disabled={unlocking || !passphrase}
               style={{
-                width: '100%', padding: '9px 14px', borderRadius: 8, fontSize: 13, fontWeight: 700,
+                width: '100%', padding: '9px 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 700,
                 background: 'var(--acc)', color: 'var(--acc-ink)', opacity: unlocking || !passphrase ? 0.6 : 1,
               }}
             >
@@ -138,7 +138,7 @@ export function VaultCard() {
           <div style={{ marginLeft: 'auto' }}>
             <button
               onClick={() => setShowAdd(true)}
-              style={{ padding: '6px 14px', borderRadius: 8, fontSize: 12.5, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)' }}
+              style={{ padding: '6px 14px', borderRadius: 'var(--r-sm)', fontSize: 12.5, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)' }}
             >
               + Add credential
             </button>
@@ -150,7 +150,7 @@ export function VaultCard() {
         )}
 
         {credentials.map(c => (
-          <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 0', borderBottom: '1px solid var(--line)' }}>
+          <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 0', borderBottom: 'var(--bw) solid var(--line)' }}>
             <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12.5, color: 'var(--ink)', minWidth: 100 }}>{c.id}</span>
             <span style={{ fontSize: 11.5, color: 'var(--mut)', flex: 1 }}>{c.description}</span>
             <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
@@ -170,7 +170,7 @@ export function VaultCard() {
         {audit.map((e, i) => {
           const action = auditAction(e)
           return (
-            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '6px 0', borderBottom: '1px solid var(--line)', fontFamily: 'var(--font-mono)', fontSize: 11.5 }}>
+            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '6px 0', borderBottom: 'var(--bw) solid var(--line)', fontFamily: 'var(--font-mono)', fontSize: 11.5 }}>
               <span style={{ color: 'var(--mut)', minWidth: 130 }}>{new Date(e.timestamp * 1000).toLocaleString()}</span>
               <span style={{ color: action.color, fontWeight: 700, minWidth: 60 }}>{action.label}</span>
               <span style={{ color: 'var(--ink)', flex: 1 }}>{e.credential}</span>

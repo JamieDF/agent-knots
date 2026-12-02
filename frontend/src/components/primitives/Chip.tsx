@@ -18,7 +18,7 @@ function Chip({ children, color = 'var(--ink2)', soft, mono, onClick }: Props) {
         alignItems: 'center',
         gap: 4,
         padding: '2px 8px',
-        borderRadius: 8,
+        borderRadius: 'var(--r-sm)',
         fontSize: 9.5,
         fontWeight: 600,
         textTransform: soft ? 'uppercase' : undefined,

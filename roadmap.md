@@ -2,6 +2,11 @@
 
 ## Done
 
+- [x] Screen redesign — Settings → Appearance (4 themes × 4 palettes ×
+  fonts, light/dark/system, every combination contrast-checked),
+  Settings split into pages, task list / page / new / edit-with-change-
+  markers, several workflows applied per workspace (list + editor), a
+  plan-approval card in the lead chat, Agents with a History view
 - [x] Conversation-first: a lead agent per workspace (plus a global one)
   is the home screen. It reads, plans and makes tasks, and hands changes
   to subagents; their reports come back into the chat. Survives restarts
@@ -171,11 +176,8 @@
 - [ ] Memory module — a pluggable `MemoryBackend` (none by default,
   Hindsight optional), a background curator, and recalled memories
   injected into agents' prompts
-- [ ] Screen redesign — Settings → Appearance (every theme, palette and
-  font selectable; light/dark/system), Settings split into pages, task
-  pages (list, view, new, edit), several workflow configs applied per
-  workspace, plan-approval card in the lead chat, Agents screen with
-  history
+- [ ] Workflow stage gates — per-stage entry rules (tests pass, deps
+  done, branch up to date) and on-enter actions beyond starting a role
 - [ ] Lead context compaction — long lead conversations use Strands'
   sliding window today (old turns drop off); summarise them instead
 - [ ] Worktree cleanup after merge — worktrees stay until a task's work

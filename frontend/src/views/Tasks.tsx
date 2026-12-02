@@ -1,25 +1,19 @@
-import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import DeskLayout from '../components/DeskLayout'
+import { Seg } from '../components/primitives'
+import { useTaskList } from '../lib/useTaskList'
 import Board from './tasks/Board'
 import List from './tasks/List'
-import TaskDialog from '../components/TaskDialog'
 
-/** Tasks screen shell — Board/List tab pill + "+ New task" + "⚙ Stages"
- * header. Stage config (the "⚙ Stages" button) lives on the Workflows
- * screen — this just links there. */
+const FINISHED = new Set(['done', 'abandoned'])
+
+/** Tasks: the list (default, for finding things) or the board (for an
+ * overview by stage). New tasks get their own page. */
 function Tasks() {
   const [searchParams, setSearchParams] = useSearchParams()
-  const view = searchParams.get('view') === 'list' ? 'list' : 'board'
-  const [showCreate, setShowCreate] = useState(false)
-  // Board/List each own their own task list + polling — this header's
-  // "+ New task" dialog lives outside both, so saving it used to close
-  // the dialog with no way to tell whichever view was showing to reload;
-  // the new task only appeared after the next 5s poll tick or a manual
-  // refresh. Bumping this and passing it down as a prop forces an
-  // immediate reload in whichever view is active.
-  const [reloadSignal, setReloadSignal] = useState(0)
+  const view = searchParams.get('view') === 'board' ? 'board' : 'list'
   const navigate = useNavigate()
+  const { tasks, loading } = useTaskList()
 
   const setView = (v: 'board' | 'list') => {
     setSearchParams(prev => {
@@ -29,49 +23,23 @@ function Tasks() {
     })
   }
 
+  const active = tasks.filter(t => !FINISHED.has(t.status)).length
+  const waiting = tasks.filter(t => t.waiting_on_you).length
+
   return (
-    <DeskLayout scale={view === 'board' ? 'full' : 'normal'}>
-      <div style={{ display: 'flex', alignItems: 'center', marginBottom: 16 }}>
-        <div style={{ display: 'flex', gap: 2, padding: 3, borderRadius: 10, background: 'var(--card2)' }}>
-          {(['board', 'list'] as const).map(v => (
-            <button
-              key={v}
-              onClick={() => setView(v)}
-              style={{
-                padding: '5px 14px', borderRadius: 8, fontSize: 12.5, fontWeight: 600,
-                textTransform: 'capitalize',
-                background: view === v ? 'var(--card)' : 'transparent',
-                color: view === v ? 'var(--ink)' : 'var(--ink2)',
-                boxShadow: view === v ? 'var(--shadow)' : undefined,
-              }}
-            >
-              {v}
-            </button>
-          ))}
+    <DeskLayout scale="full">
+      <div className="page-head">
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <h1 className="page-title">Tasks</h1>
+          <div className="page-sub">
+            {loading ? ' ' : `${tasks.length} task${tasks.length === 1 ? '' : 's'} · ${active} active · ${waiting} waiting on you`}
+          </div>
         </div>
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-          <button
-            onClick={() => navigate('/workflows')}
-            style={{ padding: '6px 12px', borderRadius: 8, fontSize: 12.5, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)' }}
-          >
-            ⚙ Stages
-          </button>
-          <button
-            onClick={() => setShowCreate(true)}
-            style={{ padding: '6px 14px', borderRadius: 8, fontSize: 12.5, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)' }}
-          >
-            + New task
-          </button>
-        </div>
+        <Seg label="View" value={view} onChange={setView} options={[{ value: 'board', label: 'Board' }, { value: 'list', label: 'List' }]} />
+        <button className="btn-primary" onClick={() => navigate('/tasks/new')}>＋ New task</button>
       </div>
 
-      {view === 'board' ? <Board reloadSignal={reloadSignal} /> : <List reloadSignal={reloadSignal} />}
-
-      <TaskDialog
-        open={showCreate}
-        onClose={() => setShowCreate(false)}
-        onSaved={() => { setShowCreate(false); setReloadSignal(n => n + 1) }}
-      />
+      {view === 'board' ? <Board /> : <List />}
     </DeskLayout>
   )
 }

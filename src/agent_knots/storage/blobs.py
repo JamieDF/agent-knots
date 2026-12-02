@@ -20,6 +20,7 @@ _write_lock = threading.RLock()
 KEY_SETTINGS = "settings"
 KEY_STAGES = "stages"
 KEY_ROLES = "roles"
+KEY_WORKFLOWS = "workflows"
 KEY_POLICIES = "policies"
 KEY_MCP_SERVERS = "mcp_servers"
 

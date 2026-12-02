@@ -3,8 +3,10 @@ agent-assisted drafting. Also owns the role-trigger auto-start logic
 that fires when a task's status transition crosses a workflow stage
 boundary (Workflows screen)."""
 
+import copy
 import secrets
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 
@@ -33,6 +35,7 @@ from agent_knots.project.models import resolve_finish
 from agent_knots.session.manager import SessionManager
 from agent_knots.storage import project_store, task_store
 from agent_knots.task.lifecycle import (
+    describe_task_edit,
     maybe_fire_role_triggers,
     maybe_pause_or_stop_finished_sessions,
 )
@@ -46,6 +49,49 @@ from agent_knots.task.models import (
     new_task_id,
 )
 from agent_knots.task.store import TaskStore
+
+
+def _check_parent(store: Any, task: Any, parent: str) -> None:
+    """A parent must be another task in the same workspace, and must not
+    lead back to this one: A under B under A would be each other's
+    parent forever. "" clears the parent and always passes."""
+    if not parent:
+        return
+    if parent == task.id:
+        raise HTTPException(status_code=422, detail="A task can't be its own parent")
+    seen = {task.id}
+    cur = store.get(parent)
+    if cur is None:
+        raise HTTPException(status_code=422, detail=f"No task {parent}")
+    if (cur.project or "") != (task.project or ""):
+        raise HTTPException(status_code=422, detail="A parent task must be in the same workspace")
+    for _ in range(50):
+        if cur.id in seen:
+            raise HTTPException(status_code=422, detail="That would make a loop: this task is already above it")
+        seen.add(cur.id)
+        if not cur.parent:
+            return
+        cur = store.get(cur.parent)
+        if cur is None:
+            return
+    raise HTTPException(status_code=422, detail="Parent chain is too deep")
+
+def _parent_ref(task: Task, store: TaskStore | None) -> dict | None:
+    """The parent task as {id, title}, or None. A parent that's been
+    deleted still shows its id, with an empty title."""
+    if not task.parent:
+        return None
+    parent = store.get(task.parent) if store is not None else None
+    return {"id": task.parent, "title": parent.title if parent else ""}
+
+
+def _children_refs(task: Task, store: TaskStore | None) -> list[dict]:
+    if store is None:
+        return []
+    return [
+        {"id": t.id, "title": t.title, "status": t.status.value}
+        for t in store.list(project=task.project or "") if t.parent == task.id
+    ]
 
 
 def _task_to_response(task: Task, store: TaskStore | None = None) -> dict:
@@ -73,6 +119,9 @@ def _task_to_response(task: Task, store: TaskStore | None = None) -> dict:
         "created_by": task.created_by,
         "acceptance_criteria": task.acceptance_criteria,
         "criteria_met": task.criteria_met,
+        "criteria_met_by": {c: v for c, v in task.criteria_met_by.items() if c in task.criteria_met},
+        "parent": _parent_ref(task, store),
+        "children": _children_refs(task, store),
         "out_of_scope": task.out_of_scope,
         "dependencies": task.dependencies,
         "unmet_dependencies": [{"id": t.id, "title": t.title} for t in unmet],
@@ -315,9 +364,15 @@ def create_router(session_manager: SessionManager) -> APIRouter:
                 "priority": t.priority.value,
                 "tags": t.tags,
                 "project": t.project,
+                "parent": t.parent,
                 "assigned_to": t.assigned_to,
                 "created_at": t.created_at,
                 "updated_at": t.updated_at,
+                "created_by": t.created_by,
+                "criteria_met_count": len(t.criteria_met),
+                # Waiting on you: the latest progress entry is a blocker.
+                "waiting_on_you": bool(t.progress and t.progress[-1].blocker
+                                       and t.status.value == "blocked"),
                 "progress_count": len(t.progress),
                 "steps_count": len(t.steps),
                 "steps_done": sum(1 for s in t.steps if s.status.value == "done"),
@@ -395,6 +450,9 @@ def create_router(session_manager: SessionManager) -> APIRouter:
             acceptance_criteria=body.acceptance_criteria,
             review_gate=ReviewGate(body.review_gate),
             dependencies=body.dependencies,
+            out_of_scope=[str(x) for x in body.out_of_scope],
+            steps=[Step(id=f"s-{secrets.token_hex(3)}", title=str(t)) for t in body.steps],
+            parent=body.parent or "",
         )
         store.create(task)
         return _task_to_response(task, store)
@@ -417,6 +475,17 @@ def create_router(session_manager: SessionManager) -> APIRouter:
         task/lifecycle.py and task/tools.py's
         make_session_aware_task_tools."""
         maybe_fire_role_triggers(session_manager, old_status, new_status, task)
+
+    async def _tell_working_agents(before: Task, after: Task) -> None:
+        """An agent working a task learns about your edits on its next
+        turn (queued if it's mid-turn), rather than carrying on against
+        a task that no longer says what it read."""
+        note = describe_task_edit(before, after)
+        if not note:
+            return
+        for s in list(session_manager.active):
+            if s.task_id == after.id and not s.advisory:
+                await session_manager.deliver(s.id, note, source="user")
 
     @router.patch("/api/tasks/{task_id}")
     async def update_task(task_id: str, body: UpdateTaskRequest):
@@ -451,6 +520,7 @@ def create_router(session_manager: SessionManager) -> APIRouter:
             await _maybe_pause_or_stop_finished_sessions(task.status.value, task)
             _maybe_fire_role_triggers(old_status, task.status.value, task)
 
+        before = copy.deepcopy(task)
         dirty = False
         if body.priority:
             task.priority = Priority(body.priority)
@@ -470,6 +540,13 @@ def create_router(session_manager: SessionManager) -> APIRouter:
         if body.dependencies is not None:
             task.dependencies = [d for d in body.dependencies if d != task_id]
             dirty = True
+        if body.out_of_scope is not None:
+            task.out_of_scope = [str(x) for x in body.out_of_scope]
+            dirty = True
+        if body.parent is not None:
+            _check_parent(store, task, body.parent)
+            task.parent = body.parent
+            dirty = True
         if body.acceptance_criteria is not None:
             # criteria_met is keyed by criterion text, so preserving it
             # here is automatic — no matching needed, just don't touch it.
@@ -488,7 +565,12 @@ def create_router(session_manager: SessionManager) -> APIRouter:
             task.steps = new_steps
             dirty = True
         if dirty:
-            task = store.update(task)
+            try:
+                task = store.update(task)
+            except ValueError:
+                # Deleted while this edit was in flight.
+                raise HTTPException(status_code=404, detail="Task not found (it was deleted)")
+            await _tell_working_agents(before, task)
 
         if body.assign is not None:
             task = store.assign(task_id, body.assign)
@@ -501,7 +583,7 @@ def create_router(session_manager: SessionManager) -> APIRouter:
         """Mark/unmark a single acceptance criterion as met."""
         store = task_store()
         if body.met:
-            task = store.mark_criterion_met(task_id, body.criterion)
+            task = store.mark_criterion_met(task_id, body.criterion, by="human")
         else:
             task = store.unmark_criterion_met(task_id, body.criterion)
         return _task_to_response(task, store)

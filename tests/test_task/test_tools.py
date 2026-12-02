@@ -119,3 +119,62 @@ class TestStatusValidation:
         result = log_progress(created["id"], entry="did stuff", status="in_progress")
         assert "error" not in result
         assert result["progress_entries"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_lead_creating_a_task_is_recorded_as_the_lead(tmp_path, monkeypatch):
+    """The Tasks list filters on who made a task; the lead's create_task
+    used to record "user"."""
+    from types import SimpleNamespace
+
+    from agent_knots.storage import reset_stores, task_store
+    from agent_knots.task.tools import make_session_aware_task_tools
+
+    monkeypatch.setenv("AGENT_KNOTS_HOME", str(tmp_path))
+    reset_stores()
+
+    class Mgr:
+        def __init__(self, role):
+            self.s = SimpleNamespace(role=role, name="quiet-heron")
+        def get(self, _sid):
+            return self.s
+        def maybe_adopt_task(self, *_a):
+            pass
+
+    for role, expected in (("lead", "lead"), ("", "agent:quiet-heron")):
+        tools = {t.__name__: t for t in make_session_aware_task_tools(Mgr(role), "sid", "")}
+        result = tools["create_task"](title=f"made by {role or 'agent'}")
+        assert task_store().get(result["id"]).created_by == expected
+
+
+@pytest.mark.asyncio
+async def test_an_agent_splitting_work_links_the_new_task_to_its_own(tmp_path, monkeypatch):
+    """A worker's create_task records its own task as the parent, and its
+    mark_criterion_met records which agent met the criterion."""
+    from types import SimpleNamespace
+
+    from agent_knots.storage import reset_stores, task_store
+    from agent_knots.task.tools import make_session_aware_task_tools
+
+    monkeypatch.setenv("AGENT_KNOTS_HOME", str(tmp_path))
+    reset_stores()
+    store = task_store()
+    from agent_knots.task.models import Task
+    own = store.create(Task(id="own-task", title="Own", acceptance_criteria=["Works"]))
+
+    class Mgr:
+        def __init__(self, role):
+            self.s = SimpleNamespace(role=role, name="quiet-heron", task_id=own.id)
+        def get(self, _sid):
+            return self.s
+        def maybe_adopt_task(self, *_a):
+            pass
+
+    worker = {t.__name__: t for t in make_session_aware_task_tools(Mgr(""), "sid", "")}
+    child = worker["create_task"](title="Split off")
+    assert store.get(child["id"]).parent == own.id
+    worker["mark_criterion_met"](own.id, "Works")
+    assert store.get(own.id).criteria_met_by["Works"]["by"] == "agent:quiet-heron"
+
+    lead = {t.__name__: t for t in make_session_aware_task_tools(Mgr("lead"), "sid", "")}
+    assert store.get(lead["create_task"](title="From lead")["id"]).parent == ""

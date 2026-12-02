@@ -130,6 +130,11 @@ def task_to_dict(task: Task) -> dict[str, Any]:
         d["acceptance_criteria"] = task.acceptance_criteria
     if task.criteria_met:
         d["criteria_met"] = task.criteria_met
+        met_by = {c: v for c, v in task.criteria_met_by.items() if c in task.criteria_met}
+        if met_by:
+            d["criteria_met_by"] = met_by
+    if task.parent:
+        d["parent"] = task.parent
     if task.out_of_scope:
         d["out_of_scope"] = task.out_of_scope
     if task.steps:
@@ -163,6 +168,8 @@ def task_from_dict(d: dict[str, Any]) -> Task:
         review_gate=ReviewGate(d.get("review_gate", "manual")),
         acceptance_criteria=d.get("acceptance_criteria", []),
         criteria_met=d.get("criteria_met", []),
+        criteria_met_by=d.get("criteria_met_by", {}),
+        parent=d.get("parent", ""),
         out_of_scope=d.get("out_of_scope", []),
         steps=[_step_from_dict(s) for s in d.get("steps", [])],
         dependencies=d.get("dependencies", []),
@@ -199,7 +206,7 @@ class TaskStore:
             raise ValueError(f"task {task.id!r} already exists")
         task.created_at = time.time()
         task.updated_at = task.created_at
-        self._save(task)
+        self._save(task, insert=True)
         return task
 
     def get(self, task_id: str) -> Task | None:
@@ -330,13 +337,16 @@ class TaskStore:
                 unmet.append(dep)
         return unmet
 
-    def mark_criterion_met(self, task_id: str, criterion: str) -> Task:
-        """Mark a single acceptance criterion as satisfied."""
+    def mark_criterion_met(self, task_id: str, criterion: str, by: str = "") -> Task:
+        """Mark a single acceptance criterion as satisfied, recording
+        who did (`by`: "human" or "agent:<name>") and when."""
         task = self._must_get(task_id)
         if criterion not in task.acceptance_criteria:
             raise ValueError(f"{criterion!r} is not an acceptance criterion of {task_id!r}")
         if criterion not in task.criteria_met:
             task.criteria_met.append(criterion)
+            if by:
+                task.criteria_met_by[criterion] = {"by": by, "at": time.time()}
             task.updated_at = time.time()
             self._save(task)
         return task
@@ -346,6 +356,7 @@ class TaskStore:
         task = self._must_get(task_id)
         if criterion in task.criteria_met:
             task.criteria_met.remove(criterion)
+            task.criteria_met_by.pop(criterion, None)
             task.updated_at = time.time()
             self._save(task)
         return task
@@ -364,29 +375,29 @@ class TaskStore:
             raise ValueError(f"task {task_id!r} not found")
         return task
 
-    def _save(self, task: Task) -> None:
+    def _save(self, task: Task, *, insert: bool = False) -> None:
+        """Write a task. Updates never insert: every update path reads the
+        task first, so if it was deleted in between (an agent logging
+        progress while you delete its task) an upsert would bring it back.
+        Raises ValueError instead."""
         with self._write_lock:
             data = json.dumps(task_to_dict(task))
-            self._conn.execute(
-                """
-                INSERT INTO tasks (id, status, project, assigned_to, updated_at, data)
-                VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    status = excluded.status,
-                    project = excluded.project,
-                    assigned_to = excluded.assigned_to,
-                    updated_at = excluded.updated_at,
-                    data = excluded.data
-                """,
-                (
-                    task.id,
-                    task.status.value,
-                    task.project,
-                    task.assigned_to,
-                    task.updated_at,
-                    data,
-                ),
-            )
+            row = (task.status.value, task.project, task.assigned_to, task.updated_at, data, task.id)
+            if insert:
+                self._conn.execute(
+                    "INSERT INTO tasks (status, project, assigned_to, updated_at, data, id) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    row,
+                )
+            else:
+                cur = self._conn.execute(
+                    "UPDATE tasks SET status = ?, project = ?, assigned_to = ?, updated_at = ?, "
+                    "data = ? WHERE id = ?",
+                    row,
+                )
+                if cur.rowcount == 0:
+                    self._conn.rollback()
+                    raise ValueError(f"task {task.id!r} not found (deleted?)")
             self._conn.commit()
 
     def _load_json(self, raw: str) -> Task | None:

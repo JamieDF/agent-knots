@@ -123,7 +123,7 @@ export function TerminalPanel({ agentId, active }: { agentId?: string; active: b
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ padding: '4px 10px', fontSize: 10, color: 'var(--mut)', borderBottom: '1px solid var(--line)', fontFamily: 'var(--font-mono)' }}>
+      <div style={{ padding: '4px 10px', fontSize: 10, color: 'var(--mut)', borderBottom: 'var(--bw) solid var(--line)', fontFamily: 'var(--font-mono)' }}>
         {status === 'open' ? '● connected' : status === 'connecting' ? '○ connecting…' : '○ disconnected'}
       </div>
       <div ref={containerRef} style={{ flex: 1, minHeight: 0, padding: 4 }} />

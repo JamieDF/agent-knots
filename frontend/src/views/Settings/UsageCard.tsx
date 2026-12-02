@@ -44,7 +44,7 @@ export function UsageCard() {
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--ink)' }}>{value}</div>
+      <div style={{ fontSize: 18, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', color: 'var(--ink)' }}>{value}</div>
       <div style={{ fontSize: 10.5, color: 'var(--mut)' }}>{label}</div>
     </div>
   )

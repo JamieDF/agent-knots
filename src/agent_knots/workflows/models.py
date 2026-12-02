@@ -98,5 +98,19 @@ DEFAULT_ROLES: list[Role] = [
 ]
 
 
+DEFAULT_WORKFLOW_ID = "code-change"
+
+
+@dataclass
+class Workflow:
+    """A named set of stages and agent roles. Each workspace uses one
+    (Project.workflow); several workspaces can share one."""
+    id: str
+    name: str
+    description: str = ""
+    stages: list[Stage] = field(default_factory=list)
+    roles: list[Role] = field(default_factory=list)
+
+
 def stage_for_status(stages: list[Stage], status: str) -> Stage | None:
     return next((s for s in stages if status in s.statuses), None)

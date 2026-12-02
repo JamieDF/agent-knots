@@ -16,8 +16,8 @@ function Card({ children, raised, large, style, className }: Props) {
       className={className}
       style={{
         background: 'var(--card)',
-        border: '1px solid var(--line)',
-        borderRadius: large ? 16 : 14,
+        border: 'var(--bw) solid var(--line)',
+        borderRadius: 'var(--r)',
         boxShadow: raised ? 'var(--shadow-lg)' : 'var(--shadow)',
         padding: large ? 18 : 14,
         ...style,

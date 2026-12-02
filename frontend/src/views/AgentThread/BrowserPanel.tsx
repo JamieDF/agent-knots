@@ -42,7 +42,7 @@ export function BrowserPanel({
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ display: 'flex', alignItems: 'center', padding: '4px 4px 0', borderBottom: '1px solid var(--line)', overflowX: 'auto' }}>
+      <div style={{ display: 'flex', alignItems: 'center', padding: '4px 4px 0', borderBottom: 'var(--bw) solid var(--line)', overflowX: 'auto' }}>
         {tabs.map(t => {
           const active = t.id === activeTabId
           return (
@@ -71,12 +71,12 @@ export function BrowserPanel({
         })}
         <button onClick={onNewTab} title="New tab" style={{ padding: '5px 9px', fontSize: 13, color: 'var(--mut)', flexShrink: 0 }}>+</button>
       </div>
-      <div style={{ display: 'flex', gap: 6, padding: 6, borderBottom: '1px solid var(--line)' }}>
+      <div style={{ display: 'flex', gap: 6, padding: 6, borderBottom: 'var(--bw) solid var(--line)' }}>
         <button
           onClick={() => setReloadKey(k => k + 1)}
           title="Reload"
           disabled={!activeTab?.url}
-          style={{ padding: '4px 8px', borderRadius: 6, fontSize: 12, color: 'var(--ink2)', background: 'var(--card2)', opacity: activeTab?.url ? 1 : 0.4 }}
+          style={{ padding: '4px 8px', borderRadius: 'var(--r-sm)', fontSize: 12, color: 'var(--ink2)', background: 'var(--card2)', opacity: activeTab?.url ? 1 : 0.4 }}
         >
           ⟳
         </button>
@@ -85,11 +85,11 @@ export function BrowserPanel({
           onChange={e => setDraft(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') commit(draft) }}
           placeholder="Enter a URL to preview…"
-          style={{ flex: 1, minWidth: 0, padding: '5px 8px', borderRadius: 6, border: '1px solid var(--line2)', background: 'var(--card2)', color: 'var(--ink)', fontSize: 11.5, fontFamily: 'var(--font-mono)', outline: 'none' }}
+          style={{ flex: 1, minWidth: 0, padding: '5px 8px', borderRadius: 'var(--r-sm)', border: 'var(--bw) solid var(--line2)', background: 'var(--card2)', color: 'var(--ink)', fontSize: 11.5, fontFamily: 'var(--font-mono)', outline: 'none' }}
         />
         <button
           onClick={() => commit(draft)}
-          style={{ padding: '4px 10px', borderRadius: 6, fontSize: 11.5, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)' }}
+          style={{ padding: '4px 10px', borderRadius: 'var(--r-sm)', fontSize: 11.5, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)' }}
         >
           Go
         </button>
@@ -98,7 +98,7 @@ export function BrowserPanel({
           target="_blank"
           rel="noreferrer"
           title="Open in new browser tab"
-          style={{ padding: '4px 8px', borderRadius: 6, fontSize: 12, color: 'var(--ink2)', background: 'var(--card2)', opacity: activeTab?.url ? 1 : 0.4, pointerEvents: activeTab?.url ? 'auto' : 'none' }}
+          style={{ padding: '4px 8px', borderRadius: 'var(--r-sm)', fontSize: 12, color: 'var(--ink2)', background: 'var(--card2)', opacity: activeTab?.url ? 1 : 0.4, pointerEvents: activeTab?.url ? 'auto' : 'none' }}
         >
           ↗
         </a>

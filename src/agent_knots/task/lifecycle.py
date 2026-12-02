@@ -18,7 +18,7 @@ from typing import Any
 
 from agent_knots.task.models import Task
 from agent_knots.workflows.models import Trigger, stage_for_status
-from agent_knots.workflows.store import RolesStore, StagesStore
+from agent_knots.workflows.store import WorkflowStore
 
 
 async def maybe_pause_or_stop_finished_sessions(
@@ -62,8 +62,10 @@ def maybe_fire_role_triggers(
     session_manager: Any, old_status: str, new_status: str, task: Task,
 ) -> None:
     """Auto-start a session for any enabled default-agent role whose
-    trigger matches this status transition (Workflows screen)."""
-    stages = StagesStore().list()
+    trigger matches this status transition, in the workflow the task's
+    workspace uses (Workflows screen)."""
+    workflow = WorkflowStore().for_project(task.project)
+    stages = workflow.stages
     old_stage = stage_for_status(stages, old_status)
     new_stage = stage_for_status(stages, new_status)
     if old_stage is None or new_stage is None or old_stage.key == new_stage.key:
@@ -82,7 +84,7 @@ def maybe_fire_role_triggers(
         triggers.append(Trigger.ENTERS_REVIEW)
 
     for trigger in triggers:
-        for role in RolesStore().enabled_for_trigger(trigger):
+        for role in [r for r in workflow.roles if r.enabled and r.trigger == trigger]:
             asyncio.create_task(session_manager.start(
                 mode="agent",
                 model=role.model,
@@ -99,3 +101,97 @@ def maybe_fire_role_triggers(
                 allowed_tools=role.tools if role.advisory else None,
                 role=role.key,
             ))
+
+
+def describe_task_edit(before: Task, after: Task) -> str:
+    """What changed in a task, written for the agent working on it.
+    "" when nothing an agent would act on changed."""
+    lines: list[str] = []
+
+    def listed(label: str, old: list[str], new: list[str]) -> None:
+        for item in new:
+            if item not in old:
+                lines.append(f"- {label} added: {item}")
+        for item in old:
+            if item not in new:
+                lines.append(f"- {label} removed: {item}")
+
+    if before.title != after.title:
+        lines.append(f'- title: "{before.title}" → "{after.title}"')
+    if before.description != after.description:
+        lines.append("- the description changed")
+    listed("acceptance criterion", before.acceptance_criteria, after.acceptance_criteria)
+    listed("out of scope", before.out_of_scope, after.out_of_scope)
+    listed("step", [s.title for s in before.steps], [s.title for s in after.steps])
+    listed("dependency", before.dependencies, after.dependencies)
+    if before.priority != after.priority:
+        lines.append(f"- priority: {before.priority.value} → {after.priority.value}")
+    if before.review_gate != after.review_gate:
+        lines.append(f"- review: {before.review_gate.value} → {after.review_gate.value}")
+    if not lines:
+        return ""
+    return (
+        f'[task edited] The user changed task {after.id} "{after.title}" while you were '
+        "working on it:\n" + "\n".join(lines) + "\n"
+        "Carry on against the task as it now stands; read_task has the full current version."
+    )
+
+
+def mark_waiting_on_user(session: Any, question: str, options: list[str] | None) -> bool:
+    """An agent working a task has asked the user something and is now
+    stuck until they answer: show its task as Blocked, with the question
+    as the blocker, so the Tasks list and task page count it as waiting
+    on you. Only an in-progress task moves (a task in review, say, keeps
+    its status) and only for the task's own writer, not an advisory
+    agent such as a reviewer. True if the task was moved.
+
+    Never raises: bookkeeping must not stop the question being asked."""
+    from agent_knots.storage import task_store
+    from agent_knots.task.models import Blocker, ProgressEntry, TaskStatus
+
+    task_id = getattr(session, "task_id", None)
+    if not task_id or getattr(session, "advisory", False):
+        return False
+    try:
+        store = task_store()
+        task = store.get(task_id)
+        if task is None or task.status != TaskStatus.IN_PROGRESS:
+            return False
+        store.log_progress(task_id, ProgressEntry(
+            status=TaskStatus.BLOCKED,
+            entry=f"Waiting on you: {question}",
+            blocker=Blocker(description=question, question=question, options=list(options or [])),
+            caller=f"agent:{getattr(session, 'name', '') or session.id}",
+        ))
+        return True
+    except Exception:
+        return False
+
+
+def clear_waiting_on_user(session: Any, answer: str, question: str = "") -> None:
+    """The user answered: put the task back to in progress, but only if
+    it is still Blocked on this question. Someone may have moved it on
+    meanwhile, or logged a different blocker since; either stands. With
+    no question given, any trailing blocker counts. Never raises."""
+    from agent_knots.storage import task_store
+    from agent_knots.task.models import ProgressEntry, TaskStatus
+
+    task_id = getattr(session, "task_id", None)
+    if not task_id:
+        return
+    try:
+        store = task_store()
+        task = store.get(task_id)
+        if task is None or task.status != TaskStatus.BLOCKED:
+            return
+        blocker = task.progress[-1].blocker if task.progress else None
+        if blocker is None or (question and blocker.question != question):
+            return
+        store.log_progress(task_id, ProgressEntry(
+            status=TaskStatus.IN_PROGRESS,
+            entry="You answered; back in progress.",
+            resolution=answer,
+            caller="human",
+        ))
+    except Exception:
+        return

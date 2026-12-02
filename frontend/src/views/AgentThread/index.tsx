@@ -2,13 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import {
   setAutonomous, sendMessage, interruptAgent,
-  fetchTask, fetchAgent, deleteAgent, type AgentInfo, type TaskDetail,
+  fetchTask, fetchAgent, deleteAgent, fetchModelHealth, type AgentInfo, type TaskDetail,
 } from '../../lib/api'
 import { subscribeToAgent, type SSEEvent } from '../../lib/sse'
-import { Chip, Toggle } from '../../components/primitives'
+import { Badge, Toggle, type Tone } from '../../components/primitives'
+import { shortTaskId } from '../../lib/format'
 import ConfirmDialog from '../../components/ConfirmDialog'
 import { BrowserPanel } from './BrowserPanel'
 import { CommandLogPanel } from './CommandLogPanel'
+import { DiffPanel } from './DiffPanel'
+import { ProviderChip as ProviderChipDefault } from '../../components/ProviderChip'
 import { EventRow } from './EventRow'
 import { FilesPanel } from './FilesPanel'
 import { TerminalPanel } from './TerminalPanel'
@@ -18,33 +21,33 @@ import {
 } from './types'
 
 const RAIL_WIDTH_KEY = 'agent-knots-thread-rail-width'
-// Bounds are a percentage of the space actually being split between
-// chat and rail (the goal rail, if shown, is a separate fixed-width
-// panel and isn't part of what this divider divides) — not a fixed
-// pixel min/max, so it stays proportionally sane at any window size.
+// Bounds are a fraction of the width being split between the thread
+// and the side panel, so they stay sane at any window size.
 const RAIL_MIN_FRACTION = 0.05
 const RAIL_MAX_FRACTION = 0.95
-const GOAL_RAIL_WIDTH = 260
 
-/** Agent Thread — the full 3-zone Atelier layout. Header, left goal rail
- * (collapsible via Cmd/Ctrl+B), center event stream with a renderer per
- * event kind, composer with autonomous/paused/ended states, right rail
- * (Terminal/Files/Commands/Browser). */
+/** One agent, as in the design lab: a header with its state, model and
+ * the controls (Take over, Stop), the transcript with a "started by"
+ * line, the composer, and a side panel (Terminal / Files / Diff, with
+ * Commands and Browser behind ⋯). */
 function AgentThread() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const eventsEndRef = useRef<HTMLDivElement>(null)
   const counterRef = useRef(0)
   const rowRef = useRef<HTMLDivElement>(null)
+  const composerRef = useRef<HTMLInputElement>(null)
 
   const [agent, setAgent] = useState<AgentInfo | null>(null)
   const [task, setTask] = useState<TaskDetail | null>(null)
   const [events, setEvents] = useState<EventItem[]>([])
-  const [railCollapsed, setRailCollapsed] = useState(false)
   const [collapsedThinks, setCollapsedThinks] = useState<Set<number>>(new Set())
   const [openDelegates, setOpenDelegates] = useState<Set<number>>(new Set())
   const [draft, setDraft] = useState('')
   const [tab, setTab] = useState<Tab>('terminal')
+  const [moreOpen, setMoreOpen] = useState(false)
+  // Phones show one pane at a time: the transcript or a tool.
+  const [pane, setPane] = useState<'transcript' | 'tools'>('transcript')
   const [files, setFiles] = useState<FileChange[]>([])
   const [commands, setCommands] = useState<CommandEntry[]>([])
   const [replayPos, setReplayPos] = useState<number | null>(null)
@@ -59,6 +62,8 @@ function AgentThread() {
   const [resizing, setResizing] = useState(false)
 
   const ended = useMemo(() => events.some(e => e.type === 'ended'), [events])
+  const [defaultProvider, setDefaultProvider] = useState('')
+  useEffect(() => { fetchModelHealth().then(d => setDefaultProvider(d.models.find(m => m.is_default)?.name ?? '')).catch(() => {}) }, [])
 
   // Poll agent + task (mode/tokens/cost/running aren't carried on SSE).
   useEffect(() => {
@@ -83,8 +88,10 @@ function AgentThread() {
     const es = subscribeToAgent(
       id,
       (evt: SSEEvent) => {
-        counterRef.current += 1
-        setEvents(prev => reduceEvent(prev, evt, counterRef.current))
+        // Take the id now: the updater runs later, after a burst of
+        // events may have moved the counter on, and ids must be unique.
+        const nextId = ++counterRef.current
+        setEvents(prev => reduceEvent(prev, evt, nextId))
 
         if (evt.type === 'tool_call' && evt.tool_call) {
           recordFileTouch(evt.tool_call, setFiles)
@@ -98,15 +105,6 @@ function AgentThread() {
   useEffect(() => {
     if (replayPos === null) eventsEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [events, replayPos])
-
-  // Cmd/Ctrl+B toggles the goal rail.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'b') { e.preventDefault(); setRailCollapsed(r => !r) }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
 
   // The single Autonomous toggle — only meaningful for a task-attached
   // session (there's no task to self-direct from otherwise). Turning it
@@ -195,8 +193,7 @@ function AgentThread() {
   const handleResizeStart = useCallback((e: React.MouseEvent) => {
     e.preventDefault()
     const rowWidth = rowRef.current?.getBoundingClientRect().width ?? window.innerWidth
-    const goalRailWidth = task && !railCollapsed ? GOAL_RAIL_WIDTH : 0
-    const splittableWidth = Math.max(0, rowWidth - goalRailWidth)
+    const splittableWidth = rowWidth
     dragRef.current = {
       startX: e.clientX,
       startWidth: railWidthRef.current,
@@ -221,7 +218,7 @@ function AgentThread() {
     }
     window.addEventListener('mousemove', onMove)
     window.addEventListener('mouseup', onUp)
-  }, [task, railCollapsed])
+  }, [])
 
   if (!id) return null
   // Autonomous only means anything for a task-attached session — there's
@@ -230,199 +227,190 @@ function AgentThread() {
   const visibleEvents = replayPos !== null ? events.slice(0, replayPos) : events
   const uptime = agent ? formatUptime(Date.now() / 1000 - agent.started_at) : ''
 
+  const state: [string, Tone] = ended ? (agent?.error ? ['✕ failed', 'err'] : ['✓ done', 'ok'])
+    : agent?.pending_question ? ['▲ needs you', 'warn']
+    : agent?.running ? ['● running', 'acc']
+    : agent?.error ? ['✕ failed', 'err'] : ['‖ idle', 'mut']
+  const started = agent ? new Date(agent.started_at * 1000) : null
+  const startedStr = started ? `${String(started.getHours()).padStart(2, '0')}:${String(started.getMinutes()).padStart(2, '0')}` : ''
+  const name = agent?.name || id
+  const lastAsk = [...events].reverse().find(e => e.type === 'blocker' || (e.type === 'tool_call' && e.tool_call?.name === 'ask_user'))
+  const askedAt = lastAsk ? hhmm(lastAsk.timestamp) : ''
+  const takeOver = async () => {
+    if (isAutonomous) await handleToggleAutonomous(false)
+    else if (agent?.running) await handleInterrupt()
+    composerRef.current?.focus()
+  }
+
   return (
-    <div style={{
-      display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, margin: '0 10px 10px',
-      background: 'var(--card)', border: '1px solid var(--line)', borderRadius: 12,
-      boxShadow: 'var(--shadow)', overflow: 'hidden',
-    }}>
-      {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 16px', borderBottom: '1px solid var(--line)', background: 'var(--card)', flexShrink: 0 }}>
-        <button onClick={() => navigate('/agents')} title="All agents" style={{ fontSize: 16, color: 'var(--ink2)' }}>←</button>
-        <span style={{ width: 7, height: 7, borderRadius: '50%', background: agent?.running ? 'var(--ok)' : 'var(--mut2)' }} />
-        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>{task?.title || agent?.name || id}</span>
-        <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--mut)' }}>{agent?.name || id}</span>
-        {/* The Autonomous toggle — only shown when there's a task to
-            self-direct from. Flipping it off is the "hold up" action:
-            interrupts whatever's running right now; flipping it back on
-            nudges the agent to resume the task. */}
-        {task && (
-          <div
-            title={isAutonomous ? 'Autonomous — working on the task on its own. Turn off to hold up.' : 'Paused — reply below, or turn Autonomous back on to resume the task.'}
-            style={{ display: 'flex', alignItems: 'center', gap: 7 }}
-          >
-            <Toggle checked={isAutonomous} onChange={handleToggleAutonomous} small />
-            <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '0.05em', color: isAutonomous ? 'var(--acc)' : 'var(--mut)' }}>
-              {isAutonomous ? '▶ AUTONOMOUS' : '⏸ PAUSED'}
-            </span>
+    <div className="thread-page">
+      <div className="thread-head">
+        <button onClick={() => navigate('/agents')} className="btn-ghost" aria-label="Back to agents">← <span className="hide-phone">Back</span></button>
+        <div className="thread-title" style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontFamily: 'var(--font-mono)', fontSize: 16, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={name}>{name}</div>
+          <div style={{ fontSize: 13, color: 'var(--mut)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {task ? <Link to={`/tasks/${task.id}`}>{task.title}</Link> : 'No task'}
           </div>
-        )}
-        {agent?.model && <Chip mono>{agent.model}</Chip>}
-        {task && <button onClick={() => setRailCollapsed(r => !r)} title="Toggle rail (⌘B)" style={{ fontSize: 11, color: 'var(--mut)', fontFamily: 'var(--font-mono)' }}>⌘B</button>}
-        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 12 }}>
-          <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--mut)' }}>
-            {agent?.tokens_used.toLocaleString() ?? 0} tok · {uptime}
-          </span>
-          <button onClick={() => setConfirmDelete(true)} title="Delete this session" style={pillBtn('var(--card2)', 'var(--err)')}>✕ Delete</button>
         </div>
+        <Badge tone={state[1]}>{state[0]}</Badge>
+        {agent?.model && <span className="hide-phone" style={{ display: 'inline-flex', minWidth: 0 }}><ProviderChipDefault name={agent.provider || 'model'} model={modelShort(agent.model)} isDefault={!agent.provider || agent.provider === 'primary' || agent.provider === defaultProvider} /></span>}
+        <span className="hide-phone" style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--mut)', whiteSpace: 'nowrap' }}>
+          {agent?.tokens_used.toLocaleString() ?? 0} tok · {uptime}
+        </span>
+        {/* Autonomous only means anything with a task to self-direct
+            from. Off is the "hold up": it interrupts the current turn. */}
+        {task && !ended && (
+          <span title={isAutonomous ? 'Autonomous: working on the task on its own. Turn off to hold up.' : 'Paused: reply below, or turn Autonomous back on to resume the task.'}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+            <Toggle checked={isAutonomous} onChange={handleToggleAutonomous} small label="Autonomous" />
+            <span className="hide-phone" style={{ fontSize: 12, fontWeight: 600, color: isAutonomous ? 'var(--acc)' : 'var(--mut)' }}>
+              {isAutonomous ? 'Autonomous' : 'Paused'}
+            </span>
+          </span>
+        )}
+        {!ended && (
+          <button onClick={takeOver} className="btn-secondary btn-small" title="Pause the agent and type to it yourself">Take over</button>
+        )}
+        {agent?.running && !ended && (
+          <button onClick={handleInterrupt} className="btn-danger btn-small" title="Cancel the agent's current action. The session stays open; send another message to continue.">Stop</button>
+        )}
+        {(ended || !agent?.running) && (
+          <button onClick={() => setConfirmDelete(true)} title="Delete this session" aria-label="Delete this session" className="btn-ghost btn-small" style={{ color: 'var(--err)' }}>✕</button>
+        )}
       </div>
 
       <ConfirmDialog
         open={confirmDelete}
         title="Delete this session?"
-        message="This ends the agent and removes its thread — this cannot be undone."
+        message="This ends the agent and removes its thread. This cannot be undone."
         confirmLabel="Delete"
         danger
         onConfirm={() => { setConfirmDelete(false); handleDelete() }}
         onCancel={() => setConfirmDelete(false)}
       />
 
-      <div ref={rowRef} style={{ flex: 1, display: 'flex', overflow: 'hidden', userSelect: resizing ? 'none' : undefined }}>
-        {/* Left goal rail — only for sessions with a task attached. An
-            unattached session has nothing to show here, so skip the rail
-            entirely rather than rendering an empty "no task" column; the
-            center thread gets the full width instead. */}
-        {task && !railCollapsed && (
-          <div style={{ width: 260, flexShrink: 0, background: 'var(--card2)', borderRight: '1px solid var(--line)', padding: 16, overflowY: 'auto' }}>
-            <SectionHeading>Goal</SectionHeading>
-            <Link to={`/tasks/${task.id}`} style={{ fontSize: 13, fontWeight: 600, color: 'var(--acc)', display: 'block', marginBottom: 6 }}>{task.title}</Link>
-            {task.description && <div style={{ fontSize: 12, color: 'var(--ink2)', lineHeight: 1.5, marginBottom: 16 }}>{task.description}</div>}
-
-            {task.steps.length > 0 && (
-              <>
-                <SectionHeading>Steps</SectionHeading>
-                {(() => {
-                  const done = task.steps.filter(s => s.status === 'done').length
-                  const pct = Math.round((done / task.steps.length) * 100)
-                  return (
-                    <>
-                      <div style={{ height: 4, background: 'var(--line)', borderRadius: 99, marginBottom: 8, overflow: 'hidden' }}>
-                        <div style={{ height: '100%', width: `${pct}%`, background: 'var(--acc)' }} />
-                      </div>
-                      {task.steps.map(s => (
-                        <div key={s.id} style={{ fontSize: 12, color: s.status === 'done' ? 'var(--mut)' : 'var(--ink2)', textDecoration: s.status === 'done' ? 'line-through' : undefined, marginBottom: 4 }}>
-                          {s.status === 'done' ? '✓' : '○'} {s.title}
-                        </div>
-                      ))}
-                    </>
-                  )
-                })()}
-              </>
-            )}
-
-            {task.acceptance_criteria.length > 0 && (
-              <>
-                <SectionHeading>Criteria</SectionHeading>
-                {task.acceptance_criteria.map((c, i) => {
-                  const met = task.criteria_met.includes(c)
-                  return <div key={i} style={{ fontSize: 12, color: met ? 'var(--mut)' : 'var(--ink2)', marginBottom: 4 }}>{met ? '✓' : '○'} {c}</div>
-                })}
-              </>
-            )}
-          </div>
-        )}
-
-        {/* Center thread */}
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-          <div style={{ flex: 1, overflowY: 'auto', padding: '12px 20px' }}>
-            {visibleEvents.length === 0 && <div style={{ fontSize: 12, color: 'var(--mut)', padding: 10 }}>Waiting for events…</div>}
-            {visibleEvents.map(evt => (
-              <EventRow
-                key={evt.id}
-                evt={evt}
-                collapsed={collapsedThinks.has(evt.id)}
-                onToggleCollapse={() => setCollapsedThinks(s => toggle(s, evt.id))}
-                delegateOpen={openDelegates.has(evt.id)}
-                onToggleDelegate={() => setOpenDelegates(s => toggle(s, evt.id))}
-                onOpenPreview={openInNewBrowserTab}
-                agentId={id}
-                sessionEnded={ended}
-              />
-            ))}
-            <div ref={eventsEndRef} />
+      <div ref={rowRef} className="thread-row" data-pane={pane} style={{ userSelect: resizing ? 'none' : undefined }}>
+        <div className="thread-main">
+          <div style={{ flex: 1, overflowY: 'auto' }}>
+            <div style={{ maxWidth: 780, margin: '0 auto', padding: '16px var(--page-pad-x) 24px' }}>
+              {agent && (
+                <div style={{ textAlign: 'center', fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--mut)', marginBottom: 8 }}>
+                  started by {agent.parent_id ? 'the lead' : 'you'} · {startedStr}
+                  {task && <> · task <Link to={`/tasks/${task.id}`}>#{shortTaskId(task.id)}</Link></>}
+                  {agent.branch && <> · ⎇ {agent.branch}</>}
+                </div>
+              )}
+              {visibleEvents.length === 0 && <div style={{ fontSize: 12.5, color: 'var(--mut)', padding: 10, textAlign: 'center' }}>Waiting for events…</div>}
+              {visibleEvents.map(evt => (
+                <EventRow
+                  key={evt.id}
+                  evt={evt}
+                  agentName={agent?.name}
+                  collapsed={collapsedThinks.has(evt.id)}
+                  onToggleCollapse={() => setCollapsedThinks(s => toggle(s, evt.id))}
+                  delegateOpen={openDelegates.has(evt.id)}
+                  onToggleDelegate={() => setOpenDelegates(s => toggle(s, evt.id))}
+                  onOpenPreview={openInNewBrowserTab}
+                  agentId={id}
+                  sessionEnded={ended}
+                />
+              ))}
+              {agent?.parent_id && agent.pending_question && !ended && (
+                <div style={{ textAlign: 'center', fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--mut)', margin: '10px 0' }}>
+                  ▲ asked the lead{askedAt ? ` · ${askedAt}` : ''} → it answers, or forwards it to you · you can answer here too
+                </div>
+              )}
+              <div ref={eventsEndRef} />
+            </div>
           </div>
 
-          {/* Composer */}
           {ended ? (
-            <div style={{ padding: '12px 20px', borderTop: '1px solid var(--line)', background: 'var(--card)' }}>
+            <div style={{ padding: '12px var(--page-pad-x)', borderTop: 'var(--bw) solid var(--line)' }}>
               <input
                 type="range" min={0} max={events.length} value={replayPos ?? events.length}
                 onChange={e => setReplayPos(Number(e.target.value))}
+                aria-label="Replay the session"
                 style={{ width: '100%', marginBottom: 6 }}
               />
-              <div style={{ fontSize: 11.5, color: 'var(--mut)', textAlign: 'center' }}>session ended{replayPos !== null && replayPos < events.length ? ` — replaying ${replayPos}/${events.length}` : ''}</div>
+              <div style={{ fontSize: 11.5, color: 'var(--mut)', textAlign: 'center' }}>{replayPos !== null && replayPos < events.length ? `Replaying ${replayPos} of ${events.length} events` : 'Drag to replay the session'}</div>
             </div>
           ) : (
-            <div style={{ borderTop: '1px solid var(--line)', background: 'var(--card)' }}>
-              {/* A banner, not a locked composer — typing below and
-                  hitting Send is itself the "hold up" that pauses
-                  Autonomous, so there's no separate toggle-off step
-                  required. Only shown while actually autonomous —
-                  paused/no-task sessions are just a normal chat. */}
-              {isAutonomous && (
-                <div style={{ padding: '6px 20px', fontSize: 12, color: 'var(--mut)', background: 'var(--card2)', borderBottom: '1px solid var(--line)' }}>
-                  ▶ Working autonomously on the task. Type a message anytime to step in.
-                </div>
-              )}
-              <div style={{ display: 'flex', gap: 8, padding: 12 }}>
-                <input
-                  value={draft} onChange={e => setDraft(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter') handleSend() }}
-                  placeholder={isAutonomous ? 'Type to step in…' : 'Message the agent…'}
-                  style={{ flex: 1, padding: '8px 12px', borderRadius: 8, border: '1px solid var(--line2)', background: 'var(--card2)', color: 'var(--ink)', fontSize: 13, outline: 'none' }}
-                />
-                <button onClick={handleSend} style={{ padding: '8px 16px', borderRadius: 8, fontSize: 13, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)' }}>Send</button>
-                {/* Only shown while the agent is actually running — cancels
-                    the current turn only, session stays open (type + Send
-                    to continue), unlike Delete in the header. */}
-                {agent?.running && (
-                  <button onClick={handleInterrupt} title="Cancel the agent's current action — the session stays open, send another message to continue" style={pillBtn('var(--card2)', 'var(--ink2)')}>■ Stop</button>
+            <div style={{ padding: '10px var(--page-pad-x) 14px' }}>
+              <div style={{ maxWidth: 780, margin: '0 auto' }}>
+                {/* Typing and sending is itself the "hold up" that pauses
+                    Autonomous; no separate toggle step first. */}
+                {isAutonomous && (
+                  <div style={{ fontSize: 12, color: 'var(--mut)', marginBottom: 6 }}>
+                    ▶ Working autonomously on the task. Type a message anytime to step in.
+                  </div>
                 )}
+                <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', padding: 6, background: 'var(--card)', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r)', boxShadow: 'var(--shadow-lg)' }}>
+                  <input
+                    ref={composerRef}
+                    value={draft} onChange={e => setDraft(e.target.value)}
+                    onKeyDown={e => { if (e.key === 'Enter') handleSend() }}
+                    placeholder={isAutonomous ? 'Type to step in…' : 'Message the agent…'}
+                    aria-label={`Message ${name}`}
+                    style={{ flex: 1, minHeight: 44, padding: '0 8px', border: 'none', background: 'transparent', color: 'var(--ink)', fontSize: 14, outline: 'none' }}
+                  />
+                  <button onClick={handleSend} className="btn-primary">Send</button>
+                </div>
+                <div style={{ marginTop: 6, fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--mut)' }}>
+                  to {name}{agent?.model ? ` · ${modelShort(agent.model)}` : ''}{agent?.parent_id ? ' · the lead sees this too' : ''}
+                </div>
               </div>
             </div>
           )}
         </div>
 
-        {/* Drag handle — resizes the right rail. A few px of invisible
-            hit-area around a thinner visible line, so it's easy to grab
-            without needing pixel-perfect precision. */}
-        <div
-          onMouseDown={handleResizeStart}
-          title="Drag to resize"
-          style={{
-            width: 9, marginLeft: -4, marginRight: -5, flexShrink: 0, cursor: 'col-resize',
-            position: 'relative', zIndex: 1,
-          }}
-        >
-          <div style={{
-            position: 'absolute', left: 4, top: 0, bottom: 0, width: 1,
-            background: resizing ? 'var(--acc)' : 'transparent',
-          }} />
+        {/* Drag handle: resizes the side panel. A few px of invisible
+            hit area around a thinner visible line. */}
+        <div className="thread-side-handle" onMouseDown={handleResizeStart} title="Drag to resize"
+          style={{ width: 9, marginLeft: -4, marginRight: -5, flexShrink: 0, cursor: 'col-resize', position: 'relative', zIndex: 1 }}>
+          <div style={{ position: 'absolute', left: 4, top: 0, bottom: 0, width: 1, background: resizing ? 'var(--acc)' : 'transparent' }} />
         </div>
 
-        {/* Right rail */}
-        <div style={{ width: railWidth, flexShrink: 0, display: 'flex', flexDirection: 'column', borderLeft: '1px solid var(--line)', background: 'var(--card)' }}>
-          <div style={{ display: 'flex', borderBottom: '1px solid var(--line)' }}>
-            {(['terminal', 'files', 'commands', 'browser'] as Tab[]).map(t => (
-              <button key={t} onClick={() => setTab(t)} style={{
-                flex: 1, padding: '8px 4px', fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em',
-                color: tab === t ? 'var(--ink)' : 'var(--mut)',
-                borderBottom: tab === t ? '2px solid var(--acc)' : '2px solid transparent',
+        <div className="thread-side" style={{ width: railWidth }}>
+          <div className="ak-hscroll" role="tablist" aria-label="Agent tools" style={{ display: 'flex', gap: 2, padding: 3, background: 'var(--card2)', border: 'var(--bw) solid var(--line)', borderRadius: 'calc(var(--r-sm) + 2px)', flex: 'none' }}>
+            <button role="tab" aria-selected={pane === 'transcript'} onClick={() => setPane('transcript')} className="show-phone" style={{
+              flex: 1, minHeight: 40, padding: '0 10px', borderRadius: 'var(--r-sm)', fontSize: 13, whiteSpace: 'nowrap', fontWeight: pane === 'transcript' ? 600 : 500,
+              background: pane === 'transcript' ? 'var(--card)' : 'transparent', color: pane === 'transcript' ? 'var(--ink)' : 'var(--mut)',
+            }}>Transcript</button>
+            {/* Terminal / Files / Diff up front, as in the mockup. Commands
+                and Browser sit behind ⋯ and join the row while open. */}
+            {(['terminal', 'files', 'diff', ...(tab === 'commands' || tab === 'browser' ? [tab] : [])] as Tab[]).map(t => (
+              <button key={t} role="tab" aria-selected={tab === t} data-on-phone={pane === 'tools' && tab === t} onClick={() => { setTab(t); setPane('tools') }} className="thread-tool-tab" style={{
+                flex: 1, minHeight: 40, padding: '0 10px', borderRadius: 'var(--r-sm)', fontSize: 13, whiteSpace: 'nowrap',
+                textTransform: 'capitalize', fontWeight: tab === t ? 600 : 500,
+                background: tab === t ? 'var(--card)' : 'transparent', color: tab === t ? 'var(--ink)' : 'var(--mut)',
+                boxShadow: tab === t ? 'var(--shadow)' : undefined,
               }}>{t}</button>
             ))}
+            <div style={{ position: 'relative', flex: 'none' }}>
+              <button aria-label="More tools" aria-haspopup="menu" aria-expanded={moreOpen} onClick={() => setMoreOpen(o => !o)}
+                style={{ minHeight: 40, minWidth: 40, padding: '0 10px', borderRadius: 'var(--r-sm)', fontSize: 15, color: 'var(--mut)', background: moreOpen ? 'var(--card)' : 'transparent' }}>⋯</button>
+              {moreOpen && <div aria-hidden="true" onClick={() => setMoreOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 19 }} />}
+              {moreOpen && (
+                <div role="menu"
+                  style={{ position: 'fixed', zIndex: 20, marginTop: 4, minWidth: 150, background: 'var(--card)', border: 'var(--bw) solid var(--line2)', borderRadius: 'var(--r-sm)', boxShadow: 'var(--shadow)', padding: 4, transform: 'translateX(calc(-100% + 40px))' }}>
+                  {([['commands', 'Commands'], ['browser', 'Browser']] as [Tab, string][]).map(([t, label]) => (
+                    <button key={t} role="menuitem" onClick={() => { setTab(t); setPane('tools'); setMoreOpen(false) }}
+                      style={{ display: 'block', width: '100%', textAlign: 'left', minHeight: 40, padding: '0 10px', borderRadius: 'var(--r-sm)', fontSize: 13, color: 'var(--ink)', fontWeight: tab === t ? 600 : 500 }}>{label}</button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
-          <div style={{ flex: 1, position: 'relative' }}>
-            {/* Terminal stays mounted continuously (just hidden) rather
-                than mounting/unmounting with the other tabs — its
-                websocket carries real shell state (cwd, exported vars,
-                a still-running command) that switching to Files and
-                back shouldn't blow away. */}
+          <div className="thread-side-body" style={{ flex: 1, minHeight: 0, position: 'relative', borderRadius: 'var(--r-sm)', overflow: 'hidden', background: 'var(--card2)' }}>
+            {/* The terminal stays mounted (just hidden): its websocket
+                carries real shell state that switching tabs shouldn't lose. */}
             <div style={{ position: 'absolute', inset: 0, display: tab === 'terminal' ? 'block' : 'none' }}>
               <TerminalPanel agentId={id} active={tab === 'terminal'} />
             </div>
             {tab !== 'terminal' && (
-              <div style={{ position: 'absolute', inset: 0, overflowY: 'auto' }}>
+              <div style={{ position: 'absolute', inset: 0, overflowY: 'auto', background: 'var(--card)' }}>
                 {tab === 'files' && <FilesPanel files={files} agentId={id} />}
+                {tab === 'diff' && <DiffPanel taskId={agent?.task_id ?? null} active={tab === 'diff'} />}
                 {tab === 'commands' && <CommandLogPanel commands={commands} />}
                 {tab === 'browser' && (
                   <BrowserPanel
@@ -443,12 +431,13 @@ function AgentThread() {
   )
 }
 
-function pillBtn(bg: string, color: string): React.CSSProperties {
-  return { padding: '5px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, background: bg, color }
+function hhmm(ts: number): string {
+  const d = new Date(ts * (ts < 1e12 ? 1000 : 1))
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
-function SectionHeading({ children }: { children: React.ReactNode }) {
-  return <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--mut)', marginTop: 14, marginBottom: 8 }}>{children}</div>
+function modelShort(model: string): string {
+  return model.split('/').pop()!.split('-00001-of-')[0].replace(/\.gguf$/, '')
 }
 
 function toggle(s: Set<number>, id: number): Set<number> {

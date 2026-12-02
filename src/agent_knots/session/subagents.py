@@ -215,6 +215,7 @@ def make_subagent_tools(session_manager: Any, parent_id: str) -> list[Any]:
         wait: bool = False,
         wait_minutes: float = 10.0,
         workspace: str = "",
+        provider: str = "",
     ) -> dict:
         """Start a subagent.
 
@@ -226,6 +227,8 @@ def make_subagent_tools(session_manager: Any, parent_id: str) -> list[Any]:
             wait_minutes: Upper bound on waiting when wait is true.
             workspace: Which workspace (id) the work belongs to. Only for a
                 lead with no workspace of its own (the global lead).
+            provider: Which model provider runs it, by name. Leave empty for
+                the usual one; pass the task's "provider" from an approved plan.
 
         Returns:
             The new agent's id, name, task and branch (and its result if wait is true).
@@ -261,7 +264,7 @@ def make_subagent_tools(session_manager: Any, parent_id: str) -> list[Any]:
             acceptance_criteria=list(acceptance_criteria or []),
             status=TaskStatus.IN_PROGRESS,
             project=project_id or "",
-            created_by=f"agent:{parent.name}",
+            created_by="lead" if parent.role == "lead" else f"agent:{parent.name}",
         ))
 
         try:
@@ -276,6 +279,7 @@ def make_subagent_tools(session_manager: Any, parent_id: str) -> list[Any]:
                 # task); without one, share the parent's folder.
                 working_dir=None if project_id else parent.working_dir,
                 parent_id=parent_id,
+                provider=provider,
             ), cancel_on_timeout=False)
         except concurrent.futures.TimeoutError:
             return {

@@ -44,8 +44,8 @@ function Dialog({ open, onClose, children, width = 480 }: Props) {
           maxHeight: '85vh',
           overflowY: 'auto',
           background: 'var(--card)',
-          border: '1px solid var(--line)',
-          borderRadius: 16,
+          border: 'var(--bw) solid var(--line)',
+          borderRadius: 'var(--r)',
           boxShadow: 'var(--shadow-lg)',
           padding: 20,
         }}

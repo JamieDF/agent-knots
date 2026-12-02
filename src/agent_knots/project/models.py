@@ -58,6 +58,9 @@ class Project:
     # toggle + max concurrent agents), real enforcement is a later phase.
     auto_assign: bool = False
     max_concurrent: int = 2
+    # Which workflow (stages + agent roles) this workspace's tasks follow;
+    # "" = the default workflow. Changing it never changes a task's status.
+    workflow: str = ""
     archived: bool = False
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
