@@ -57,6 +57,7 @@ class CreateTaskRequest(BaseModel):
     dependencies: list = []
     out_of_scope: list = []
     steps: list = []  # step title strings
+    parent: str = ""  # the task this one is part of
 
 
 class UpdateTaskRequest(BaseModel):
@@ -71,6 +72,7 @@ class UpdateTaskRequest(BaseModel):
     review_gate: str | None = None
     dependencies: list | None = None
     out_of_scope: list | None = None
+    parent: str | None = None  # "" clears it
 
 
 class ToggleCriterionRequest(BaseModel):

@@ -50,6 +50,24 @@ from agent_knots.task.models import (
 from agent_knots.task.store import TaskStore
 
 
+def _parent_ref(task: Task, store: TaskStore | None) -> dict | None:
+    """The parent task as {id, title}, or None. A parent that's been
+    deleted still shows its id, with an empty title."""
+    if not task.parent:
+        return None
+    parent = store.get(task.parent) if store is not None else None
+    return {"id": task.parent, "title": parent.title if parent else ""}
+
+
+def _children_refs(task: Task, store: TaskStore | None) -> list[dict]:
+    if store is None:
+        return []
+    return [
+        {"id": t.id, "title": t.title, "status": t.status.value}
+        for t in store.list(project=task.project or "") if t.parent == task.id
+    ]
+
+
 def _task_to_response(task: Task, store: TaskStore | None = None) -> dict:
     """Serialize a Task to a JSON-safe dict.
 
@@ -75,6 +93,9 @@ def _task_to_response(task: Task, store: TaskStore | None = None) -> dict:
         "created_by": task.created_by,
         "acceptance_criteria": task.acceptance_criteria,
         "criteria_met": task.criteria_met,
+        "criteria_met_by": {c: v for c, v in task.criteria_met_by.items() if c in task.criteria_met},
+        "parent": _parent_ref(task, store),
+        "children": _children_refs(task, store),
         "out_of_scope": task.out_of_scope,
         "dependencies": task.dependencies,
         "unmet_dependencies": [{"id": t.id, "title": t.title} for t in unmet],
@@ -317,6 +338,7 @@ def create_router(session_manager: SessionManager) -> APIRouter:
                 "priority": t.priority.value,
                 "tags": t.tags,
                 "project": t.project,
+                "parent": t.parent,
                 "assigned_to": t.assigned_to,
                 "created_at": t.created_at,
                 "updated_at": t.updated_at,
@@ -404,6 +426,7 @@ def create_router(session_manager: SessionManager) -> APIRouter:
             dependencies=body.dependencies,
             out_of_scope=[str(x) for x in body.out_of_scope],
             steps=[Step(id=f"s-{secrets.token_hex(3)}", title=str(t)) for t in body.steps],
+            parent=body.parent or "",
         )
         store.create(task)
         return _task_to_response(task, store)
@@ -494,6 +517,11 @@ def create_router(session_manager: SessionManager) -> APIRouter:
         if body.out_of_scope is not None:
             task.out_of_scope = [str(x) for x in body.out_of_scope]
             dirty = True
+        if body.parent is not None:
+            if body.parent == task_id:
+                raise HTTPException(status_code=422, detail="A task can't be its own parent")
+            task.parent = body.parent
+            dirty = True
         if body.acceptance_criteria is not None:
             # criteria_met is keyed by criterion text, so preserving it
             # here is automatic — no matching needed, just don't touch it.
@@ -526,7 +554,7 @@ def create_router(session_manager: SessionManager) -> APIRouter:
         """Mark/unmark a single acceptance criterion as met."""
         store = task_store()
         if body.met:
-            task = store.mark_criterion_met(task_id, body.criterion)
+            task = store.mark_criterion_met(task_id, body.criterion, by="human")
         else:
             task = store.unmark_criterion_met(task_id, body.criterion)
         return _task_to_response(task, store)

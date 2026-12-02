@@ -598,6 +598,39 @@ class TestTaskEdits:
         assert delivered == []
 
 
+class TestTaskParentAndWhoMet:
+    """Split tasks point at the task they came from, and each met
+    criterion records who marked it."""
+
+    @pytest.mark.asyncio
+    async def test_parent_and_children_round_trip(self, authed_client):
+        big = (await authed_client.post("/api/tasks", json={"title": "Big"})).json()
+        part = (await authed_client.post("/api/tasks", json={"title": "Part", "parent": big["id"]})).json()
+        assert part["parent"] == {"id": big["id"], "title": "Big"}
+        got = (await authed_client.get(f"/api/tasks/{big['id']}")).json()
+        assert [c["id"] for c in got["children"]] == [part["id"]]
+        listed = (await authed_client.get("/api/tasks")).json()["tasks"]
+        assert next(t for t in listed if t["id"] == part["id"])["parent"] == big["id"]
+
+        cleared = (await authed_client.patch(f"/api/tasks/{part['id']}", json={"parent": ""})).json()
+        assert cleared["parent"] is None
+
+    @pytest.mark.asyncio
+    async def test_a_task_cannot_be_its_own_parent(self, authed_client):
+        t = (await authed_client.post("/api/tasks", json={"title": "Loop"})).json()
+        resp = await authed_client.patch(f"/api/tasks/{t['id']}", json={"parent": t["id"]})
+        assert resp.status_code == 422
+
+    @pytest.mark.asyncio
+    async def test_toggling_a_criterion_records_who_and_unmarking_clears_it(self, authed_client):
+        t = (await authed_client.post("/api/tasks", json={"title": "C", "acceptance_criteria": ["One"]})).json()
+        met = (await authed_client.post(f"/api/tasks/{t['id']}/criteria/toggle", json={"criterion": "One", "met": True})).json()
+        assert met["criteria_met_by"]["One"]["by"] == "human"
+        assert met["criteria_met_by"]["One"]["at"]
+        unmet = (await authed_client.post(f"/api/tasks/{t['id']}/criteria/toggle", json={"criterion": "One", "met": False})).json()
+        assert unmet["criteria_met_by"] == {}
+
+
 class TestTaskDependencyGate:
     """Ticket dependencies: task A can declare it depends on task B, and
     can't be started (moved to in_progress) until B is done."""

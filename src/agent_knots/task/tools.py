@@ -72,6 +72,7 @@ def _create_task_impl(
     acceptance_criteria: list[str] | None,
     project: str,
     created_by: str = "user",
+    parent: str = "",
 ) -> dict:
     validation = validate_task_output({"title": title, "priority": priority})
     if not validation["valid"]:
@@ -86,6 +87,7 @@ def _create_task_impl(
         acceptance_criteria=acceptance_criteria or [],
         project=project,
         created_by=created_by,
+        parent=parent,
     )
     store.create(task)
     return {
@@ -356,7 +358,10 @@ def log_progress(
     return _log_progress_impl(task_id, entry, status, next_step, resolution)
 
 
-@tool(description="Mark one acceptance criterion of a task as satisfied. All criteria must be marked met before the task can be moved to 'done' — update_task_status/log_progress will refuse a 'done' transition otherwise. Only mark a criterion met once you've actually verified it (e.g. ran the test, confirmed the behavior) — don't mark it met just because you attempted it.")
+_MARK_CRITERION_DESCRIPTION = "Mark one acceptance criterion of a task as satisfied. All criteria must be marked met before the task can be moved to 'done' — update_task_status/log_progress will refuse a 'done' transition otherwise. Only mark a criterion met once you've actually verified it (e.g. ran the test, confirmed the behavior) — don't mark it met just because you attempted it."
+
+
+@tool(description=_MARK_CRITERION_DESCRIPTION)
 def mark_criterion_met(task_id: str, criterion: str) -> dict:
     """Mark a single acceptance criterion as satisfied.
 
@@ -523,8 +528,10 @@ def make_session_aware_task_tools(session_manager: Any, session_id: str, project
         sess = session_manager.get(session_id)
         # "lead" or "agent:<name>": the Tasks list filters on who made a task.
         who = "lead" if sess is not None and sess.role == "lead" else f"agent:{sess.name}" if sess else "agent"
+        # A task an agent creates while working on another is part of it.
+        parent = getattr(sess, "task_id", "") if sess is not None and sess.role != "lead" else ""
         result = _create_task_impl(title, description, priority, acceptance_criteria,
-                                   project=project_id, created_by=who)
+                                   project=project_id, created_by=who, parent=parent or "")
         if "id" in result:
             session_manager.maybe_adopt_task(session_id, result["id"])
         return result
@@ -579,7 +586,33 @@ def make_session_aware_task_tools(session_manager: Any, session_id: str, project
             session_manager.maybe_adopt_task(session_id, task_id)
         return result
 
-    return [create_task, read_task, list_tasks, update_task_status, log_progress]
+    @tool(description=_MARK_CRITERION_DESCRIPTION)
+    def mark_criterion_met(task_id: str, criterion: str) -> dict:
+        """Mark a single acceptance criterion as satisfied.
+
+        Args:
+            task_id: The task ID.
+            criterion: The exact criterion text (must match one of the task's
+                acceptance_criteria) that you've verified is now true.
+
+        Returns:
+            The task's current criteria status.
+        """
+        sess = session_manager.get(session_id)
+        by = f"agent:{sess.name}" if sess is not None else "agent"
+        try:
+            task = _store().mark_criterion_met(task_id, criterion, by=by)
+        except ValueError as e:
+            return {"error": str(e)}
+        return {
+            "id": task.id,
+            "acceptance_criteria": task.acceptance_criteria,
+            "criteria_met": task.criteria_met,
+            "unmet_criteria": task.unmet_criteria(),
+            "all_criteria_met": task.all_criteria_met(),
+        }
+
+    return [create_task, read_task, list_tasks, update_task_status, log_progress, mark_criterion_met]
 
 
 # Export list of all task tools for easy passing to Agent.
