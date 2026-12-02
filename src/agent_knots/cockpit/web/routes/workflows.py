@@ -192,7 +192,12 @@ def create_router() -> APIRouter:
             raise ValueError(f"role {key!r} not found")
         for name, value in body.model_dump(exclude_unset=True).items():
             if value is not None:
-                setattr(role, name, Trigger(value) if name == "trigger" else value)
+                if name == "trigger":
+                    try:
+                        value = Trigger(value)
+                    except ValueError:
+                        raise HTTPException(status_code=422, detail=f"{value!r} is not a valid trigger")
+                setattr(role, name, value)
         store.update(w)
         return _role_to_response(role)
 

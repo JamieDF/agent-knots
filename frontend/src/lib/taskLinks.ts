@@ -8,9 +8,9 @@
 
 // Base shape from new_task_id(): T-<date>-<time>-<4 hex>, plus an
 // optional `-<project-id>` suffix (itself a slug, e.g. "-palette").
-// The negative lookahead keeps a trailing "-" out of a non-match, and
-// splitText below trims trailing punctuation like a sentence period.
-const TASK_ID_RE = /T-\d{4}-\d{2}-\d{2}-\d{6}-[0-9a-f]{4}(?!-)[-\w-]*/g
+// The suffix can't end on "-", and splitText below trims trailing
+// punctuation like a sentence period.
+const TASK_ID_RE = /T-\d{4}-\d{2}-\d{2}-\d{6}-[0-9a-f]{4}(?:-[\w-]*\w)?/g
 
 const SKIP_TYPES = new Set(['code', 'inlineCode', 'link'])
 

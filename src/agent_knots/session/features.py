@@ -134,7 +134,7 @@ def make_ask_user_tool(session_manager: Any, session_id: str) -> Any:
         answer = (pending or {}).get("answer", "") if pending else ""
         parent._pending_question = None
         if blocked:
-            clear_waiting_on_user(parent, str(answer or ""))
+            clear_waiting_on_user(parent, str(answer or ""), question)
 
         return {
             "question": question,

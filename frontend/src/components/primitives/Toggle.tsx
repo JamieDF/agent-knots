@@ -3,10 +3,12 @@ interface Props {
   onChange: (checked: boolean) => void
   small?: boolean
   disabled?: boolean
+  /** What it switches, for screen readers. */
+  label?: string
 }
 
 /** Atelier's on/off switch — 36x20 (32x18 small), 16px knob. */
-function Toggle({ checked, onChange, small, disabled }: Props) {
+function Toggle({ checked, onChange, small, disabled, label }: Props) {
   const width = small ? 32 : 36
   const height = small ? 18 : 20
   const knob = 16
@@ -17,6 +19,7 @@ function Toggle({ checked, onChange, small, disabled }: Props) {
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!checked)}
       style={{

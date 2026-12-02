@@ -55,3 +55,16 @@ def test_a_task_moved_on_meanwhile_keeps_its_new_status(task):
 def test_no_task_is_a_no_op():
     assert not mark_waiting_on_user(_session(""), "Hello?", None)
     clear_waiting_on_user(_session(""), "hi")
+
+
+def test_a_different_blocker_logged_since_is_left_alone(task):
+    from agent_knots.task.models import Blocker, ProgressEntry
+
+    mark_waiting_on_user(_session(task.id), "Where?", None)
+    task_store().log_progress(task.id, ProgressEntry(
+        status=TaskStatus.BLOCKED, entry="Needs a key", blocker=Blocker(description="Needs a key"), caller="human",
+    ))
+    clear_waiting_on_user(_session(task.id), "A", "Where?")
+    still = task_store().get(task.id)
+    assert still.status == TaskStatus.BLOCKED
+    assert still.progress[-1].entry == "Needs a key"

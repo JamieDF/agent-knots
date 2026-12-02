@@ -317,7 +317,7 @@ function WorkflowEditor({ id }: { id: string }) {
                   </div>
                 </Labeled>
                 <label style={{ display: 'flex', gap: 10, alignItems: 'center', minHeight: 44, fontSize: 13.5, color: 'var(--ink)' }}>
-                  <Toggle checked={stage.enabled} disabled={stage.required} onChange={on => setStage(stage.key, { enabled: on })} />
+                  <Toggle checked={stage.enabled} disabled={stage.required} onChange={on => setStage(stage.key, { enabled: on })} label={`${stage.label} on the board`} />
                   {stage.required ? 'Always on: every workflow has it' : stage.enabled ? 'On the board' : 'Hidden from the board (tasks keep their status)'}
                 </label>
               </Panel>
@@ -372,9 +372,9 @@ function RoleCard({ r, providers, setRole }: { r: RoleInfo; providers: ProviderI
           <div style={{ fontSize: 12, color: 'var(--mut)' }}>{r.advisory ? "Read-only, shares the builder's branch" : 'Works on its own branch'}</div>
         </div>
         {prov && <ProviderChip name={prov.name} isDefault={prov.is_default} />}
-        <Toggle checked={r.enabled} onChange={on => setRole(r.key, { enabled: on })} />
+        <Toggle checked={r.enabled} onChange={on => setRole(r.key, { enabled: on })} label={`Start the ${r.name}`} />
       </div>
-      <button onClick={() => setOpen(o => !o)} aria-expanded={open} style={{ alignSelf: 'flex-start', minHeight: 32, fontSize: 12.5, fontWeight: 600, color: 'var(--acc)' }}>
+      <button onClick={() => setOpen(o => !o)} aria-expanded={open} aria-label={`${r.name} settings`} style={{ alignSelf: 'flex-start', minHeight: 32, fontSize: 12.5, fontWeight: 600, color: 'var(--acc)' }}>
         {open ? '▾ Settings' : '▸ Settings'}
       </button>
       {open && (

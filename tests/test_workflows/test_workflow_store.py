@@ -84,3 +84,12 @@ def test_role_triggers_follow_the_tasks_workspace(home):
 
     asyncio.run(run())
     assert started == ["auto"]
+
+
+def test_a_workflow_saved_with_no_agents_keeps_none(home):
+    store = WorkflowStore()
+    w = store.create("Just me")
+    w.roles = []
+    store.update(w)
+    reset_stores()
+    assert WorkflowStore().get(w.id).roles == []
