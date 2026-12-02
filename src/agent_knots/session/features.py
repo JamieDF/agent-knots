@@ -121,12 +121,20 @@ def make_ask_user_tool(session_manager: Any, session_id: str) -> Any:
             "options": options,
         }
 
+        # The task shows as Blocked (waiting on you) for as long as the
+        # agent is stuck here, and goes back to in progress on the answer.
+        from agent_knots.task.lifecycle import clear_waiting_on_user, mark_waiting_on_user
+
+        blocked = mark_waiting_on_user(parent, question, options)
+
         event.wait()
 
         # Retrieve and clear the answer.
         pending = parent._pending_question
         answer = (pending or {}).get("answer", "") if pending else ""
         parent._pending_question = None
+        if blocked:
+            clear_waiting_on_user(parent, str(answer or ""))
 
         return {
             "question": question,

@@ -97,6 +97,9 @@ class UpdateRoleRequest(BaseModel):
 class ReviewApproveRequest(BaseModel):
     task_id: str
     file: str | None = None  # omitted = every file still pending for this task
+    # True while other files are still unapproved on the review screen:
+    # commit this one but leave the task in review.
+    keep_open: bool = False
 
 
 class ReviewRejectRequest(BaseModel):

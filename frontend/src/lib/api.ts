@@ -441,6 +441,8 @@ export interface ReviewTask {
 
 export interface ReviewDiff {
   file: string; added: number; deleted: number
+  /** Already committed on the task's branch: approving it commits nothing. */
+  committed?: boolean
 }
 
 export async function fetchReviewTasks(): Promise<{ tasks: ReviewTask[] }> {
@@ -456,9 +458,9 @@ export async function fetchReviewDiffText(taskId: string, file: string): Promise
 }
 
 export async function approveReview(
-  taskId: string, file?: string,
+  taskId: string, file?: string, keepOpen = false,
 ): Promise<{ status: string; task_status?: string; done_error?: string }> {
-  return apiFetch('/api/review/approve', jsonInit('POST', { task_id: taskId, file }))
+  return apiFetch('/api/review/approve', jsonInit('POST', { task_id: taskId, file, keep_open: keepOpen }))
 }
 
 export async function rejectReview(

@@ -3106,3 +3106,88 @@ class TestReviewInWorktrees:
         assert head == "main"
         assert (repo / "a.txt").read_text() == "one\n"
         await authed_client.delete(f"/api/agent/{session.id}")
+
+
+class TestReviewShowsCommittedWork:
+    """Review used to diff only uncommitted changes, so an agent that
+    committed as it went left Review empty. It now shows everything the
+    branch changed since it left main, marking which files are already
+    committed."""
+
+    async def _task_with_committed_work(self, authed_client, tmp_path, ws_id):
+        from agent_knots.gitutil import session_branch_name
+
+        repo = tmp_path / ws_id
+        repo.mkdir()
+        run = lambda *a: subprocess.run(["git", *a], cwd=repo, capture_output=True)  # noqa: E731
+        run("init", "-q", "-b", "main")
+        run("config", "user.email", "t@example.com")
+        run("config", "user.name", "T")
+        (repo / "a.txt").write_text("one\n")
+        run("add", "a.txt")
+        run("commit", "-qm", "init")
+
+        await authed_client.post("/api/workspaces", json={"id": ws_id, "name": ws_id, "repository": str(repo)})
+        task = (await authed_client.post("/api/tasks", json={"title": "Committed work", "project": ws_id})).json()
+        run("checkout", "-q", "-b", session_branch_name(task["id"], "Committed work", ""))
+        (repo / "b.txt").write_text("new\nfile\n")
+        run("add", "b.txt")
+        run("commit", "-qm", "agent work")
+        await authed_client.patch(f"/api/tasks/{task['id']}", json={"status": "review"})
+        return task, repo
+
+    @pytest.mark.asyncio
+    async def test_committed_files_are_listed_with_their_diff(self, authed_client, tmp_path):
+        task, repo = await self._task_with_committed_work(authed_client, tmp_path, "rc1")
+        (repo / "a.txt").write_text("one\ntwo\n")  # plus one uncommitted edit
+
+        diffs = (await authed_client.get("/api/review/diffs", params={"task_id": task["id"]})).json()["diffs"]
+        by_file = {d["file"]: d for d in diffs}
+        assert set(by_file) == {"a.txt", "b.txt"}
+        assert by_file["b.txt"]["committed"] is True
+        assert by_file["b.txt"]["added"] == 2
+        assert by_file["a.txt"]["committed"] is False
+
+        text = (await authed_client.get(
+            "/api/review/diff", params={"task_id": task["id"], "file": "b.txt"},
+        )).json()["diff"]
+        assert "+new" in text
+
+        listed = (await authed_client.get("/api/review/tasks")).json()["tasks"]
+        assert listed[0]["file_count"] == 2
+
+    @pytest.mark.asyncio
+    async def test_approving_a_committed_file_commits_nothing_and_keep_open_holds_review(
+        self, authed_client, tmp_path,
+    ):
+        task, repo = await self._task_with_committed_work(authed_client, tmp_path, "rc2")
+        (repo / "a.txt").write_text("one\ntwo\n")
+        log_before = subprocess.run(["git", "log", "--oneline"], cwd=repo, capture_output=True, text=True).stdout
+
+        resp = await authed_client.post(
+            "/api/review/approve", json={"task_id": task["id"], "file": "b.txt", "keep_open": True},
+        )
+        assert resp.json()["status"] == "reviewed"
+        assert subprocess.run(["git", "log", "--oneline"], cwd=repo, capture_output=True, text=True).stdout == log_before
+        assert (await authed_client.get(f"/api/tasks/{task['id']}")).json()["status"] == "review"
+
+        # Approving the last pending file commits it and closes the task.
+        resp = await authed_client.post("/api/review/approve", json={"task_id": task["id"], "file": "a.txt"})
+        assert resp.json()["status"] == "committed"
+        assert resp.json()["task_status"] == "done"
+
+    @pytest.mark.asyncio
+    async def test_keep_open_commits_the_file_but_leaves_the_task_in_review(self, authed_client, tmp_path):
+        task, repo = await self._task_with_committed_work(authed_client, tmp_path, "rc3")
+        (repo / "a.txt").write_text("one\ntwo\n")
+
+        resp = await authed_client.post(
+            "/api/review/approve", json={"task_id": task["id"], "file": "a.txt", "keep_open": True},
+        )
+        assert resp.json()["status"] == "committed"
+        assert "task_status" not in resp.json()
+        assert (await authed_client.get(f"/api/tasks/{task['id']}")).json()["status"] == "review"
+
+        # Still listed for review, now as committed.
+        diffs = (await authed_client.get("/api/review/diffs", params={"task_id": task["id"]})).json()["diffs"]
+        assert {d["file"]: d["committed"] for d in diffs} == {"a.txt": True, "b.txt": True}

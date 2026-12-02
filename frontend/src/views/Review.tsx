@@ -57,7 +57,10 @@ function ReviewOne({ taskId, entry, pager, onDone }: { taskId: string; entry?: R
   const [diffs, setDiffs] = useState<ReviewDiff[]>([])
   const [hasRepo, setHasRepo] = useState(true)
   const [branch, setBranch] = useState<string | null>(null)
-  const [committed, setCommitted] = useState<Set<string>>(new Set())
+  // Files you've approved on this screen. A file that was already
+  // committed on the branch stays listed after approval, so this, not
+  // the diff list, is what says which ones you've been through.
+  const [approved, setApproved] = useState<Set<string>>(new Set())
   const [selected, setSelected] = useState<string | null>(null)
   const [diffText, setDiffText] = useState<Record<string, string>>({})
   // 'all' sends the whole task back; a file name sends back just that file.
@@ -73,8 +76,7 @@ function ReviewOne({ taskId, entry, pager, onDone }: { taskId: string; entry?: R
     fetchTask(taskId).then(setTask).catch(() => {})
     fetchReviewDiffs(taskId).then(r => {
       setDiffs(r.diffs); setHasRepo(r.has_repo); setBranch(r.branch)
-      // Keep the selection only while that file still has a diff: an
-      // approved file is committed and drops out of the list.
+      // Keep the selection only while that file is still listed.
       setSelected(s => (s && r.diffs.some(d => d.file === s) ? s : r.diffs[0]?.file ?? null))
     }).catch(() => {})
   }, [taskId])
@@ -86,7 +88,7 @@ function ReviewOne({ taskId, entry, pager, onDone }: { taskId: string; entry?: R
     }
   }, [selected, taskId, diffText])
 
-  const pending = diffs.filter(d => !committed.has(d.file))
+  const pending = diffs.filter(d => !approved.has(d.file))
   // A task in review can always be actioned, even with nothing pending
   // (a non-git workspace, or an agent that committed its own work).
   const perFile = hasRepo && pending.length > 0
@@ -94,13 +96,16 @@ function ReviewOne({ taskId, entry, pager, onDone }: { taskId: string; entry?: R
   const approve = async (file?: string) => {
     setError('')
     try {
-      const res = await approveReview(taskId, file)
-      const approved = file ? [file] : pending.map(p => p.file)
-      setCommitted(prev => new Set([...prev, ...approved]))
+      // Approving one file leaves the task in review while others you
+      // haven't approved remain; the last one closes it.
+      const keepOpen = !!file && pending.some(p => p.file !== file)
+      const res = await approveReview(taskId, file, keepOpen)
+      const justApproved = file ? [file] : pending.map(p => p.file)
+      setApproved(prev => new Set([...prev, ...justApproved]))
       // Move on to the next file still pending, and forget the approved
       // files' diff text so it can't stay on screen.
-      setSelected(pending.find(p => !approved.includes(p.file))?.file ?? null)
-      setDiffText(prev => Object.fromEntries(Object.entries(prev).filter(([f]) => !approved.includes(f))))
+      setSelected(pending.find(p => !justApproved.includes(p.file))?.file ?? null)
+      setDiffText(prev => Object.fromEntries(Object.entries(prev).filter(([f]) => !justApproved.includes(f))))
       if (res.task_status === 'done') {
         fetchTask(taskId).then(t => setFinishState(t.finish)).catch(() => {})
         setDoneMessage(hasRepo ? 'Approved: every file committed, and the task moved to done.' : 'Approved: the task moved to done.')
@@ -132,7 +137,7 @@ function ReviewOne({ taskId, entry, pager, onDone }: { taskId: string; entry?: R
     if (!rejectTarget || !reason.trim()) return
     setSending(true); setError('')
     try {
-      await rejectReview(taskId, reason.trim(), [...committed], rejectTarget === 'all' ? undefined : rejectTarget)
+      await rejectReview(taskId, reason.trim(), [...approved], rejectTarget === 'all' ? undefined : rejectTarget)
       onDone()
       navigate('/review')
     } catch (e) {
@@ -185,14 +190,14 @@ function ReviewOne({ taskId, entry, pager, onDone }: { taskId: string; entry?: R
           {diffs.length === 0 ? (
             <div style={{ fontSize: 13, color: 'var(--mut)', lineHeight: 1.55 }}>
               {hasRepo
-                ? 'No uncommitted changes. The agent may have committed its work to the branch already: check the branch, then approve to close the task, or request changes to send it back.'
+                ? 'Nothing has changed on this branch since it started, committed or not. Approve to close the task, or request changes to send it back.'
                 : "This workspace isn't a git repository, so there are no file diffs. Check the criteria and the agent's summary, then approve or request changes."}
             </div>
           ) : (
             <>
               <div role="tablist" aria-label="Changed files" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
                 {diffs.map(d => {
-                  const on = d.file === selected, done = committed.has(d.file)
+                  const on = d.file === selected, done = approved.has(d.file)
                   return (
                     <button key={d.file} role="tab" aria-selected={on} onClick={() => setSelected(d.file)} style={{
                       minHeight: 44, padding: '0 10px', borderRadius: 'var(--r-sm)', fontFamily: 'var(--font-mono)', fontSize: 12,
@@ -205,8 +210,11 @@ function ReviewOne({ taskId, entry, pager, onDone }: { taskId: string; entry?: R
                 })}
               </div>
               <div style={{ fontSize: 12.5, color: 'var(--mut)', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <span style={{ flex: 1 }}>{perFile ? `${pending.length} file${pending.length === 1 ? '' : 's'} pending` : 'All files approved'}</span>
-                {sel && !committed.has(sel.file) && diffs.length > 1 && (
+                <span style={{ flex: 1 }}>
+                  {perFile ? `${pending.length} file${pending.length === 1 ? '' : 's'} pending` : 'All files approved'}
+                  {sel && ` · ${sel.committed ? 'this file is already committed on the branch' : 'not committed yet: approving commits it'}`}
+                </span>
+                {sel && !approved.has(sel.file) && diffs.length > 1 && (
                   <>
                     <button className="btn-ghost btn-small" onClick={() => approve(sel.file)}>Approve this file</button>
                     <button className="btn-ghost btn-small" onClick={() => { setRejectTarget(sel.file); setReason('') }}>Request changes to this file</button>
@@ -261,7 +269,7 @@ function ReviewOne({ taskId, entry, pager, onDone }: { taskId: string; entry?: R
         </div>
         <div style={{ fontSize: 12.5, color: 'var(--mut)', marginBottom: 14 }}>
           Nothing is discarded. The agent picks up your notes and keeps working.
-          {committed.size > 0 && ` Files you already approved (${[...committed].join(', ')}) are marked as fine.`}
+          {approved.size > 0 && ` Files you already approved (${[...approved].join(', ')}) are marked as fine.`}
         </div>
         <Field label="What should change">
           <textarea value={reason} onChange={e => setReason(e.target.value)} rows={4} placeholder="What's wrong, and what should change…" style={{ ...inputStyle, resize: 'vertical' }} />
