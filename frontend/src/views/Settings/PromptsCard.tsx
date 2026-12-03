@@ -225,7 +225,7 @@ function PreviewCard({ version }: { version: number }) {
     <Card style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div>
         <div style={title}>Preview</div>
-        <div style={{ ...hint, marginTop: 2 }}>The full prompt an agent starts with, part by part. To see a running agent's, open it and pick Prompt from ⋯.</div>
+        <div style={{ ...hint, marginTop: 2 }}>The full prompt an agent starts with, part by part. To see a running agent's, open it and pick Prompt from ⋯. AGENTS.md comes from the workspace's folder here; an agent reads the copy on its own branch, which can differ if the branch changes it.</div>
       </div>
       <Seg label="Kind of agent" value={kind} onChange={v => { setKind(v); setRole('') }} options={KINDS} />
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>

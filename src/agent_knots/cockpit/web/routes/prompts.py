@@ -153,6 +153,10 @@ def create_router(session_manager: Any = None) -> APIRouter:
             role=LEAD_ROLE if kind == LEAD_ROLE else "",
             mode="agent" if kind == LEAD_ROLE else kind,
             project_id=workspace or None,
+            # The workspace's own folder. The lead reads AGENTS.md from
+            # here too, but an agent reads its task worktree's copy, so a
+            # branch that edits AGENTS.md gives that agent different text
+            # than this preview shows (the UI says so).
             working_dir=project.repository if project else None,
             workspace_context=_build_workspace_prompt(project) if project else "",
             task_context="" if kind == LEAD_ROLE else EXAMPLE_TASK,
