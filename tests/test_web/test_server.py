@@ -3518,3 +3518,142 @@ class TestMergedWorktreeCleanup:
         cleaned = (await authed_client.post("/api/tasks/cleanup-merged")).json()["cleaned"]
         assert "uncommitted" in cleaned[0]["skipped_reason"]
         assert (wt / "unsaved.txt").exists()
+
+
+class TestDeletedWorkspaceWorktrees:
+    """A deleted workspace's task worktrees under ~/.agent-knots/worktrees
+    used to stay forever: nothing could find them without the workspace."""
+
+    def _repo(self, tmp_path, name):
+        repo = tmp_path / name
+        repo.mkdir()
+        for args in (
+            ["init", "-q", "-b", "main"],
+            ["config", "user.email", "t@example.com"],
+            ["config", "user.name", "T"],
+            ["commit", "-q", "--allow-empty", "-m", "init"],
+        ):
+            subprocess.run(["git", *args], cwd=repo, check=True)
+        return repo
+
+    async def _task_worktree(self, authed_client, repo, ws_id, title, *, dirty=False):
+        from agent_knots.config import worktrees_dir
+        from agent_knots.gitutil import task_branch_name, worktree_path
+
+        task = (await authed_client.post(
+            "/api/tasks", json={"title": title, "project": ws_id},
+        )).json()
+        branch = task_branch_name(title)
+        from agent_knots.storage import task_store
+        t = task_store().get(task["id"])
+        t.branch = branch
+        task_store().update(t)
+        wt = worktree_path(worktrees_dir(), repo, branch)
+        subprocess.run(
+            ["git", "worktree", "add", "-q", str(wt), "-b", branch, "main"], cwd=repo, check=True,
+        )
+        if dirty:
+            (wt / "wip.txt").write_text("not committed\n")
+        return task, wt, branch
+
+    @pytest.mark.asyncio
+    async def test_deleting_a_workspace_removes_its_worktrees_but_keeps_branches(
+        self, authed_client, tmp_path,
+    ):
+        from agent_knots.gitutil import branch_exists
+
+        repo = self._repo(tmp_path, "gone")
+        await authed_client.post("/api/workspaces", json={
+            "id": "gone", "name": "Gone", "repository": str(repo)})
+        _, wt1, b1 = await self._task_worktree(authed_client, repo, "gone", "First")
+        _, wt2, b2 = await self._task_worktree(authed_client, repo, "gone", "Second", dirty=True)
+
+        resp = await authed_client.delete("/api/workspaces/gone")
+        assert resp.status_code == 200
+        assert sorted(resp.json()["removed_worktrees"]) == sorted([str(wt1), str(wt2)])
+        assert not wt1.exists() and not wt2.exists()
+        assert not wt1.parent.exists()
+        assert branch_exists(repo, b1) and branch_exists(repo, b2)
+        listed = subprocess.run(
+            ["git", "worktree", "list"], cwd=repo, capture_output=True, text=True, check=True,
+        ).stdout
+        assert str(wt1) not in listed
+
+    @pytest.mark.asyncio
+    async def test_never_touches_worktrees_outside_agent_knots(self, authed_client, tmp_path):
+        repo = self._repo(tmp_path, "mine")
+        await authed_client.post("/api/workspaces", json={
+            "id": "mine", "name": "Mine", "repository": str(repo)})
+        own = tmp_path / "my-own-worktree"
+        subprocess.run(["git", "worktree", "add", "-q", str(own), "-b", "mine"], cwd=repo, check=True)
+
+        await authed_client.delete("/api/workspaces/mine")
+        assert own.is_dir()
+
+    @pytest.mark.asyncio
+    async def test_a_shared_repository_keeps_the_other_workspaces_worktrees(
+        self, authed_client, tmp_path,
+    ):
+        repo = self._repo(tmp_path, "shared")
+        for ws in ("one", "two"):
+            await authed_client.post("/api/workspaces", json={
+                "id": ws, "name": ws, "repository": str(repo)})
+        _, wt_one, _ = await self._task_worktree(authed_client, repo, "one", "Ones task")
+        _, wt_two, _ = await self._task_worktree(authed_client, repo, "two", "Twos task")
+
+        await authed_client.delete("/api/workspaces/one")
+        assert not wt_one.exists()
+        assert wt_two.is_dir()
+
+    @pytest.mark.asyncio
+    async def test_skips_a_worktree_a_live_session_is_on(self, authed_client, tmp_path):
+        repo = self._repo(tmp_path, "busy")
+        await authed_client.post("/api/workspaces", json={
+            "id": "busy", "name": "Busy", "repository": str(repo)})
+        _, wt, branch = await self._task_worktree(authed_client, repo, "busy", "Busy task")
+
+        from types import SimpleNamespace
+
+        from agent_knots import workspace_cleanup
+
+        removed = await workspace_cleanup.remove_for_workspace(
+            SimpleNamespace(id="busy", repository=str(repo)), [SimpleNamespace(branch=branch)],
+        )
+        assert removed == []
+        assert wt.is_dir()
+
+    @pytest.mark.asyncio
+    async def test_sweep_removes_worktrees_of_workspaces_deleted_earlier(
+        self, authed_client, tmp_path,
+    ):
+        from agent_knots.storage import project_store
+
+        repo = self._repo(tmp_path, "earlier")
+        await authed_client.post("/api/workspaces", json={
+            "id": "earlier", "name": "Earlier", "repository": str(repo)})
+        _, wt, _ = await self._task_worktree(authed_client, repo, "earlier", "Left behind")
+        # Deleted the old way: the record only.
+        project_store().delete("earlier")
+
+        # A worktree whose repository has vanished is broken for good.
+        gone_repo = self._repo(tmp_path, "vanished")
+        from agent_knots.config import worktrees_dir
+        from agent_knots.gitutil import worktree_path
+        broken = worktree_path(worktrees_dir(), gone_repo, "knots/whatever")
+        subprocess.run(
+            ["git", "worktree", "add", "-q", str(broken), "-b", "knots/whatever"],
+            cwd=gone_repo, check=True,
+        )
+        import shutil
+        shutil.rmtree(gone_repo)
+
+        # And one that belongs to a workspace that still exists stays.
+        live = self._repo(tmp_path, "live")
+        await authed_client.post("/api/workspaces", json={
+            "id": "live", "name": "Live", "repository": str(live)})
+        _, kept, _ = await self._task_worktree(authed_client, live, "live", "Still here")
+
+        resp = await authed_client.post("/api/tasks/cleanup-merged")
+        assert sorted(resp.json()["orphans_removed"]) == sorted([str(wt), str(broken)])
+        assert not wt.exists() and not broken.exists()
+        assert kept.is_dir()

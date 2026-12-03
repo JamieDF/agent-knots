@@ -14,6 +14,7 @@ downstream of here has to care which kind it is.
 import re
 import shutil
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 
@@ -35,6 +36,7 @@ from agent_knots.playground import ManifestError, has_manifest, read_manifest
 from agent_knots.project.models import Project
 from agent_knots.project.store import ProjectStore
 from agent_knots.storage import project_store, task_store
+from agent_knots.workspace_cleanup import remove_for_workspace
 
 
 def _workspace_to_response(w: Project) -> dict:
@@ -132,7 +134,7 @@ def seed_from_manifest(repo: Path, workspace_id: str) -> int:
     return seeded
 
 
-def create_router() -> APIRouter:
+def create_router(session_manager: Any = None) -> APIRouter:
     router = APIRouter()
 
     @router.get("/api/workspaces")
@@ -268,16 +270,30 @@ def create_router() -> APIRouter:
         real code that may not be pushed anywhere, and an unmanaged
         workspace's folder was never ours in the first place — same
         principle the wastebin applies to session working dirs.
+
+        Its task worktrees under ~/.agent-knots/worktrees always go
+        (branches stay), except one a live session is working in.
         """
         store = project_store()
         ws = store.get(workspace_id)
         store.delete(workspace_id)
 
+        # Its task worktrees under ~/.agent-knots/worktrees would
+        # otherwise never be found again. Before the clone goes, so git
+        # can tidy its own records.
+        removed_worktrees: list[str] = []
+        if ws is not None:
+            sessions = session_manager.active if session_manager is not None else []
+            removed_worktrees = await remove_for_workspace(ws, sessions)
+
         removed_files = False
         if delete_files and ws is not None and ws.managed and ws.repository:
             shutil.rmtree(ws.repository, ignore_errors=True)
             removed_files = True
-        return {"status": "ok", "removed_files": removed_files}
+        return {
+            "status": "ok", "removed_files": removed_files,
+            "removed_worktrees": removed_worktrees,
+        }
 
     @router.post("/api/workspaces/{workspace_id}/push")
     async def push_workspace_branch(workspace_id: str, body: PushBranchRequest):

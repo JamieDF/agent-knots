@@ -217,6 +217,8 @@ async def sweep(sessions: Iterable[Any]) -> list[dict]:
 async def sweep_loop(session_manager: Any) -> None:
     """Run sweep() every SWEEP_INTERVAL_SECONDS until cancelled."""
     await asyncio.sleep(FIRST_SWEEP_DELAY_SECONDS)
+    from agent_knots.workspace_cleanup import sweep_orphans
+
     while True:
         try:
             await sweep(session_manager.active)
@@ -224,4 +226,10 @@ async def sweep_loop(session_manager: Any) -> None:
             raise
         except Exception:
             log.exception("merged-worktree sweep failed")
+        try:
+            await sweep_orphans(session_manager.active)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("deleted-workspace worktree sweep failed")
         await asyncio.sleep(SWEEP_INTERVAL_SECONDS)
