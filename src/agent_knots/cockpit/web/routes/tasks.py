@@ -50,6 +50,7 @@ from agent_knots.task.models import (
     new_task_id,
 )
 from agent_knots.task.store import TaskStore
+from agent_knots.workspace_cleanup import sweep_orphans
 
 
 def _check_parent(store: Any, task: Any, parent: str) -> None:
@@ -648,8 +649,12 @@ def create_router(session_manager: SessionManager) -> APIRouter:
     @router.post("/api/tasks/cleanup-merged")
     async def cleanup_merged():
         """Remove worktrees (and, per settings, branches) of tasks whose
-        work has been merged. The server also does this on a timer."""
-        return {"cleaned": await sweep_merged(session_manager.active)}
+        work has been merged, and worktrees left by deleted workspaces.
+        The server also does this on a timer."""
+        return {
+            "cleaned": await sweep_merged(session_manager.active),
+            "orphans_removed": await sweep_orphans(session_manager.active),
+        }
 
     @router.post("/api/tasks/{task_id}/pull-request")
     async def open_task_pull_request(task_id: str):

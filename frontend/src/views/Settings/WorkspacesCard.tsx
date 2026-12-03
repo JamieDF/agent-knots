@@ -227,7 +227,7 @@ function Tag({ tone, children }: { tone?: 'ok'; children: React.ReactNode }) {
 }
 
 function deleteMessage(w: Workspace): string {
-  const base = `Delete workspace "${w.name}"? Tasks already assigned to it are not deleted.`
+  const base = `Delete workspace "${w.name}"? Tasks already assigned to it are not deleted. Their agent worktrees are removed, including uncommitted changes; their branches are kept.`
   return w.managed
     ? `${base} The folder at ${w.repository} is kept unless you tick the box below.`
     : base

@@ -9,6 +9,7 @@ the session layer would invert the dependency direction.
 import asyncio
 import hashlib
 import re
+import shutil
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1019,6 +1020,21 @@ def remove_merged_worktree(
         return out
     except (OSError, subprocess.SubprocessError) as e:
         return MergedCleanupResult(skipped_reason=f"git unavailable: {e}")
+
+
+def remove_worktree(repo: Path, path: Path) -> bool:
+    """Remove a linked worktree of repo, uncommitted changes and all.
+    The branch stays. Falls back to deleting the folder and pruning
+    when git won't. True if the folder is gone. Never raises."""
+    try:
+        main = main_repo_of(repo) or repo
+        _run_git(main, ["worktree", "remove", "--force", str(path)], timeout=_BRANCH_TIMEOUT)
+        if Path(path).exists():
+            shutil.rmtree(path, ignore_errors=True)
+            _run_git(main, ["worktree", "prune"], timeout=_BRANCH_TIMEOUT)
+        return not Path(path).exists()
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 async def remove_merged_worktree_async(
