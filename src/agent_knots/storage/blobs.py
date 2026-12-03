@@ -23,6 +23,7 @@ KEY_ROLES = "roles"
 KEY_WORKFLOWS = "workflows"
 KEY_POLICIES = "policies"
 KEY_MCP_SERVERS = "mcp_servers"
+KEY_PROMPTS = "prompts"
 
 
 def get_blob(key: str, *, path: Path | None = None) -> Any | None:

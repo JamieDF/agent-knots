@@ -61,6 +61,10 @@ class Project:
     # Which workflow (stages + agent roles) this workspace's tasks follow;
     # "" = the default workflow. Changing it never changes a task's status.
     workflow: str = ""
+    # Added to every agent's prompt in this workspace (prompts.py).
+    custom_instructions: str = ""
+    # Whether agents read the repo's AGENTS.md (or CLAUDE.md).
+    read_repo_instructions: bool = True
     archived: bool = False
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)

@@ -1050,6 +1050,7 @@ class TestWorkspaceAPI:
             "finish_action": "", "finish_when": "",
             "runtime": "", "provider": "", "tags": [], "auto_assign": False, "max_concurrent": 2,
             "workflow": "", "default_branch": "main", "archived": False,
+            "custom_instructions": "", "read_repo_instructions": True,
             "created_at": resp.json()["created_at"],
         }
 
