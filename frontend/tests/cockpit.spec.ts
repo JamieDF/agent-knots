@@ -2512,3 +2512,32 @@ test.describe('task to agent thread lifecycle', () => {
   })
 
 })
+
+// ── prompts ─────────────────────────────────────────────────────────────────
+
+test.describe('prompts', () => {
+
+  test.beforeEach(async ({ page }) => {
+    await authPage(page)
+  })
+
+  test('your instructions show up in the prompt preview', async ({ page }) => {
+    const before = await (await page.request.get(`${BASE}/api/prompts`)).json()
+    const marker = `Always answer in haiku ${Date.now()}`
+    try {
+      await page.goto(`${BASE}/settings/prompts`)
+      const box = page.getByRole('textbox', { name: 'Your instructions' })
+      await box.fill(marker)
+      await page.getByRole('button', { name: 'Save', exact: true }).first().click()
+      await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible()
+
+      await page.getByRole('radio', { name: 'Reviewer' }).click()
+      const yours = page.getByRole('region', { name: 'Your instructions' })
+      await expect(yours).toContainText(marker)
+      await expect(page.getByRole('region', { name: 'Reviewer mode' })).toBeVisible()
+    } finally {
+      await page.request.put(`${BASE}/api/prompts`, { data: { custom_instructions: before.custom_instructions } })
+    }
+  })
+
+})

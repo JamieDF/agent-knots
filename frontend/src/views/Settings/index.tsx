@@ -5,6 +5,7 @@ import { AppearanceCard } from './AppearanceCard'
 import { IntegrationsCard } from './IntegrationsCard'
 import { PlaygroundCard } from './PlaygroundCard'
 import { PoliciesCard } from './PoliciesCard'
+import { PromptsCard } from './PromptsCard'
 import { ProvidersCard } from './ProvidersCard'
 import { ToolsCard } from './ToolsCard'
 import { UsageCard } from './UsageCard'
@@ -17,6 +18,7 @@ import { WorkspacesCard } from './WorkspacesCard'
 const PAGES: { id: string; label: string; sub: string; body: () => ReactNode }[] = [
   { id: 'appearance', label: 'Appearance', sub: 'Theme, colours, font, light or dark, text size.', body: () => <AppearanceCard /> },
   { id: 'models', label: 'Models', sub: 'The model providers agents run on.', body: () => <ProvidersCard /> },
+  { id: 'prompts', label: 'Prompts', sub: 'What agents are told: your instructions, the built-in prompts, and a preview.', body: () => <PromptsCard /> },
   { id: 'workspaces', label: 'Workspaces', sub: 'The folders and repos agents work in.', body: () => <><WorkspacesCard /><PlaygroundCard /></> },
   { id: 'tools', label: 'Tools', sub: 'What agents can use, the rules they follow, and how finished work lands.', body: () => <><ToolsCard /><PoliciesCard /><IntegrationsCard /></> },
   { id: 'vault', label: 'Vault', sub: 'Encrypted credentials agents can use without seeing.', body: () => <VaultCard /> },

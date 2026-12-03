@@ -313,6 +313,10 @@ export interface Workspace {
   auto_assign: boolean; max_concurrent: number; archived: boolean
   created_at: number
   default_branch?: string
+  /** Added to every agent's prompt in this workspace. */
+  custom_instructions?: string
+  /** Whether agents read the repo's AGENTS.md (or CLAUDE.md). */
+  read_repo_instructions?: boolean
 }
 
 export async function fetchWorkspaces(includeArchived = false): Promise<{ workspaces: Workspace[] }> {
@@ -327,11 +331,11 @@ export async function fetchWorkspace(id: string): Promise<Workspace> {
  * their old behaviour; the dialog passes it explicitly, which is what
  * makes managed the default a *user* sees. With managed, `repository`
  * is the clone source and the real path comes back in the response. */
-export async function createWorkspace(data: { id?: string; name: string; description?: string; repository?: string; managed?: boolean; init_git?: boolean; finish_action?: string; finish_when?: string; runtime?: string; provider?: string; tags?: string[]; auto_assign?: boolean; max_concurrent?: number }): Promise<{ status: string; id: string; repository: string; managed: boolean }> {
+export async function createWorkspace(data: { id?: string; name: string; description?: string; repository?: string; managed?: boolean; init_git?: boolean; finish_action?: string; finish_when?: string; runtime?: string; provider?: string; tags?: string[]; auto_assign?: boolean; max_concurrent?: number; custom_instructions?: string; read_repo_instructions?: boolean }): Promise<{ status: string; id: string; repository: string; managed: boolean }> {
   return apiFetch('/api/workspaces', jsonInit('POST', data))
 }
 
-export async function updateWorkspace(id: string, data: { name?: string; description?: string; repository?: string; finish_action?: string; finish_when?: string; runtime?: string; provider?: string; tags?: string[]; auto_assign?: boolean; max_concurrent?: number; archived?: boolean }) {
+export async function updateWorkspace(id: string, data: { name?: string; description?: string; repository?: string; finish_action?: string; finish_when?: string; runtime?: string; provider?: string; tags?: string[]; auto_assign?: boolean; max_concurrent?: number; archived?: boolean; custom_instructions?: string; read_repo_instructions?: boolean }) {
   return apiFetch<any>(`/api/workspaces/${id}`, jsonInit('PATCH', data))
 }
 
@@ -669,4 +673,39 @@ export interface ModelHealth {
  * The server caches the probe for 30s. */
 export async function fetchModelHealth(refresh = false): Promise<{ models: ModelHealth[] }> {
   return apiFetch(`/api/models/health${refresh ? '?refresh=true' : ''}`)
+}
+
+// ── prompts ──────────────────────────────────────────────────────────────────
+
+/** A built-in prompt (the lead's, or a mode's), with any edit applied. */
+export interface BuiltinPrompt {
+  key: string; label: string; description: string
+  default: string; text: string; edited: boolean
+}
+
+export interface PromptSettings { custom_instructions: string; builtins: BuiltinPrompt[] }
+
+/** One named part of an assembled system prompt. `source` says where it
+ * came from: built-in, edited, settings, workspace, a file name,
+ * session, generated, or example. */
+export interface PromptLayer { key: string; label: string; text: string; source: string }
+
+export type PromptKind = 'lead' | 'agent' | 'assistant' | 'reviewer' | 'security'
+
+export async function fetchPrompts(): Promise<PromptSettings> {
+  return apiFetch('/api/prompts')
+}
+
+/** overrides: key -> new text, or null to reset to the default. */
+export async function savePrompts(data: { custom_instructions?: string; overrides?: Record<string, string | null> }): Promise<PromptSettings> {
+  return apiFetch('/api/prompts', jsonInit('PUT', data))
+}
+
+export async function previewPrompt(kind: PromptKind, workspace = '', workflowRole = ''): Promise<{ layers: PromptLayer[] }> {
+  const q = new URLSearchParams({ kind, workspace, workflow_role: workflowRole })
+  return apiFetch(`/api/prompts/preview?${q}`)
+}
+
+export async function fetchAgentPrompt(id: string): Promise<{ layers: PromptLayer[] }> {
+  return apiFetch(`/api/agent/${encodeURIComponent(id)}/prompt`)
 }

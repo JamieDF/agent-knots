@@ -11,6 +11,7 @@ import Markdown from '../../components/Markdown'
 import { Badge, type Tone } from '../../components/primitives'
 import SetupWizard from '../../components/SetupWizard'
 import ConfirmDialog from '../../components/ConfirmDialog'
+import { AgentPromptDialog } from '../../components/PromptLayers'
 import { AgentMessage, EventRow } from '../AgentThread/EventRow'
 import { PlanCard } from './PlanCard'
 import { ProviderChip } from '../../components/ProviderChip'
@@ -54,6 +55,7 @@ export default function LeadChat() {
   const [openDelegates, setOpenDelegates] = useState<Set<number>>(new Set())
   const [collapsedThinks, setCollapsedThinks] = useState<Set<number>>(new Set())
   const [confirmReset, setConfirmReset] = useState(false)
+  const [promptOpen, setPromptOpen] = useState(false)
   const [wide, setWide] = useState(() => window.innerWidth >= RAIL_BREAKPOINT)
   const counterRef = useRef(0)
   const leadIdRef = useRef<string | null>(null)
@@ -225,6 +227,7 @@ export default function LeadChat() {
             {lead?.running && (
               <button onClick={() => lead && interruptAgent(lead.id)} style={ghostBtn}>Stop</button>
             )}
+            {lead && <button onClick={() => setPromptOpen(true)} style={linkBtn}>Prompt</button>}
             <HistoryMenu workspace={workspace} currentId={lead?.id} onNew={lead ? () => setConfirmReset(true) : undefined} />
           </div>
         </div>
@@ -328,6 +331,7 @@ export default function LeadChat() {
 
       {wide && <Rail lead={lead} agents={railAgents} waiting={waiting} providers={providers} />}
 
+      <AgentPromptDialog agentId={lead?.id ?? null} open={promptOpen} onClose={() => setPromptOpen(false)} />
       {confirmReset && (
         <ConfirmDialog
           open={confirmReset}
