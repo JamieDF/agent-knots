@@ -28,6 +28,11 @@
 - [x] Git worktree integration — every writer session gets its own worktree
   under `~/.agent-knots/worktrees`, on a readable branch stored on the task.
   The user's checkout never moves; agents on different tasks never share files
+- [x] Worktree cleanup after merge — once a task's work is merged (locally,
+  through a pull request `gh` reports merged, or by hand into the base),
+  its worktree goes, and its branch too unless Settings → Workspaces says
+  otherwise. Local merges tidy up at once; the rest on a 15-minute sweep
+  or "Clean up now". Worktrees with uncommitted changes are left alone
 - [x] Python rebuild — Replaced Go codebase with Python + Strands Agents SDK
 - [x] Vault — AES-256-GCM encrypted credential store with injection templates
 - [x] Sessions — Start/stop agents from GUI, TUI, CLI. Multi-turn chat with context
@@ -180,8 +185,6 @@
   done, branch up to date) and on-enter actions beyond starting a role
 - [ ] Lead context compaction — long lead conversations use Strands'
   sliding window today (old turns drop off); summarise them instead
-- [ ] Worktree cleanup after merge — worktrees stay until a task's work
-  is merged or its history entry deleted
 - [ ] Container runtime — Podman/Docker isolation with full filesystem +
   network sandboxing. Managed workspaces are the enabling step: agent-knots
   owns the directory, so mounting it into a container is a bind-mount of our

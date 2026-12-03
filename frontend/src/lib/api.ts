@@ -76,7 +76,7 @@ export interface SettingsResponse {
   workspaces: { root: string; resolved_root: string }
   // `gh_available` gates the pull-request option — offering it
   // without the CLI installed just fails at the point of use.
-  finish: { action: string; when: string; gh_available: boolean }
+  finish: { action: string; when: string; gh_available: boolean; merged_cleanup: string }
 }
 
 export interface WastebinEntry {
@@ -206,8 +206,16 @@ export async function saveAppearance(change: Partial<Appearance>): Promise<Appea
 export async function fetchSettings(): Promise<SettingsResponse> {
   return apiFetch('/api/settings')
 }
-export async function saveSettings(s: { default_model: string; api_key: string; base_url: string; default_mode: string; wastebin_retention_days?: number; workspaces_root?: string; finish_action?: string; finish_when?: string }) {
+export async function saveSettings(s: { default_model: string; api_key: string; base_url: string; default_mode: string; wastebin_retention_days?: number; workspaces_root?: string; finish_action?: string; finish_when?: string; merged_cleanup?: string }) {
   return apiFetch<any>('/api/settings', jsonInit('PUT', s))
+}
+export interface MergedCleanup {
+  task_id: string; branch: string; base: string; evidence: string
+  worktree_removed: string; branch_deleted: boolean; skipped_reason: string
+}
+/** Remove worktrees (and, per settings, branches) of tasks whose work is merged. */
+export async function cleanupMergedWorktrees(): Promise<{ cleaned: MergedCleanup[] }> {
+  return apiFetch('/api/tasks/cleanup-merged', jsonInit('POST', {}))
 }
 export async function createSession(body: { prompt: string; mode?: string; project_id?: string; task_id?: string }) {
   return apiFetch<any>('/api/sessions', jsonInit('POST', body))

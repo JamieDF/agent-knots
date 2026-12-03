@@ -23,7 +23,6 @@ from agent_knots.gitutil import (
     ahead_of_remote,
     branch_exists,
     commits_ahead,
-    delete_branch_force,
     merge_branch_async,
     push_branch_async,
     task_branch,
@@ -31,6 +30,8 @@ from agent_knots.gitutil import (
 from agent_knots.gitutil import (
     open_pull_request_async as open_pr_async,
 )
+from agent_knots.merged_cleanup import cleanup_after_merge
+from agent_knots.merged_cleanup import sweep as sweep_merged
 from agent_knots.project.models import resolve_finish
 from agent_knots.session.manager import SessionManager
 from agent_knots.storage import project_store, task_store
@@ -267,14 +268,18 @@ async def _merge_task_branch(task_id: str, session_manager: SessionManager) -> d
         status=task.status, entry=f"Merged {branch} into {base}.", caller="human",
     ))
     # Best-effort: the work is safely in `base`, so failing to tidy the
-    # branch isn't worth failing the request over.
-    delete_branch_force(repo, branch, base)
+    # worktree or branch isn't worth failing the request over.
+    try:
+        cleanup = await cleanup_after_merge(task, session_manager.active)
+    except Exception:
+        cleanup = None
 
     return {
         "status": "merged",
         "branch": branch,
         "into": base,
         "commits": result.commits,
+        "cleanup": cleanup,
         # A local merge leaves `base` ahead only locally — nothing pushes
         # it. Saying so is what stops "merged" being read as "in the
         # remote mainline". -1 means there is no remote to compare to.
@@ -639,6 +644,12 @@ def create_router(session_manager: SessionManager) -> APIRouter:
     async def merge_task(task_id: str):
         """Merge a finished task's branch into the workspace's base branch."""
         return await _merge_task_branch(task_id, session_manager)
+
+    @router.post("/api/tasks/cleanup-merged")
+    async def cleanup_merged():
+        """Remove worktrees (and, per settings, branches) of tasks whose
+        work has been merged. The server also does this on a timer."""
+        return {"cleaned": await sweep_merged(session_manager.active)}
 
     @router.post("/api/tasks/{task_id}/pull-request")
     async def open_task_pull_request(task_id: str):

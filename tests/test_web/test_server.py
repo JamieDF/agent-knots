@@ -3319,3 +3319,202 @@ class TestReviewShowsCommittedWork:
         # Still listed for review, now as committed.
         diffs = (await authed_client.get("/api/review/diffs", params={"task_id": task["id"]})).json()["diffs"]
         assert {d["file"]: d["committed"] for d in diffs} == {"a.txt": True, "b.txt": True}
+
+
+class TestMergedWorktreeCleanup:
+    """A task's worktree, and by default its branch, go once its work is
+    merged: right away for a local merge, on the sweep for a pull request
+    or a merge done by hand."""
+
+    async def _task_in_worktree(self, authed_client, tmp_path, ws_id, title="Tidy me"):
+        """A workspace whose task's work is committed on its branch, in a
+        linked worktree like an agent session leaves it."""
+        from agent_knots.gitutil import session_branch_name
+
+        repo = tmp_path / ws_id
+        repo.mkdir()
+        for args in (
+            ["init", "-q", "-b", "main"],
+            ["config", "user.email", "t@example.com"],
+            ["config", "user.name", "T"],
+        ):
+            subprocess.run(["git", *args], cwd=repo, check=True)
+        (repo / "base.txt").write_text("base\n")
+        subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+        subprocess.run(["git", "commit", "-qm", "init"], cwd=repo, check=True)
+
+        await authed_client.post("/api/workspaces", json={
+            "id": ws_id, "name": ws_id, "repository": str(repo),
+        })
+        task = (await authed_client.post(
+            "/api/tasks", json={"title": title, "project": ws_id},
+        )).json()
+
+        branch = session_branch_name(task["id"], title, "")
+        wt = tmp_path / "worktrees" / ws_id
+        subprocess.run(
+            ["git", "worktree", "add", "-q", str(wt), "-b", branch, "main"], cwd=repo, check=True,
+        )
+        (wt / "work.txt").write_text("the agent's work\n")
+        subprocess.run(["git", "add", "-A"], cwd=wt, check=True)
+        subprocess.run(["git", "commit", "-qm", "work"], cwd=wt, check=True)
+        return task, repo, wt, branch
+
+    def _set_task(self, task_id, **fields):
+        from agent_knots.storage import task_store
+
+        store = task_store()
+        t = store.get(task_id)
+        for k, v in fields.items():
+            setattr(t, k, v)
+        store.update(t)
+
+    @pytest.mark.asyncio
+    async def test_local_merge_removes_the_worktree_and_branch(self, authed_client, tmp_path):
+        from agent_knots.gitutil import branch_exists
+
+        task, repo, wt, branch = await self._task_in_worktree(authed_client, tmp_path, "tidy1")
+        resp = await authed_client.post(f"/api/tasks/{task['id']}/merge")
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["cleanup"]["worktree_removed"]
+
+        assert not wt.exists()
+        assert not branch_exists(repo, branch)
+        assert (repo / "work.txt").exists()
+        detail = (await authed_client.get(f"/api/tasks/{task['id']}")).json()
+        assert any("Removed worktree" in p["entry"] for p in detail["progress"])
+
+    @pytest.mark.asyncio
+    async def test_worktree_only_setting_keeps_the_branch(self, authed_client, tmp_path):
+        from agent_knots.gitutil import branch_exists
+
+        resp = await authed_client.put("/api/settings", json={"merged_cleanup": "worktree"})
+        assert resp.status_code == 200
+        task, repo, wt, branch = await self._task_in_worktree(authed_client, tmp_path, "tidy2")
+        await authed_client.post(f"/api/tasks/{task['id']}/merge")
+
+        assert not wt.exists()
+        assert branch_exists(repo, branch)
+
+    @pytest.mark.asyncio
+    async def test_keep_setting_leaves_everything(self, authed_client, tmp_path):
+        await authed_client.put("/api/settings", json={"merged_cleanup": "keep"})
+        task, repo, wt, branch = await self._task_in_worktree(authed_client, tmp_path, "tidy3")
+        await authed_client.post(f"/api/tasks/{task['id']}/merge")
+        assert wt.exists()
+
+    @pytest.mark.asyncio
+    async def test_unknown_setting_is_refused(self, authed_client):
+        resp = await authed_client.put("/api/settings", json={"merged_cleanup": "nuke"})
+        assert resp.status_code == 400
+        got = (await authed_client.get("/api/settings")).json()
+        assert got["finish"]["merged_cleanup"] == "worktree_and_branch"
+
+    @pytest.mark.asyncio
+    async def test_sweep_cleans_up_after_a_merged_pull_request(
+        self, authed_client, tmp_path, monkeypatch,
+    ):
+        from agent_knots import merged_cleanup
+        from agent_knots.gitutil import branch_exists
+
+        task, repo, wt, branch = await self._task_in_worktree(authed_client, tmp_path, "tidy4")
+        url = "https://github.com/o/r/pull/1"
+        self._set_task(task["id"], pull_request_url=url)
+
+        states = {url: "OPEN"}
+        monkeypatch.setattr(merged_cleanup, "pull_request_state", lambda _repo, u: states[u])
+
+        resp = await authed_client.post("/api/tasks/cleanup-merged")
+        assert resp.json()["cleaned"] == []
+        assert wt.exists()
+
+        states[url] = "MERGED"
+        cleaned = (await authed_client.post("/api/tasks/cleanup-merged")).json()["cleaned"]
+        assert [c["task_id"] for c in cleaned] == [task["id"]]
+        assert cleaned[0]["evidence"] == "pull_request"
+        assert not wt.exists()
+        assert not branch_exists(repo, branch)
+        detail = (await authed_client.get(f"/api/tasks/{task['id']}")).json()
+        assert detail["merged_into"] == "main"
+
+        # Nothing left to do, so a second sweep doesn't ask gh again.
+        states.clear()
+        assert (await authed_client.post("/api/tasks/cleanup-merged")).json()["cleaned"] == []
+
+    @pytest.mark.asyncio
+    async def test_sweep_stops_asking_gh_after_a_failure(
+        self, authed_client, tmp_path, monkeypatch,
+    ):
+        """A stalled or missing gh costs one lookup per sweep, not one
+        per task; the next sweep tries again."""
+        from agent_knots import merged_cleanup
+
+        task_a, _, wt_a, _ = await self._task_in_worktree(authed_client, tmp_path, "tidy6a")
+        task_b, _, wt_b, _ = await self._task_in_worktree(authed_client, tmp_path, "tidy6b")
+        self._set_task(task_a["id"], pull_request_url="https://github.com/o/r/pull/6")
+        self._set_task(task_b["id"], pull_request_url="https://github.com/o/r/pull/7")
+
+        calls: list[str] = []
+
+        def failing(_repo, url):
+            calls.append(url)
+            return ""
+
+        monkeypatch.setattr(merged_cleanup, "pull_request_state", failing)
+        assert (await authed_client.post("/api/tasks/cleanup-merged")).json()["cleaned"] == []
+        assert len(calls) == 1
+        assert wt_a.exists() and wt_b.exists()
+
+        monkeypatch.setattr(merged_cleanup, "pull_request_state", lambda _repo, _u: "MERGED")
+        cleaned = (await authed_client.post("/api/tasks/cleanup-merged")).json()["cleaned"]
+        assert {c["task_id"] for c in cleaned} == {task_a["id"], task_b["id"]}
+
+    @pytest.mark.asyncio
+    async def test_sweep_cleans_up_a_done_task_merged_by_hand(self, authed_client, tmp_path):
+        task, repo, wt, branch = await self._task_in_worktree(authed_client, tmp_path, "tidy5")
+        subprocess.run(
+            ["git", "merge", "-q", "--no-ff", "-m", "by hand", branch], cwd=repo, check=True,
+        )
+
+        # Not done yet: a branch that's merged but whose task is still
+        # open might get more work, so it stays.
+        assert (await authed_client.post("/api/tasks/cleanup-merged")).json()["cleaned"] == []
+        assert wt.exists()
+
+        from agent_knots.task.models import TaskStatus
+        self._set_task(task["id"], status=TaskStatus.DONE)
+        cleaned = (await authed_client.post("/api/tasks/cleanup-merged")).json()["cleaned"]
+        assert cleaned and cleaned[0]["evidence"] == "by_hand"
+        assert not wt.exists()
+
+    @pytest.mark.asyncio
+    async def test_sweep_leaves_unmerged_work_alone(self, authed_client, tmp_path):
+        task, repo, wt, branch = await self._task_in_worktree(authed_client, tmp_path, "tidy6")
+        from agent_knots.task.models import TaskStatus
+        self._set_task(task["id"], status=TaskStatus.DONE)
+        assert (await authed_client.post("/api/tasks/cleanup-merged")).json()["cleaned"] == []
+        assert wt.exists()
+
+    @pytest.mark.asyncio
+    async def test_sweep_skips_a_branch_a_session_is_on(
+        self, authed_client, session_manager, tmp_path,
+    ):
+        from agent_knots.session.manager import Session
+
+        task, repo, wt, branch = await self._task_in_worktree(authed_client, tmp_path, "tidy7")
+        self._set_task(task["id"], merged_into="main")
+        session_manager._sessions["busy"] = Session(id="busy", branch=branch)
+        try:
+            assert (await authed_client.post("/api/tasks/cleanup-merged")).json()["cleaned"] == []
+            assert wt.exists()
+        finally:
+            session_manager._sessions.pop("busy", None)
+
+    @pytest.mark.asyncio
+    async def test_sweep_reports_a_worktree_with_uncommitted_changes(self, authed_client, tmp_path):
+        task, repo, wt, branch = await self._task_in_worktree(authed_client, tmp_path, "tidy8")
+        self._set_task(task["id"], merged_into="main")
+        (wt / "unsaved.txt").write_text("not merged\n")
+        cleaned = (await authed_client.post("/api/tasks/cleanup-merged")).json()["cleaned"]
+        assert "uncommitted" in cleaned[0]["skipped_reason"]
+        assert (wt / "unsaved.txt").exists()

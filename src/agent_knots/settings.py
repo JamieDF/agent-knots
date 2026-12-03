@@ -52,6 +52,9 @@ class IntegrationsSettings:
 # independent: *what* lands the work, and *whether* you press a button.
 FINISH_ACTIONS = ("merge", "pull_request", "none")
 FINISH_WHEN = ("manual", "on_approve")
+# What happens to a task's worktree and branch once its work is merged
+# (locally, or through a pull request that gh reports merged).
+MERGED_CLEANUP = ("worktree_and_branch", "worktree", "keep")
 
 
 @dataclass
@@ -124,6 +127,8 @@ class Settings:
     agent_provider: str = ""
     # When the provider an agent is about to start on is offline.
     offline_policy: str = "try"
+    # See MERGED_CLEANUP.
+    merged_cleanup: str = "worktree_and_branch"
 
 
 # "try": start it anyway (requests fail until it's back). "fallback":
@@ -182,6 +187,10 @@ def load() -> Settings:
         lead_provider=str(data.get("lead_provider") or ""),
         agent_provider=str(data.get("agent_provider") or ""),
         offline_policy=data.get("offline_policy") if data.get("offline_policy") in OFFLINE_POLICIES else "try",
+        merged_cleanup=(
+            data.get("merged_cleanup") if data.get("merged_cleanup") in MERGED_CLEANUP
+            else "worktree_and_branch"
+        ),
     )
 
 
@@ -201,6 +210,7 @@ def save(settings: Settings) -> None:
         "lead_provider": settings.lead_provider,
         "agent_provider": settings.agent_provider,
         "offline_policy": settings.offline_policy,
+        "merged_cleanup": settings.merged_cleanup,
     }
     set_blob(KEY_SETTINGS, data)
 

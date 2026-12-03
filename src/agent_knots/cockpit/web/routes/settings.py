@@ -106,6 +106,7 @@ def create_router() -> APIRouter:
                 # So the UI can disable "open pull request" rather than
                 # offer something that always fails at the point of use.
                 "gh_available": gh_available(),
+                "merged_cleanup": s.merged_cleanup,
             },
             "workspaces": {
                 # The configured override ("" when unset) alongside the
@@ -176,6 +177,13 @@ def create_router() -> APIRouter:
                     detail=f"finish_when must be one of {', '.join(settings.FINISH_WHEN)}",
                 )
             s.finish_when = body.finish_when
+        if body.merged_cleanup is not None:
+            if body.merged_cleanup not in settings.MERGED_CLEANUP:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"merged_cleanup must be one of {', '.join(settings.MERGED_CLEANUP)}",
+                )
+            s.merged_cleanup = body.merged_cleanup
 
         settings.save(s)
         return {"status": "ok", "configured": provider_module.resolve_provider().is_configured}

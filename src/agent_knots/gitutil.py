@@ -169,6 +169,9 @@ def _github_url_from_remote(remote_url: str) -> str | None:
 # size of one branch rather than the entire repo.
 _CLONE_TIMEOUT = 600
 _PUSH_TIMEOUT = 120
+# A read-only `gh pr view` should answer in seconds; on a stalled
+# network, give up well before a push would.
+_PR_STATE_TIMEOUT = 20
 
 _REMOTE_URL_PREFIXES = ("https://", "http://", "ssh://", "git://", "git@")
 
@@ -949,3 +952,94 @@ def discard_branch(repo: Path, name: str) -> bool:
 
 async def discard_branch_async(repo: Path, name: str) -> bool:
     return await asyncio.to_thread(discard_branch, repo, name)
+
+
+# ── cleanup after merge ──────────────────────────────────────────────────────
+
+
+@dataclass
+class MergedCleanupResult:
+    """What remove_merged_worktree did. `worktree` is the folder it
+    removed ("" if none), `branch_deleted` whether the branch went too,
+    and `skipped_reason` why it left something in place."""
+    worktree: str = ""
+    branch_deleted: bool = False
+    skipped_reason: str = ""
+
+
+def is_ancestor(repo: Path, commit: str, of: str) -> bool:
+    """True when every commit on `commit` is already in `of`. False when
+    either ref is missing or git can't say, never a guess of yes."""
+    try:
+        return _run_git(repo, ["merge-base", "--is-ancestor", commit, of]).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def remove_merged_worktree(
+    repo: Path, branch: str, *, delete_branch: bool,
+) -> MergedCleanupResult:
+    """Tidy up after `branch` has been merged: remove the linked worktree
+    it's checked out in and, if asked, the branch itself.
+
+    Callers decide the branch is merged (a local merge, a merged pull
+    request); this only refuses what would lose something or touch the
+    user's own checkout:
+      - the branch is checked out in the main checkout (that's theirs),
+      - the worktree has uncommitted changes (they aren't in the merge).
+
+    The branch is deleted with -D, because a squash- or rebase-merged
+    pull request leaves commits git can't recognise as merged. Never
+    raises.
+    """
+    try:
+        main = main_repo_of(repo) or repo
+        _run_git(main, ["worktree", "prune"], timeout=_BRANCH_TIMEOUT)
+        out = MergedCleanupResult()
+        where = worktree_for_branch(main, branch)
+        if where is not None:
+            if not is_linked_worktree(where):
+                return MergedCleanupResult(
+                    skipped_reason=f"{branch} is checked out in the main checkout",
+                )
+            if is_dirty(where):
+                return MergedCleanupResult(
+                    skipped_reason=f"{where} has uncommitted changes",
+                )
+            removed = _run_git(main, ["worktree", "remove", str(where)], timeout=_BRANCH_TIMEOUT)
+            if removed.returncode != 0:
+                return MergedCleanupResult(
+                    skipped_reason=removed.stderr.strip() or "git worktree remove failed",
+                )
+            out.worktree = str(where)
+        if delete_branch and branch_exists(main, branch):
+            out.branch_deleted = _run_git(
+                main, ["branch", "-D", branch], timeout=_BRANCH_TIMEOUT,
+            ).returncode == 0
+        return out
+    except (OSError, subprocess.SubprocessError) as e:
+        return MergedCleanupResult(skipped_reason=f"git unavailable: {e}")
+
+
+async def remove_merged_worktree_async(
+    repo: Path, branch: str, *, delete_branch: bool,
+) -> MergedCleanupResult:
+    return await asyncio.to_thread(
+        remove_merged_worktree, repo, branch, delete_branch=delete_branch,
+    )
+
+
+def pull_request_state(repo: Path, url: str) -> str:
+    """"MERGED", "OPEN" or "CLOSED" for a pull request, via the `gh`
+    CLI. "" when gh is missing, logged out or can't say: the caller then
+    leaves things as they are."""
+    try:
+        result = subprocess.run(
+            ["gh", "pr", "view", url, "--json", "state", "--jq", ".state"],
+            cwd=str(repo), capture_output=True, text=True, timeout=_PR_STATE_TIMEOUT,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if result.returncode != 0:
+        return ""
+    return result.stdout.strip().upper()
