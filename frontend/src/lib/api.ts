@@ -709,3 +709,34 @@ export async function previewPrompt(kind: PromptKind, workspace = '', workflowRo
 export async function fetchAgentPrompt(id: string): Promise<{ layers: PromptLayer[] }> {
   return apiFetch(`/api/agent/${encodeURIComponent(id)}/prompt`)
 }
+
+/** One saved state of a prompt. how: edit, reset, restore, or
+ * "saved:<name>" when a named save was put to use. */
+export interface PromptVersion { id: string; text: string; saved_at: number; how: string }
+
+/** A prompt's text kept under a name, to switch back to later. */
+export interface SavedPrompt { id: string; key: string; label: string; name: string; text: string; saved_at: number }
+
+export async function fetchPromptHistory(key: string): Promise<{ versions: PromptVersion[] }> {
+  return apiFetch(`/api/prompts/history?key=${encodeURIComponent(key)}`)
+}
+
+export async function restorePromptVersion(key: string, versionId: string): Promise<PromptSettings> {
+  return apiFetch('/api/prompts/restore', jsonInit('POST', { key, version_id: versionId }))
+}
+
+export async function fetchSavedPrompts(): Promise<{ saved: SavedPrompt[] }> {
+  return apiFetch('/api/prompts/saved')
+}
+
+export async function savePromptAs(key: string, name: string, text?: string): Promise<SavedPrompt> {
+  return apiFetch('/api/prompts/saved', jsonInit('POST', { key, name, text }))
+}
+
+export async function deleteSavedPrompt(id: string): Promise<void> {
+  await apiFetch(`/api/prompts/saved/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+export async function applySavedPrompt(id: string): Promise<PromptSettings> {
+  return apiFetch(`/api/prompts/saved/${encodeURIComponent(id)}/use`, jsonInit('POST'))
+}

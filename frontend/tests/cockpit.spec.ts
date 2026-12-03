@@ -2540,4 +2540,40 @@ test.describe('prompts', () => {
     }
   })
 
+  test('save a prompt under a name, change it, and switch back', async ({ page }) => {
+    const before = await (await page.request.get(`${BASE}/api/prompts`)).json()
+    const name = `Haiku ${Date.now()}`
+    let savedId = ''
+    try {
+      await page.goto(`${BASE}/settings/prompts`)
+      const box = page.getByRole('textbox', { name: 'Your instructions' })
+      await box.fill('Answer in haiku.')
+      await page.getByRole('button', { name: 'Save', exact: true }).first().click()
+      await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible()
+
+      await page.getByRole('button', { name: 'Save your instructions as' }).click()
+      await page.getByRole('textbox', { name: 'Save name' }).fill(name)
+      await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click()
+      await expect(page.getByRole('button', { name: `Use ${name}` })).toBeVisible()
+
+      await box.fill('Answer in prose.')
+      await page.getByRole('button', { name: 'Save', exact: true }).first().click()
+      await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible()
+
+      await page.getByRole('button', { name: `Use ${name}` }).click()
+      await expect(box).toHaveValue('Answer in haiku.')
+
+      await page.getByRole('button', { name: 'History of your instructions' }).click()
+      await expect(page.getByRole('dialog')).toContainText(`used “${name}”`)
+      await page.getByRole('dialog').getByRole('button', { name: 'Restore' }).first().click()
+      await expect(box).toHaveValue('Answer in prose.')
+
+      const saved = await (await page.request.get(`${BASE}/api/prompts/saved`)).json()
+      savedId = saved.saved.find((x: { name: string }) => x.name === name)?.id ?? ''
+    } finally {
+      if (savedId) await page.request.delete(`${BASE}/api/prompts/saved/${savedId}`)
+      await page.request.put(`${BASE}/api/prompts`, { data: { custom_instructions: before.custom_instructions } })
+    }
+  })
+
 })

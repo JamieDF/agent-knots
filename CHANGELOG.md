@@ -18,6 +18,14 @@ All notable changes to agent-knots are documented here.
   shows a running agent's, part by part. Running agents, leads included,
   pick up changes on their next turn. API: `GET`/`PUT /api/prompts`,
   `GET /api/prompts/preview`, `GET /api/agent/{id}/prompt`.
+- **A prompt catalogue.** Every save of a prompt on Settings → Prompts
+  (your instructions and each built-in) is kept as a version: History
+  lists the latest 50 and Restore puts one back. "Save as…" keeps a
+  prompt's text under a name; the Saved prompts card lists them by prompt,
+  and Use switches to one (recorded in its history too). API:
+  `GET /api/prompts/history`, `POST /api/prompts/restore`,
+  `GET`/`POST /api/prompts/saved`, `DELETE /api/prompts/saved/{id}`,
+  `POST /api/prompts/saved/{id}/use`.
 - **Settings → Appearance: pick a theme, colours, font and light/dark.**
   Four themes (Atelier, Console, Workshop, Editorial) set shape and type:
   corners, border weight, shadows, heading font. Four palettes (Violet,

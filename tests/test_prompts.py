@@ -315,3 +315,96 @@ class TestAPI:
         await client.patch("/api/workspaces/w1", json={"read_repo_instructions": True, "custom_instructions": ""})
         ws = (await client.get("/api/workspaces/w1")).json()
         assert ws["custom_instructions"] == "" and ws["read_repo_instructions"] is True
+
+
+# ── catalogue ────────────────────────────────────────────────────────────
+
+
+class TestLibrary:
+    def test_every_change_is_a_version_newest_first(self):
+        from agent_knots import prompt_library as lib
+
+        config = load_config()
+        assert lib.apply_text(config, "reviewer", "v1")
+        assert not lib.apply_text(config, "reviewer", "v1")  # no change, no version
+        assert lib.apply_text(config, "reviewer", "v2")
+        assert lib.apply_text(config, "reviewer", None)
+        save_config(config)
+        got = lib.versions("reviewer")
+        assert [v.text for v in got] == [BUILTINS["reviewer"].default, "v2", "v1"]
+        assert [v.how for v in got] == ["reset", "edit", "edit"]
+
+    def test_restore_brings_back_an_old_version(self):
+        from agent_knots import prompt_library as lib
+
+        config = load_config()
+        lib.apply_text(config, "custom_instructions", "first")
+        lib.apply_text(config, "custom_instructions", "second")
+        save_config(config)
+        first = lib.versions("custom_instructions")[-1]
+        assert lib.restore("custom_instructions", first.id).custom_instructions == "first"
+        assert load_config().custom_instructions == "first"
+        assert lib.versions("custom_instructions")[0].how == "restore"
+
+    def test_history_is_capped(self):
+        from agent_knots import prompt_library as lib
+
+        config = load_config()
+        for i in range(lib.MAX_VERSIONS + 5):
+            lib.apply_text(config, "agent", f"t{i}")
+        got = lib.versions("agent")
+        assert len(got) == lib.MAX_VERSIONS and got[0].text == f"t{lib.MAX_VERSIONS + 4}"
+
+    def test_named_saves(self):
+        from agent_knots import prompt_library as lib
+
+        config = load_config()
+        lib.apply_text(config, "reviewer", "Strict.")
+        save_config(config)
+        strict = lib.save_named("reviewer", "Strict")          # current text
+        lib.save_named("reviewer", "Gentle", "Be kind.")
+        again = lib.save_named("reviewer", " Strict ", "Very strict.")  # same name replaces
+        assert [s.name for s in lib.saved("reviewer")] == ["Strict", "Gentle"]
+        assert lib.saved("reviewer")[0].text == "Very strict." and again.id != strict.id
+
+        gentle = next(s for s in lib.saved() if s.name == "Gentle")
+        assert lib.use_saved(gentle.id).overrides["reviewer"] == "Be kind."
+        assert lib.versions("reviewer")[0].how == "saved:Gentle"
+
+        lib.delete_saved(gentle.id)
+        assert [s.name for s in lib.saved()] == ["Strict"]
+        with pytest.raises(ValueError):
+            lib.save_named("reviewer", "  ")
+        with pytest.raises(KeyError):
+            lib.save_named("nope", "x")
+
+
+class TestLibraryAPI:
+    @pytest.mark.asyncio
+    async def test_history_restore_and_saves(self, client):
+        await client.put("/api/prompts", json={"custom_instructions": "one"})
+        await client.put("/api/prompts", json={"custom_instructions": "two"})
+        versions = (await client.get("/api/prompts/history", params={"key": "custom_instructions"})).json()["versions"]
+        assert [v["text"] for v in versions] == ["two", "one"]
+
+        data = (await client.post("/api/prompts/restore", json={"key": "custom_instructions", "version_id": versions[1]["id"]})).json()
+        assert data["custom_instructions"] == "one"
+
+        item = (await client.post("/api/prompts/saved", json={"key": "lead", "name": "Terse lead", "text": "Be terse, {scope}."})).json()
+        assert item["label"] == "Lead" and item["name"] == "Terse lead"
+        listed = (await client.get("/api/prompts/saved")).json()["saved"]
+        assert [s["id"] for s in listed] == [item["id"]]
+
+        data = (await client.post(f"/api/prompts/saved/{item['id']}/use")).json()
+        lead = next(b for b in data["builtins"] if b["key"] == "lead")
+        assert lead["edited"] and lead["text"] == "Be terse, {scope}."
+
+        assert (await client.delete(f"/api/prompts/saved/{item['id']}")).status_code == 200
+        assert (await client.delete(f"/api/prompts/saved/{item['id']}")).status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_bad_requests(self, client):
+        assert (await client.get("/api/prompts/history", params={"key": "x"})).status_code == 400
+        assert (await client.post("/api/prompts/restore", json={"key": "agent", "version_id": "x"})).status_code == 404
+        assert (await client.post("/api/prompts/saved", json={"key": "agent", "name": ""})).status_code == 400
+        assert (await client.post("/api/prompts/saved/x/use")).status_code == 404

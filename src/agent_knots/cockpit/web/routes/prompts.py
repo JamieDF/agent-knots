@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
-from agent_knots import prompts
+from agent_knots import prompt_library, prompts
 from agent_knots.prompts import BUILTINS, LEAD_ROLE, MODES, PromptContext
 
 PREVIEW_KINDS = (LEAD_ROLE, *MODES)
@@ -17,6 +17,18 @@ EXAMPLE_TASK = (
     "(When an agent works on a task, its title, description, acceptance criteria, "
     "steps and recent progress go here.)"
 )
+
+
+class SaveNamedRequest(BaseModel):
+    key: str
+    name: str
+    # Omitted = the text in use now.
+    text: str | None = None
+
+
+class RestoreRequest(BaseModel):
+    key: str
+    version_id: str
 
 
 class SavePromptsRequest(BaseModel):
@@ -49,13 +61,75 @@ def create_router(session_manager: Any = None) -> APIRouter:
     @router.put("/api/prompts")
     async def save_prompts(body: SavePromptsRequest):
         config = prompts.load_config()
-        if body.custom_instructions is not None:
-            config.custom_instructions = body.custom_instructions
-        for key, text in (body.overrides or {}).items():
+        for key in body.overrides or {}:
             if key not in BUILTINS:
                 raise HTTPException(status_code=400, detail=f"Unknown prompt {key!r}")
-            prompts.set_override(config, key, text)
+        # Through the library, so every change lands in the prompt's history.
+        if body.custom_instructions is not None:
+            prompt_library.apply_text(config, prompt_library.CUSTOM_INSTRUCTIONS, body.custom_instructions)
+        for key, text in (body.overrides or {}).items():
+            prompt_library.apply_text(config, key, text)
         prompts.save_config(config)
+        return _config_to_response(config)
+
+    # ── catalogue: history and named saves ───────────────────────────────
+
+    def _key_or_400(key: str) -> str:
+        if key not in prompt_library.prompt_keys():
+            raise HTTPException(status_code=400, detail=f"Unknown prompt {key!r}")
+        return key
+
+    def _saved_to_response(s: prompt_library.SavedPrompt) -> dict[str, Any]:
+        return {"id": s.id, "key": s.key, "label": prompt_library.prompt_label(s.key),
+                "name": s.name, "text": s.text, "saved_at": s.saved_at}
+
+    @router.get("/api/prompts/history")
+    async def prompt_history(key: str = Query(...)):
+        """Every saved version of one prompt, newest first."""
+        _key_or_400(key)
+        return {"versions": [
+            {"id": v.id, "text": v.text, "saved_at": v.saved_at, "how": v.how}
+            for v in prompt_library.versions(key)
+        ]}
+
+    @router.post("/api/prompts/restore")
+    async def restore_version(body: RestoreRequest):
+        _key_or_400(body.key)
+        try:
+            config = prompt_library.restore(body.key, body.version_id)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail="Version not found") from exc
+        return _config_to_response(config)
+
+    @router.get("/api/prompts/saved")
+    async def list_saved(key: str = Query("")):
+        if key:
+            _key_or_400(key)
+        return {"saved": [_saved_to_response(s) for s in prompt_library.saved(key or None)]}
+
+    @router.post("/api/prompts/saved")
+    async def save_named(body: SaveNamedRequest):
+        _key_or_400(body.key)
+        try:
+            item = prompt_library.save_named(body.key, body.name, body.text)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return _saved_to_response(item)
+
+    @router.delete("/api/prompts/saved/{save_id}")
+    async def delete_saved(save_id: str):
+        try:
+            prompt_library.delete_saved(save_id)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail="Saved prompt not found") from exc
+        return {"status": "ok"}
+
+    @router.post("/api/prompts/saved/{save_id}/use")
+    async def use_saved(save_id: str):
+        try:
+            config = prompt_library.use_saved(save_id)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail="Saved prompt not found") from exc
         return _config_to_response(config)
 
     @router.get("/api/prompts/preview")
