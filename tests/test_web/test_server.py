@@ -3442,6 +3442,34 @@ class TestMergedWorktreeCleanup:
         assert (await authed_client.post("/api/tasks/cleanup-merged")).json()["cleaned"] == []
 
     @pytest.mark.asyncio
+    async def test_sweep_stops_asking_gh_after_a_failure(
+        self, authed_client, tmp_path, monkeypatch,
+    ):
+        """A stalled or missing gh costs one lookup per sweep, not one
+        per task; the next sweep tries again."""
+        from agent_knots import merged_cleanup
+
+        task_a, _, wt_a, _ = await self._task_in_worktree(authed_client, tmp_path, "tidy6a")
+        task_b, _, wt_b, _ = await self._task_in_worktree(authed_client, tmp_path, "tidy6b")
+        self._set_task(task_a["id"], pull_request_url="https://github.com/o/r/pull/6")
+        self._set_task(task_b["id"], pull_request_url="https://github.com/o/r/pull/7")
+
+        calls: list[str] = []
+
+        def failing(_repo, url):
+            calls.append(url)
+            return ""
+
+        monkeypatch.setattr(merged_cleanup, "pull_request_state", failing)
+        assert (await authed_client.post("/api/tasks/cleanup-merged")).json()["cleaned"] == []
+        assert len(calls) == 1
+        assert wt_a.exists() and wt_b.exists()
+
+        monkeypatch.setattr(merged_cleanup, "pull_request_state", lambda _repo, _u: "MERGED")
+        cleaned = (await authed_client.post("/api/tasks/cleanup-merged")).json()["cleaned"]
+        assert {c["task_id"] for c in cleaned} == {task_a["id"], task_b["id"]}
+
+    @pytest.mark.asyncio
     async def test_sweep_cleans_up_a_done_task_merged_by_hand(self, authed_client, tmp_path):
         task, repo, wt, branch = await self._task_in_worktree(authed_client, tmp_path, "tidy5")
         subprocess.run(

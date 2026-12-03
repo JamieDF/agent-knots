@@ -169,6 +169,9 @@ def _github_url_from_remote(remote_url: str) -> str | None:
 # size of one branch rather than the entire repo.
 _CLONE_TIMEOUT = 600
 _PUSH_TIMEOUT = 120
+# A read-only `gh pr view` should answer in seconds; on a stalled
+# network, give up well before a push would.
+_PR_STATE_TIMEOUT = 20
 
 _REMOTE_URL_PREFIXES = ("https://", "http://", "ssh://", "git://", "git@")
 
@@ -1033,7 +1036,7 @@ def pull_request_state(repo: Path, url: str) -> str:
     try:
         result = subprocess.run(
             ["gh", "pr", "view", url, "--json", "state", "--jq", ".state"],
-            cwd=str(repo), capture_output=True, text=True, timeout=_PUSH_TIMEOUT,
+            cwd=str(repo), capture_output=True, text=True, timeout=_PR_STATE_TIMEOUT,
         )
     except (OSError, subprocess.SubprocessError):
         return ""

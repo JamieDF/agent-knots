@@ -43,7 +43,10 @@ from agent_knots.task.models import ProgressEntry, Task, TaskStatus
 log = logging.getLogger(__name__)
 
 # How often sweep_loop looks for merged pull requests. Each look is one
-# `gh pr view` per task that still has a worktree, so this is gentle.
+# `gh pr view` per task that still has a worktree. A look that fails
+# (gh missing, logged out, network stalled) stops the rest of that
+# sweep's lookups, so a bad network costs one short timeout per sweep,
+# not one per task.
 SWEEP_INTERVAL_SECONDS = 15 * 60
 # The first sweep waits a little so it doesn't compete with startup.
 FIRST_SWEEP_DELAY_SECONDS = 30
@@ -76,15 +79,28 @@ def _merged_by_hand(repo: Path, branch: str, base: str) -> bool:
     return is_ancestor(repo, branch, remote_base)
 
 
-def _merge_evidence(task: Task, repo: Path, branch: str, base: str) -> str:
+class _GhStatus:
+    """Shared by one sweep: set once a `gh pr view` fails, after which
+    the sweep stops asking gh until next time."""
+
+    def __init__(self) -> None:
+        self.failed = False
+
+
+def _merge_evidence(
+    task: Task, repo: Path, branch: str, base: str, gh: _GhStatus | None = None,
+) -> str:
     """Why this task's branch counts as merged, or "" if it doesn't.
     Blocking (git, gh): call it off the event loop."""
     if task.merged_into and not task.merged_into.startswith("http"):
         return "merged"
     if task.pull_request_url:
-        if pull_request_state(repo, task.pull_request_url) == "MERGED":
-            return "pull_request"
-        return ""
+        if gh is not None and gh.failed:
+            return ""
+        state = pull_request_state(repo, task.pull_request_url)
+        if not state and gh is not None:
+            gh.failed = True
+        return "pull_request" if state == "MERGED" else ""
     if task.status == TaskStatus.DONE and branch_exists(repo, branch):
         if _merged_by_hand(repo, branch, base):
             return "by_hand"
@@ -109,7 +125,9 @@ def _describe(branch: str, worktree: str, branch_deleted: bool) -> str:
     return "Removed " + " and ".join(parts) + " now that the work is merged."
 
 
-def _cleanup_one(task: Task, mode: str, *, known_merged: bool = False) -> dict | None:
+def _cleanup_one(
+    task: Task, mode: str, *, known_merged: bool = False, gh: _GhStatus | None = None,
+) -> dict | None:
     """Blocking half of cleanup for one task. None when there's nothing
     to do; otherwise a dict saying what happened."""
     found = _repo_for(task)
@@ -121,7 +139,7 @@ def _cleanup_one(task: Task, mode: str, *, known_merged: bool = False) -> dict |
     if not _has_leftovers(repo, branch, delete_branch):
         return None
 
-    evidence = "merged" if known_merged else _merge_evidence(task, repo, branch, base)
+    evidence = "merged" if known_merged else _merge_evidence(task, repo, branch, base, gh)
     if not evidence:
         return None
 
@@ -178,6 +196,7 @@ async def sweep(sessions: Iterable[Any]) -> list[dict]:
     if mode == "keep":
         return []
     sessions = list(sessions)
+    gh = _GhStatus()
     outcomes: list[dict] = []
     for task in task_store().list():
         if task.status == TaskStatus.ABANDONED:
@@ -185,7 +204,7 @@ async def sweep(sessions: Iterable[Any]) -> list[dict]:
         if _branch_in_use(task_branch(task), sessions):
             continue
         try:
-            outcome = await asyncio.to_thread(_cleanup_one, task, mode)
+            outcome = await asyncio.to_thread(_cleanup_one, task, mode, gh=gh)
         except Exception:
             log.exception("merged-worktree cleanup failed for task %s", task.id)
             continue
