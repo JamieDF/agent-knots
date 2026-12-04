@@ -68,12 +68,16 @@ def create_app(
         # Tidies up worktrees of tasks whose pull requests have merged
         # since (merged_cleanup.py). Local merges clean up on the spot.
         sweeper = asyncio.create_task(sweep_loop(session_manager))
+        # Memory's curator: reads idle sessions on its schedule.
+        from agent_knots.memory.curator import curator_loop
+        curator = asyncio.create_task(curator_loop())
         try:
             yield
         finally:
-            sweeper.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await sweeper
+            for job in (sweeper, curator):
+                job.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await job
 
     app = FastAPI(title="agent-knots", lifespan=lifespan)
 

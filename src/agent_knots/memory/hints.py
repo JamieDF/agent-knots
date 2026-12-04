@@ -39,7 +39,9 @@ def _line(h: Hit) -> str:
     seen = f", seen in {m.evidence} sessions" if m.evidence > 1 else ""
     line = f"- [{m.id}] {m.hint} ({KIND_LABEL.get(m.kind, m.kind)}{seen})"
     if m.state == "conflict":
-        line += ("\n  ↳ may have changed recently: a newer memory disagrees. "
+        others = [c.new_id if c.old_id == m.id else c.old_id for c in _store().conflicts_for(m.id)]
+        see = f" (see [{others[0]}])" if others else ""
+        line += (f"\n  ↳ may have changed recently: another memory disagrees{see}. "
                  "Check before relying on it.")
     return line
 

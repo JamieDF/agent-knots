@@ -2622,10 +2622,21 @@ test.describe('memory', () => {
     }
   })
 
+  test('the review tabs open: unapproved, conflicts and activity', async ({ page }) => {
+    await page.goto(`${BASE}/memory?tab=unapproved`)
+    await expect(page.getByText('Memories you haven\'t approved yet.')).toBeVisible()
+    await page.getByRole('tab', { name: /Conflicts/ }).click()
+    await expect(page.getByText('A contradiction that isn\'t clearly an exception')).toBeVisible()
+    await page.getByRole('tab', { name: /Activity/ }).click()
+    await expect(page.getByText('Is memory helping? Last 30 days')).toBeVisible()
+  })
+
   test('settings → memory shows the model endpoints', async ({ page }) => {
     await page.goto(`${BASE}/settings/memory`)
     await expect(page.getByRole('textbox', { name: 'Embeddings URL' })).toBeVisible()
     await expect(page.getByRole('textbox', { name: 'Reranker URL' })).toBeVisible()
     await expect(page.getByRole('combobox', { name: 'Hints per prompt' })).toBeVisible()
+    await expect(page.getByRole('combobox', { name: 'Curator model' })).toBeVisible()
+    await expect(page.getByRole('combobox', { name: 'Curator approval' })).toBeVisible()
   })
 })

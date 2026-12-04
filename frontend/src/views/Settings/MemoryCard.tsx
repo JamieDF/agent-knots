@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Card, Toggle, inputStyle } from '../../components/primitives'
 import {
-  fetchMemorySettings, reembedMemories, saveMemorySettings, testMemoryEndpoint,
-  type MemoryEndpointIn, type MemorySettings,
+  fetchCuratorStatus, fetchMemorySettings, fetchSettings, reembedMemories, saveMemorySettings, testCuratorModel,
+  testMemoryEndpoint, type CuratorStatus, type MemoryEndpointIn, type MemorySettings, type ProviderInfo,
 } from '../../lib/api'
+import { timeAgo } from '../../lib/format'
 
 const title: React.CSSProperties = { fontWeight: 600, fontSize: 16, color: 'var(--ink)', fontFamily: 'var(--font-head)' }
 const hint: React.CSSProperties = { fontSize: 12.5, color: 'var(--mut)' }
@@ -88,13 +89,52 @@ function EndpointEditor({ job, s, onSaved }: { job: Job; s: MemorySettings; onSa
   )
 }
 
+/** The curator's chat model: a provider from Settings → Models. */
+function CuratorModel({ s, onSave }: { s: MemorySettings; onSave: (c: MemorySettings['curator']) => void }) {
+  const [providers, setProviders] = useState<ProviderInfo[]>([])
+  const [test, setTest] = useState<{ ok: boolean; ms: number; detail: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { fetchSettings().then(r => setProviders(r.providers)).catch(() => {}) }, [])
+  const def = providers.find(p => p.is_default)
+  const run = async () => {
+    setBusy(true); setTest(null)
+    try { setTest(await testCuratorModel(s.curator.provider)) } catch (e) { setTest({ ok: false, ms: 0, detail: e instanceof Error ? e.message : 'Test failed' }) }
+    setBusy(false)
+  }
+  return (
+    <div style={{ padding: '12px 0', borderTop: 'var(--bw) solid var(--line)' }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'baseline', marginBottom: 8 }}>
+        <b style={{ color: 'var(--ink)' }}>Curator</b>
+        <span style={hint}>Reads sessions for memories and judges duplicates and contradictions. A chat model from Settings → Models.</span>
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+        <select aria-label="Curator model" value={s.curator.provider} onChange={e => { setTest(null); onSave({ ...s.curator, provider: e.target.value }) }} style={{ ...select, maxWidth: '100%' }}>
+          <option value="">Main default model{def ? ` (${def.name}${def.model ? ` · ${def.model}` : ''})` : ''}</option>
+          {providers.filter(p => !p.is_default).map(p => <option key={p.name} value={p.name}>{p.name}{p.model ? ` · ${p.model}` : ''}</option>)}
+        </select>
+        <button className="btn-secondary btn-small" onClick={run} disabled={busy}>Test</button>
+        {busy && <span role="status" style={hint}>Testing…</span>}
+        {test && <span role="status" style={{ fontSize: 12.5, fontWeight: 600, color: test.ok ? 'var(--ok)' : 'var(--err)' }}>{test.ok ? `✓ ${test.ms.toLocaleString()} ms · ${test.detail}` : `✕ ${test.detail}`}</span>}
+      </div>
+    </div>
+  )
+}
+
+const APPROVAL_SOURCES: [keyof MemorySettings['approval'], string, string][] = [
+  ['curator', 'Curator', 'What it finds reading sessions.'],
+  ['remember', 'Agents’ remember', 'What agents save on purpose.'],
+  ['task_summary', 'Task-approve summary', 'The lesson written when you approve a task.'],
+]
+
 /** Settings → Memory: setup only. The memories themselves are on the
  * Memory page. */
 export function MemoryCard() {
   const [s, setS] = useState<MemorySettings | null>(null)
   const [error, setError] = useState('')
   const [reembed, setReembed] = useState('')
+  const [status, setStatus] = useState<CuratorStatus | null>(null)
   useEffect(() => { fetchMemorySettings().then(setS).catch(e => setError(e instanceof Error ? e.message : 'Could not load')) }, [])
+  useEffect(() => { fetchCuratorStatus().then(setStatus).catch(() => {}) }, [s?.curator.every_hours, s?.curator.enabled])
 
   if (!s) return <Card>{error || 'Loading…'}</Card>
   const save = async (change: Parameters<typeof saveMemorySettings>[0]) => {
@@ -120,6 +160,7 @@ export function MemoryCard() {
         <div style={{ ...hint, marginBottom: 4 }}>Each points at an endpoint you choose, such as your own model box.</div>
         <EndpointEditor key={`e-${s.embeddings.url}-${s.embeddings.api}`} job="embeddings" s={s} onSaved={setS} />
         <EndpointEditor key={`r-${s.reranker.url}-${s.reranker.api}`} job="reranker" s={s} onSaved={setS} />
+        <CuratorModel s={s} onSave={curator => save({ curator })} />
         <Setting name="Reranker text cap" help="Each candidate is cut to about this many tokens to fit the reranker's window.">
           <input aria-label="Reranker text cap" type="number" min={32} max={2000} value={s.rerank_cap_tokens}
             onChange={e => save({ rerank_cap_tokens: Number(e.target.value) || 240 })} style={{ ...inputStyle, width: 90, minHeight: 40 }} />
@@ -132,6 +173,31 @@ export function MemoryCard() {
           }}>Re-embed memories</button>
           <span role="status" style={hint}>{reembed || 'Fills in vectors after you change the embedding model, or for memories saved while it was down.'}</span>
         </div>
+      </Card>
+
+      <Card large>
+        <div style={title}>Curator</div>
+        <Setting name="Read sessions automatically"
+          help={status ? `${status.last_pass ? `Last pass ${timeAgo(status.last_pass)}. ` : ''}Reads sessions that have gone idle or ended. Older sessions wait for Read now on the Memory page.` : undefined}>
+          <select aria-label="Curator schedule" value={s.curator.every_hours} disabled={!s.curator.enabled}
+            onChange={e => save({ curator: { ...s.curator, every_hours: Number(e.target.value) } })} style={select}>
+            {[1, 2, 4, 8, 12, 24].map(h => <option key={h} value={h}>Every {h} hour{h === 1 ? '' : 's'}</option>)}
+          </select>
+          <Toggle checked={s.curator.enabled} onChange={v => save({ curator: { ...s.curator, enabled: v } })} label="Read sessions automatically" />
+        </Setting>
+      </Card>
+
+      <Card large>
+        <div style={title}>Approval</div>
+        <div style={{ ...hint, marginBottom: 4 }}>Whether new memories start being used straight away. Either way they show in Unapproved until you approve them.</div>
+        {APPROVAL_SOURCES.map(([key, name, help]) => (
+          <Setting key={key} name={name} help={help}>
+            <select aria-label={`${name} approval`} value={s.approval[key]} onChange={e => save({ approval: { ...s.approval, [key]: e.target.value as 'use' | 'hold' } })} style={select}>
+              <option value="use">Use straight away</option>
+              <option value="hold">Hold until I approve</option>
+            </select>
+          </Setting>
+        ))}
       </Card>
 
       <Card large>

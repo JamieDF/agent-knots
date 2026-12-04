@@ -144,7 +144,7 @@ def make_memory_tools(session_manager: Any, session_id: str, project_id: str | N
             saved = service.save(
                 _store(), hint=hint, summary=summary, points=key_points or [], kind=kind,
                 scope=sc, source=_source(summary or hint), saved_by="remember",
-                update_id=update_id.strip() or None,
+                update_id=update_id.strip() or None, judge=_judge(),
             )
         except LookupError:
             return f"No memory {update_id!r} to update."
@@ -156,3 +156,16 @@ def make_memory_tools(session_manager: Any, session_id: str, project_id: str | N
         return saved.message()
 
     return [search_memory, recall_memory, remember]
+
+
+def _judge() -> service.Judge | None:
+    """The curator's model judges remember's less clear cases too, when
+    the curator is on and a model is set up."""
+    from agent_knots.memory import curator, llm
+    from agent_knots.memory.settings import load
+
+    settings = load()
+    if not settings.curator.enabled:
+        return None
+    provider = llm.provider_for(settings.curator.provider)
+    return curator.make_judge(provider) if provider else None

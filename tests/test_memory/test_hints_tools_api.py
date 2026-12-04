@@ -2,18 +2,14 @@
 
 from __future__ import annotations
 
-import tempfile
-from pathlib import Path
-
 import pytest
-from httpx import ASGITransport, AsyncClient
 
 from agent_knots.memory import hints, service
 from agent_knots.memory import settings as msettings
 from agent_knots.memory.store import SourceIn
 from agent_knots.memory.tools import make_memory_tools
 from agent_knots.prompts import PromptContext, build_layers
-from agent_knots.storage import memory_store, reset_stores
+from agent_knots.storage import memory_store
 
 
 def _seed():
@@ -93,28 +89,6 @@ class TestTools:
 # ── sessions ─────────────────────────────────────────────────────────────
 
 
-@pytest.fixture
-def home(tmp_path, monkeypatch):
-    from agent_knots.session.runtime import set_runtime_type
-
-    monkeypatch.setenv("AGENT_KNOTS_HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("AGENT_KNOTS_API_KEY", "sk-fake")
-    monkeypatch.setenv("AGENT_KNOTS_MODEL", "fake/model")
-    monkeypatch.setenv("AGENT_KNOTS_BASE_URL", "http://fake-does-not-exist.invalid")
-    reset_stores()
-    set_runtime_type("inprocess")
-    yield tmp_path / "home"
-    reset_stores()
-
-
-@pytest.fixture
-def mgr():
-    from agent_knots.session.manager import SessionManager
-
-    with tempfile.TemporaryDirectory() as d:
-        yield SessionManager(Path(d))
-
-
 class TestSessions:
     @pytest.mark.asyncio
     async def test_tools_hints_and_message_note(self, home, mgr, with_embeddings):
@@ -144,19 +118,6 @@ class TestSessions:
 
 
 # ── API ──────────────────────────────────────────────────────────────────
-
-
-@pytest.fixture
-async def client(home, mgr):
-    from agent_knots.cockpit.web.auth import load_or_create_token
-    from agent_knots.cockpit.web.server import create_app
-    from agent_knots.config import cockpit_token_file
-
-    token = load_or_create_token(cockpit_token_file())
-    app = create_app(mgr)
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
-        c.cookies.set("agent-knots-session", token)
-        yield c
 
 
 class TestAPI:

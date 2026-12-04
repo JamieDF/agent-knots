@@ -101,6 +101,29 @@ class Memory:
 
 
 @dataclass
+class Conflict:
+    """An unclear contradiction waiting to settle. seen: the later sessions
+    the new way showed up in, as {"session_id", "day"}."""
+    id: int
+    old_id: str
+    new_id: str
+    opened_at: float
+    needed: int
+    seen: list[dict[str, str]] = field(default_factory=list)
+    state: str = "open"
+    outcome: str = ""
+    settled_at: float | None = None
+
+    def days_seen(self) -> int:
+        return len({s.get("day") for s in self.seen})
+
+    def to_dict(self) -> dict[str, Any]:
+        d = asdict(self)
+        d["days_seen"] = self.days_seen()
+        return d
+
+
+@dataclass
 class Version:
     id: int
     memory_id: str
@@ -528,5 +551,117 @@ class MemoryStore:
                 raise LookupError(memory_id)
             for table in ("memory_versions", "memory_sources", "memory_uses", "memory_fts"):
                 self._conn.execute(f"DELETE FROM {table} WHERE memory_id = ?", (memory_id,))
+            self._conn.execute("DELETE FROM memory_conflicts WHERE old_id = ? OR new_id = ?",
+                               (memory_id, memory_id))
             self._conn.commit()
             self._vectors = None
+
+    # ── for undo ─────────────────────────────────────────────────────────
+
+    def latest_version_id(self, memory_id: str) -> int | None:
+        r = self._conn.execute("SELECT MAX(id) FROM memory_versions WHERE memory_id = ?",
+                               (memory_id,)).fetchone()
+        return int(r[0]) if r and r[0] is not None else None
+
+    def remove_support(self, memory_id: str, session_id: str) -> None:
+        """Take back a repeat: drop that session's supporting source and
+        the evidence it added."""
+        with _write_lock:
+            cur = self._conn.execute(
+                "DELETE FROM memory_sources WHERE memory_id = ? AND session_id = ? AND kind = 'support'",
+                (memory_id, session_id),
+            )
+            if cur.rowcount:
+                self._conn.execute(
+                    "UPDATE memories SET evidence = MAX(1, evidence - 1) WHERE id = ?", (memory_id,))
+            self._conn.commit()
+
+    def restore_fields(self, memory_id: str, **fields: Any) -> Memory:
+        """Put back fields an undo recorded (state, scope, confidence,
+        superseded_by, reason...)."""
+        allowed = {"state", "scope", "confidence", "superseded_by", "superseded_at", "reason",
+                   "approved"}
+        return self._set(memory_id, **{k: v for k, v in fields.items() if k in allowed})
+
+    # ── conflicts ────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _conflict(r: Any) -> Conflict:
+        return Conflict(id=r["id"], old_id=r["old_id"], new_id=r["new_id"], opened_at=r["opened_at"],
+                        needed=r["needed"], seen=json.loads(r["seen"] or "[]"), state=r["state"],
+                        outcome=r["outcome"], settled_at=r["settled_at"])
+
+    def open_conflict(self, old_id: str, new_id: str, needed: int) -> Conflict:
+        with _write_lock:
+            cur = self._conn.execute(
+                "INSERT INTO memory_conflicts (old_id, new_id, opened_at, needed) VALUES (?,?,?,?)",
+                (old_id, new_id, time.time(), needed),
+            )
+            self._conn.commit()
+        c = self.conflict(int(cur.lastrowid or 0))
+        assert c is not None
+        return c
+
+    def conflict(self, conflict_id: int) -> Conflict | None:
+        r = self._conn.execute("SELECT * FROM memory_conflicts WHERE id = ?", (conflict_id,)).fetchone()
+        return self._conflict(r) if r else None
+
+    def conflicts(self, state: str = "open") -> list[Conflict]:
+        rows = self._conn.execute(
+            "SELECT * FROM memory_conflicts WHERE state = ? ORDER BY id DESC", (state,)).fetchall()
+        return [self._conflict(r) for r in rows]
+
+    def conflicts_for(self, memory_id: str) -> list[Conflict]:
+        rows = self._conn.execute(
+            "SELECT * FROM memory_conflicts WHERE state = 'open' AND (old_id = ? OR new_id = ?)",
+            (memory_id, memory_id)).fetchall()
+        return [self._conflict(r) for r in rows]
+
+    def update_conflict(self, conflict_id: int, **fields: Any) -> None:
+        if "seen" in fields:
+            fields["seen"] = json.dumps(fields["seen"])
+        cols = ", ".join(f"{k} = ?" for k in fields)
+        with _write_lock:
+            self._conn.execute(f"UPDATE memory_conflicts SET {cols} WHERE id = ?",
+                               [*fields.values(), conflict_id])
+            self._conn.commit()
+
+    def delete_conflict(self, conflict_id: int) -> None:
+        with _write_lock:
+            self._conn.execute("DELETE FROM memory_conflicts WHERE id = ?", (conflict_id,))
+            self._conn.commit()
+
+    # ── activity ─────────────────────────────────────────────────────────
+
+    def log_activity(self, kind: str, title: str, detail: str = "", items: list[dict] | None = None,
+                     undo: list[dict] | None = None) -> int:
+        with _write_lock:
+            cur = self._conn.execute(
+                "INSERT INTO memory_activity (ts, kind, title, detail, items, undo) VALUES (?,?,?,?,?,?)",
+                (time.time(), kind, title, detail, json.dumps(items or []), json.dumps(undo or [])),
+            )
+            self._conn.commit()
+        return int(cur.lastrowid or 0)
+
+    def activity(self, limit: int = 50) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            "SELECT * FROM memory_activity ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [{"id": r["id"], "ts": r["ts"], "kind": r["kind"], "title": r["title"],
+                 "detail": r["detail"], "items": json.loads(r["items"] or "[]"),
+                 "can_undo": bool(json.loads(r["undo"] or "[]")) and r["undone_at"] is None,
+                 "undone_at": r["undone_at"]} for r in rows]
+
+    def activity_undo(self, activity_id: int) -> list[dict] | None:
+        """The undo steps of one activity row, or None if it's gone or
+        already undone."""
+        r = self._conn.execute("SELECT undo, undone_at FROM memory_activity WHERE id = ?",
+                               (activity_id,)).fetchone()
+        if r is None or r["undone_at"] is not None:
+            return None
+        return json.loads(r["undo"] or "[]")
+
+    def mark_undone(self, activity_id: int) -> None:
+        with _write_lock:
+            self._conn.execute("UPDATE memory_activity SET undone_at = ? WHERE id = ?",
+                               (time.time(), activity_id))
+            self._conn.commit()

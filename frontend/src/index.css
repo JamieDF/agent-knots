@@ -496,3 +496,5 @@ code {
   .memory-row-stats { align-items: flex-start; }
 }
 @media (max-width: 1099px) { .memory-split { grid-template-columns: minmax(0, 1fr); } }
+.memory-activity { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+@media (max-width: 999px) { .memory-activity { grid-template-columns: minmax(0, 1fr); } .memory-activity > :last-child { order: -1; } }

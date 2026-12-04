@@ -24,6 +24,27 @@ All notable changes to agent-knots are documented here.
   Settings → Memory holds the switch, models and hint settings. API:
   `/api/memory`, `/api/memory/{id}`, `/api/memory/settings`,
   `/api/memory/test`, `/api/memory/reembed`, `/api/memory/stats`.
+- **Memory's curator reads sessions for you.** A background job (every 2
+  hours by default; Settings → Memory) reads what's new in idle and
+  ended sessions, the lead's included, and asks the curator model (the
+  main default model unless you pick another) what's worth remembering.
+  Keys and tokens are stripped first, and long tool output is left out.
+  Every new memory, from the curator or `remember`, is compared with its
+  closest matches: a repeat backs up the existing one, new detail makes
+  a new version, a different-per-workspace pair is narrowed to each
+  workspace, and a contradiction is an exception (the old one stands),
+  a clear change (the new one replaces it) or unclear (both kept, in
+  conflict, until the new way shows up in 2 more sessions on different
+  days, more for a well-established memory, or the old way shows up
+  first). Approving a task writes a short lesson about it. An approval
+  setting per source can hold new memories until you approve them. The
+  Memory page gains Unapproved (Approve, Merge with…, Discard, Approve
+  all), Conflicts (settle one by hand) and Activity (each pass, with
+  Undo, and the 30-day open rate), and "N sessions not yet read" with
+  Read now, which reads older sessions on request and can be stopped.
+  API: `/api/memory/curator` (`/run`, `/stop`, `/test`),
+  `/api/memory/conflicts`, `/api/memory/activity`, `/api/memory/approve-all`,
+  `/api/memory/{id}/merge`.
 - **Settings → Prompts: see and change what agents are told.** Every
   agent's system prompt is now built from named layers (`prompts.py`):
   the built-in text for the lead or the agent's mode, your own

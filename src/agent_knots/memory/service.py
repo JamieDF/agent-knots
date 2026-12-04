@@ -1,19 +1,37 @@
 """Saving memories: the one path every new memory goes through, whether an
-agent calls remember, you add one, or the curator finds one.
+agent calls remember, you add one, the curator finds one, or a task is
+approved.
 
-A new memory is compared with what's already stored first. A clear repeat
-(very similar text) never makes a duplicate: the existing memory gains
-this session as another source and a little confidence, and its text
-stays as it is. The curator goes further and lets its model judge the
-less clear cases (see curator.py).
+A new memory is compared with its closest existing memories first, and
+one of five things happens:
+
+- same thing again: no new memory; the existing one gains this session
+  as a source and a little confidence. A clear repeat (very similar
+  text) is decided without asking a model.
+- adds detail: the existing memory gets a new version; the old text stays
+  in its history.
+- contradicts: sorted into an exception (the old memory stands), a clear
+  change (the new one replaces it) or unclear (both kept, in conflict,
+  until evidence settles it; see conflicts.py).
+- different per workspace: both kept, each narrowed to its workspace.
+- new: saved as a new memory.
+
+Every case but a clear repeat needs a judge: a model that reads the new
+memory beside its closest matches (curator.make_judge). Without one,
+anything that isn't a clear repeat is saved as new.
+
+Each save returns the undo steps for what it changed, which the curator
+keeps in Activity.
 """
 
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
 
-from agent_knots.memory import models
+from agent_knots.memory import conflicts, models
 from agent_knots.memory.search import embedding_for
 from agent_knots.memory.settings import MemorySettings
 from agent_knots.memory.settings import load as load_settings
@@ -23,14 +41,57 @@ logger = logging.getLogger(__name__)
 
 # Cosine similarity at or above which two memories say the same thing.
 SAME = 0.92
+# Below this, an existing memory isn't close enough to show the judge.
+RELATED = 0.5
+# How many close memories the judge sees.
+JUDGE_CANDIDATES = 5
 # Starting confidence by who saved it.
 START_CONFIDENCE = {"you": 1.0, "remember": 0.7, "task_summary": 0.6, "curator": 0.5}
+
+CASES = ("same", "adds_detail", "contradicts", "per_workspace", "new")
+CONTRADICTIONS = ("exception", "clear_change", "unclear")
+
+
+@dataclass
+class Candidate:
+    """A memory about to be saved, as the judge sees it."""
+    hint: str
+    summary: str = ""
+    points: list[str] = field(default_factory=list)
+    kind: str = "fact"
+    scope: str = ""
+    # What the transcript says about it being a change: "clear" (you said
+    # "from now on"), "exception" ("just this once") or "" (no sign).
+    change: str = ""
+    said_by_user: bool = False
+
+    def text(self) -> str:
+        return "\n".join([self.hint, self.summary, *self.points])
+
+
+@dataclass
+class Decision:
+    case: str = "new"
+    target: str = ""
+    contradiction: str = ""
+    merged: dict[str, Any] | None = None
+    why: str = ""
+
+
+# (candidate, closest existing memories) -> decision
+Judge = Callable[[Candidate, list[Memory]], Decision]
 
 
 @dataclass
 class Saved:
     memory: Memory
-    outcome: str   # "added", "repeat" or "updated"
+    # "added", "repeat", "updated", "replaced", "conflict", "exception",
+    # "per_workspace" or "skipped"
+    outcome: str
+    why: str = ""
+    other: Memory | None = None
+    undo: list[dict] = field(default_factory=list)
+    settled: list[dict] = field(default_factory=list)
 
     def message(self) -> str:
         m = self.memory
@@ -40,33 +101,57 @@ class Saved:
                     f"call remember again with update_id=\"{m.id}\".")
         if self.outcome == "updated":
             return f"Updated {m.id}. The earlier text is kept in its history."
+        if self.outcome == "replaced" and self.other is not None:
+            return f"Saved as {m.id}. It replaces {self.other.id}, which is marked no longer true."
+        if self.outcome == "conflict" and self.other is not None:
+            return (f"Saved as {m.id}, but it contradicts {self.other.id} ({self.other.hint}). "
+                    "Both stay in use until later sessions show which holds. If the user said "
+                    "it's a change from now on, ask them to confirm it.")
+        if self.outcome == "exception" and self.other is not None:
+            return (f"Not saved: it reads as an exception to {self.other.id} ({self.other.hint}), "
+                    "which still holds.")
+        if self.outcome == "per_workspace":
+            return f"Saved as {m.id}, for this workspace only; other workspaces do it differently."
         held = " It's held until the user approves it." if m.state == "held" else ""
         return f"Saved as {m.id}.{held}"
+
+
+def closest(
+    store: MemoryStore, cand: Candidate, vec: list[float] | None, scope: str,
+    states: tuple[str, ...] = (*IN_USE, "held"), limit: int = JUDGE_CANDIDATES,
+) -> list[tuple[Memory, float]]:
+    """The memories closest to a candidate, with their similarity (1.0 for
+    an identical hint when there are no vectors). Memories scoped to
+    another workspace are included: "different per workspace" needs them."""
+    out: list[tuple[str, float]] = []
+    if vec is not None:
+        for mid, (v, _sc, state) in store.vectors().items():
+            if state in states:
+                out.append((mid, models.dot(vec, v)))
+        out.sort(key=lambda x: -x[1])
+        out = out[:limit]
+    else:
+        hint = cand.hint.strip().lower()
+        for rank, mid in enumerate(store.keyword_search(cand.text(), limit * 2)):
+            out.append((mid, max(0.0, 0.8 - 0.05 * rank)))
+        found = store.get_many([m for m, _ in out])
+        out = [(mid, 1.0 if found[mid].hint.strip().lower() == hint else s)
+               for mid, s in out if mid in found and found[mid].state in states][:limit]
+    mems = store.get_many([m for m, _ in out])
+    return [(mems[mid], sim) for mid, sim in out if mid in mems]
 
 
 def find_same(
     store: MemoryStore, text: str, vec: list[float] | None, scope: str,
     states: tuple[str, ...] = (*IN_USE, "held"),
 ) -> tuple[Memory | None, float]:
-    """The closest stored memory and its similarity, if it's close enough
-    to count as the same thing. Without vectors, only an identical hint
-    counts."""
-    if vec is not None:
-        best, best_sim = None, 0.0
-        for mid, (v, sc, state) in store.vectors().items():
-            if state not in states or (sc and scope and sc != scope):
-                continue
-            sim = models.dot(vec, v)
-            if sim > best_sim:
-                best, best_sim = mid, sim
-        if best is not None and best_sim >= SAME:
-            return store.get(best), best_sim
-        return None, best_sim
-    hint = text.split("\n", 1)[0].strip().lower()
-    for mid in store.keyword_search(hint, 10):
-        m = store.get(mid)
-        if m and m.state in states and m.hint.strip().lower() == hint:
-            return m, 1.0
+    """The closest stored memory in the same scope, if it's close enough
+    to count as the same thing."""
+    cand = Candidate(hint=text.split("\n", 1)[0], summary="\n".join(text.split("\n")[1:]))
+    for m, sim in closest(store, cand, vec, scope, states, limit=10):
+        if m.scope and scope and m.scope != scope:
+            continue
+        return (m, sim) if sim >= SAME else (None, sim)
     return None, 0.0
 
 
@@ -74,6 +159,7 @@ def save(
     store: MemoryStore, *, hint: str, summary: str = "", points: list[str] | None = None,
     kind: str = "fact", scope: str = "", source: SourceIn, saved_by: str,
     update_id: str | None = None, settings: MemorySettings | None = None,
+    judge: Judge | None = None, change: str = "", said_by_user: bool = False,
 ) -> Saved:
     """saved_by: "you", "remember", "curator" or "task_summary"; it picks
     the starting confidence and, through the approval setting, whether
@@ -82,30 +168,137 @@ def save(
     hint, summary, points = clean_text(hint, summary, points)
     if not hint:
         raise ValueError("A memory needs a hint: one line saying what it is")
-    text = "\n".join([hint, summary, *points])
+    cand = Candidate(hint, summary, points, kind, scope, change, said_by_user)
+    text = cand.text()
 
     if update_id:
-        current = store.get(update_id)
-        if current is None:
-            raise LookupError(update_id)
-        vec, model = embedding_for(text, settings)
-        m = store.update_text(update_id, hint=hint, summary=summary, points=points, kind=kind,
-                              scope=scope, how="adds detail" if saved_by != "you" else "edit",
-                              embedding=vec, embed_model=model)
-        if saved_by != "you":
-            store.add_source(update_id, source)
-        return Saved(m, "updated")
+        return _update(store, update_id, cand, source, saved_by, settings)
 
     vec, model = embedding_for(text, settings)
-    same, _ = find_same(store, text, vec, scope)
-    if same is not None:
-        return Saved(store.reinforce(same.id, source), "repeat")
+    near = closest(store, cand, vec, scope)
+    same_scope = [(m, s) for m, s in near if not (m.scope and scope and m.scope != scope)]
+    if same_scope and same_scope[0][1] >= SAME:
+        return _repeat(store, same_scope[0][0], source, "Very close to an existing memory.")
 
-    you = saved_by == "you"
-    held = not you and settings.starts_held(saved_by)
-    m = store.create(
-        hint, summary, points, kind=kind, scope=scope, state="held" if held else "active",
-        approved=you, confidence=START_CONFIDENCE.get(saved_by, 0.5), source=source,
-        embedding=vec, embed_model=model,
-    )
-    return Saved(m, "added")
+    related = [m for m, s in near if s >= RELATED]
+    decision = Decision()
+    if judge is not None and related:
+        try:
+            decision = judge(cand, related)
+        except Exception as exc:  # a judge failure must never lose a memory
+            logger.warning("memory judge failed, saving as new: %s", exc)
+            decision = Decision(why="The judge model failed, so it was saved as new.")
+    target = store.get(decision.target) if decision.target else None
+    if decision.case != "new" and target is None:
+        decision = Decision(why=decision.why)
+
+    def create(**over: Any) -> Memory:
+        you = saved_by == "you"
+        held = not you and settings.starts_held(saved_by)
+        args: dict[str, Any] = {
+            "kind": kind, "scope": scope, "state": "held" if held else "active", "approved": you,
+            "confidence": START_CONFIDENCE.get(saved_by, 0.5), "source": source,
+            "embedding": vec, "embed_model": model,
+        }
+        args.update(over)
+        return store.create(hint, summary, points, **args)
+
+    if decision.case == "same" and target is not None:
+        return _repeat(store, target, source, decision.why)
+
+    if decision.case == "adds_detail" and target is not None:
+        merged = decision.merged or {}
+        up = Candidate(str(merged.get("hint") or target.hint),
+                       str(merged.get("summary") or target.summary),
+                       [str(p) for p in (merged.get("points") or target.points)],
+                       target.kind, target.scope)
+        saved = _update(store, target.id, up, source, saved_by, settings)
+        saved.why = decision.why
+        return saved
+
+    if decision.case == "per_workspace" and target is not None:
+        undo: list[dict] = []
+        if not target.scope:
+            home = _home_workspace(store, target)
+            if home and home != source.project_id:
+                undo.append({"op": "fields", "id": target.id, "scope": target.scope})
+                store.restore_fields(target.id, scope=home)
+        m = create(scope=source.project_id or scope)
+        undo.append({"op": "delete", "id": m.id})
+        return Saved(m, "per_workspace", decision.why, target, undo)
+
+    if decision.case == "contradicts" and target is not None:
+        kind_of = decision.contradiction
+        # Your own explicit words outrank the model's reading.
+        if change == "clear" and said_by_user:
+            kind_of = "clear_change"
+        elif change == "exception":
+            kind_of = "exception"
+        if kind_of == "exception":
+            return Saved(target, "exception", decision.why or "An exception; the old memory stands.", target)
+        if kind_of == "clear_change":
+            m = create()
+            undo = [{"op": "delete", "id": m.id},
+                    {"op": "fields", "id": target.id, "state": target.state,
+                     "superseded_by": target.superseded_by, "superseded_at": target.superseded_at,
+                     "reason": target.reason}]
+            store.supersede(target.id, m.id, f"Replaced by {m.id}: a clear change.")
+            for c in store.conflicts_for(target.id):
+                store.update_conflict(c.id, state="settled", outcome="replaced")
+            return Saved(m, "replaced", decision.why, target, undo)
+        m = create()
+        c, undo = conflicts.open_between(store, target.id, m.id)
+        m2 = store.get(m.id) or m
+        return Saved(m2, "conflict", decision.why, target, [{"op": "delete", "id": m.id}, *undo])
+
+    m = create()
+    return Saved(m, "added", decision.why, None, [{"op": "delete", "id": m.id}])
+
+
+def _repeat(store: MemoryStore, m: Memory, source: SourceIn, why: str) -> Saved:
+    before = m.confidence
+    already = bool(source.session_id) and store.has_source_session(m.id, source.session_id)
+    m2 = store.reinforce(m.id, source)
+    undo: list[dict] = []
+    if not already and source.session_id:
+        undo.append({"op": "unsupport", "id": m.id, "session_id": source.session_id,
+                     "confidence": before})
+    settled: list[dict] = []
+    if source.session_id and not already:
+        settled, more = conflicts.on_seen(store, m.id, source.session_id)
+        undo += more
+        m2 = store.get(m.id) or m2
+    return Saved(m2, "repeat", why, None, undo, settled)
+
+
+def _update(store: MemoryStore, memory_id: str, cand: Candidate, source: SourceIn, saved_by: str,
+            settings: MemorySettings) -> Saved:
+    current = store.get(memory_id)
+    if current is None:
+        raise LookupError(memory_id)
+    prev = store.latest_version_id(memory_id)
+    vec, model = embedding_for(cand.text(), settings)
+    m = store.update_text(memory_id, hint=cand.hint, summary=cand.summary, points=cand.points,
+                          kind=cand.kind, scope=cand.scope,
+                          how="adds detail" if saved_by != "you" else "edit",
+                          embedding=vec, embed_model=model)
+    undo: list[dict] = []
+    if prev is not None:
+        undo.append({"op": "restore_version", "id": memory_id, "version": prev})
+    if saved_by != "you":
+        before = current.confidence
+        if source.session_id and not store.has_source_session(memory_id, source.session_id):
+            m = store.reinforce(memory_id, source)
+            undo.append({"op": "unsupport", "id": memory_id, "session_id": source.session_id,
+                         "confidence": before})
+        elif not source.session_id:
+            store.add_source(memory_id, source)
+    return Saved(m, "updated", "", None, undo)
+
+
+def _home_workspace(store: MemoryStore, m: Memory) -> str:
+    """The workspace a memory was first seen in, if any."""
+    for s in reversed(store.sources(m.id)):
+        if s.kind == "first":
+            return s.project_id
+    return ""

@@ -912,7 +912,11 @@ class SessionManager:
         items = [{"id": m.id, "hint": m.hint, "kind": m.kind, "evidence": m.evidence}
                  for m in memories]
         if kind == "saved":
-            what = {"repeat": "Matched an existing memory", "updated": "Updated memory"}.get(
+            what = {"repeat": "Matched an existing memory", "updated": "Updated memory",
+                    "exception": "Not saved, an exception to memory",
+                    "conflict": "Saved to memory, in conflict with another",
+                    "replaced": "Saved to memory, replacing an older one",
+                    "per_workspace": "Saved to memory for this workspace"}.get(
                 outcome, "Saved to memory")
             text = f"{what}: {memories[0].id}"
         else:

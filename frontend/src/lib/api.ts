@@ -756,6 +756,8 @@ export interface Memory {
   last_used: number | null; created_at: number; updated_at: number; valid_from: number
   superseded_at: number | null; superseded_by: string | null; reason: string
   embed_model: string; has_embedding: boolean; in_use: boolean
+  /** Where it was first seen; only when listed with origin=true. */
+  origin?: MemorySource | null
 }
 
 export interface MemoryHit {
@@ -779,12 +781,18 @@ export interface MemoryDetail {
   memory: Memory; sources: MemorySource[]; source_count: number; versions: MemoryVersion[]
   uses: { session_id: string; session_name: string; ts: number; hinted: number; opened: number }[]
   superseded_by: Memory | null
+  conflicts: (MemoryConflict & { other: Memory })[]
+}
+
+export interface MemoryConflict {
+  id: number; old_id: string; new_id: string; opened_at: number; needed: number
+  seen: { session_id: string; day: string }[]; days_seen: number; state: string; outcome: string
 }
 
 export interface MemoryStats {
   total: number; in_use: number; unapproved: number; held: number; conflicts: number; archived: number
+  open_conflicts: number
   last_30_days: { hinted: number; opened: number }
-  unread_sessions?: number
 }
 
 export interface MemoryEndpoint { api: string; url: string; model: string; has_key: boolean }
@@ -799,7 +807,7 @@ export interface MemorySettings {
 }
 
 export interface MemoryListParams {
-  q?: string; kind?: string; workspace?: string; state?: string; approved?: string; sort?: string; limit?: number
+  q?: string; kind?: string; workspace?: string; state?: string; approved?: string; sort?: string; limit?: number; origin?: boolean
 }
 
 export async function fetchMemories(p: MemoryListParams = {}): Promise<{ items: Memory[]; total: number }> {
@@ -863,4 +871,63 @@ export async function testMemoryEndpoint(job: 'embeddings' | 'reranker', endpoin
 
 export async function reembedMemories(): Promise<{ embedded: number }> {
   return apiFetch('/api/memory/reembed', jsonInit('POST'))
+}
+
+export interface CuratorStatus {
+  unread: number; unread_scheduled: number; last_pass: number | null; next_pass: number | null; model: string
+  progress: { running: boolean; kind: string; total: number; done: number; current: string; error: string; started_at: number }
+}
+
+export async function fetchCuratorStatus(): Promise<CuratorStatus> {
+  return apiFetch('/api/memory/curator')
+}
+
+/** Read now: every unread session, newest first. */
+export async function runCurator(): Promise<CuratorStatus & { started: boolean }> {
+  return apiFetch('/api/memory/curator/run', jsonInit('POST', { backfill: true }))
+}
+
+export async function stopCurator(): Promise<{ stopping: boolean }> {
+  return apiFetch('/api/memory/curator/stop', jsonInit('POST'))
+}
+
+export async function testCuratorModel(provider: string): Promise<{ ok: boolean; ms: number; detail: string }> {
+  return apiFetch('/api/memory/curator/test', jsonInit('POST', { provider }))
+}
+
+export async function approveAllMemories(): Promise<{ approved: number }> {
+  return apiFetch('/api/memory/approve-all', jsonInit('POST'))
+}
+
+export async function mergeMemory(id: string, into: string): Promise<{ memory: Memory }> {
+  return apiFetch(`/api/memory/${encodeURIComponent(id)}/merge`, jsonInit('POST', { into }))
+}
+
+export interface ConflictItem {
+  conflict: MemoryConflict; old: Memory; new: Memory
+  new_source: MemorySource | null
+}
+
+export async function fetchMemoryConflicts(): Promise<{ conflicts: ConflictItem[] }> {
+  return apiFetch('/api/memory/conflicts')
+}
+
+export async function settleMemoryConflict(id: number, outcome: 'keep_old' | 'take_new' | 'both'): Promise<void> {
+  await apiFetch(`/api/memory/conflicts/${id}/settle`, jsonInit('POST', { outcome }))
+}
+
+export interface MemoryActivity {
+  id: number; ts: number; kind: string; title: string; detail: string; can_undo: boolean; undone_at: number | null
+  items: { memory_id: string; hint: string; outcome: string; why?: string; other_id?: string; session?: string; session_id?: string }[]
+}
+
+export async function fetchMemoryActivity(): Promise<{
+  activity: MemoryActivity[]; last_30_days: { hinted: number; opened: number }
+  per_memory: { memory: Memory; hinted: number; opened: number }[]
+}> {
+  return apiFetch('/api/memory/activity')
+}
+
+export async function undoMemoryActivity(id: number): Promise<void> {
+  await apiFetch(`/api/memory/activity/${id}/undo`, jsonInit('POST'))
 }

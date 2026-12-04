@@ -90,6 +90,13 @@ export function MemoryDetail({ id }: { id: string }) {
           <div style={{ fontSize: 19, fontWeight: 700, color: 'var(--ink)', marginBottom: 10, overflowWrap: 'anywhere' }}>{m.hint}</div>
           {m.summary && <><div style={label}>Summary</div><div style={{ color: 'var(--ink)', marginBottom: 12, whiteSpace: 'pre-wrap' }}>{m.summary}</div></>}
           {m.points.length > 0 && <><div style={label}>Key points</div><ul style={{ margin: '0 0 14px 18px', color: 'var(--ink)' }}>{m.points.map((p, i) => <li key={i}>{p}</li>)}</ul></>}
+          {d.conflicts.map(c => (
+            <div key={c.id} style={{ fontSize: 13, color: 'var(--ink)', background: 'var(--card2)', borderLeft: '3px solid var(--warn)', padding: '8px 10px', borderRadius: 'var(--r-sm)', marginBottom: 12 }}>
+              ▲ In conflict with <Link to={`/memory/${encodeURIComponent(c.other.id)}`}>{c.other.id}: {c.other.hint}</Link>.
+              {' '}Both are in use while it settles: the newer one has been seen again in {c.days_seen} of the {c.needed} sessions it needs.
+              {' '}<Link to="/memory?tab=conflicts">Settle it now</Link>
+            </div>
+          ))}
           {m.state === 'superseded' && (
             <div style={{ ...hint, marginBottom: 12 }}>
               No longer true since {m.superseded_at ? timeAgo(m.superseded_at) : 'a while ago'}.

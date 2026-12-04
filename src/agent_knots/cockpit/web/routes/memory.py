@@ -12,7 +12,8 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
-from agent_knots.memory import models, search, service
+from agent_knots.memory import conflicts as mconflicts
+from agent_knots.memory import curator, llm, models, search, service
 from agent_knots.memory import settings as msettings
 from agent_knots.memory.store import IN_USE, KINDS, STATES, Memory, SourceIn
 
@@ -55,6 +56,22 @@ class MemoryIn(BaseModel):
     points: list[str] = []
     kind: str = "fact"
     scope: str = ""
+
+
+class RunIn(BaseModel):
+    backfill: bool = True
+
+
+class CuratorTestIn(BaseModel):
+    provider: str = ""
+
+
+class SettleIn(BaseModel):
+    outcome: str
+
+
+class MergeIn(BaseModel):
+    into: str
 
 
 class MemoryEdit(BaseModel):
@@ -169,7 +186,8 @@ def create_router() -> APIRouter:
     @router.get("/api/memory/stats")
     async def stats():
         store = _store()
-        return {**store.counts(), "last_30_days": store.usage_since(time.time() - 30 * DAY)}
+        return {**store.counts(), "open_conflicts": len(store.conflicts("open")),
+                "last_30_days": store.usage_since(time.time() - 30 * DAY)}
 
     # ── browse and search ────────────────────────────────────────────────
 
@@ -178,6 +196,7 @@ def create_router() -> APIRouter:
         q: str = Query(""), kind: str = Query(""), workspace: str | None = Query(None),
         state: str = Query(""), approved: str = Query(""), sort: str = Query("used"),
         limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0),
+        origin: bool = Query(False),
     ):
         states = tuple(x for x in state.split(",") if x in STATES) or None
         appr = {"true": True, "false": False}.get(approved)
@@ -195,7 +214,14 @@ def create_router() -> APIRouter:
         items, total = store.list(states=states or (*IN_USE, "held"), kind=kind,
                                   workspace=workspace, approved=appr, sort=sort,
                                   limit=limit, offset=offset)
-        return {"items": [m.to_dict() for m in items], "total": total}
+        out = [m.to_dict() for m in items]
+        if origin:
+            # Where each was first seen, for the Unapproved view.
+            for d in out:
+                srcs = store.sources(d["id"])
+                first = next((x for x in srcs if x.kind == "first"), srcs[-1] if srcs else None)
+                d["origin"] = asdict(first) if first else None
+        return {"items": out, "total": total}
 
     @router.post("/api/memory")
     async def add_memory(body: MemoryIn):
@@ -208,6 +234,92 @@ def create_router() -> APIRouter:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"memory": saved.memory.to_dict(), "outcome": saved.outcome}
+
+    # ── curator ──────────────────────────────────────────────────────────
+
+    @router.get("/api/memory/curator")
+    async def curator_status():
+        return await asyncio.to_thread(curator.status)
+
+    @router.post("/api/memory/curator/run")
+    async def curator_run(body: RunIn):
+        if llm.provider_for(msettings.load().curator.provider) is None:
+            raise HTTPException(status_code=400,
+                                detail="No chat model is set up for the curator. Add one in Settings → Models.")
+        started = await curator.run_soon(body.backfill)
+        return {"started": started, **(await asyncio.to_thread(curator.status))}
+
+    @router.post("/api/memory/curator/stop")
+    async def curator_stop():
+        return {"stopping": curator.stop()}
+
+    @router.post("/api/memory/curator/test")
+    async def curator_test(body: CuratorTestIn):
+        return asdict(await asyncio.to_thread(llm.probe, body.provider))
+
+    # ── review: unapproved, conflicts, activity ──────────────────────────
+
+    @router.post("/api/memory/approve-all")
+    async def approve_all():
+        store = _store()
+        items, _ = store.list(states=(*IN_USE, "held"), approved=False, limit=10000)
+        for m in items:
+            store.approve(m.id)
+        return {"approved": len(items)}
+
+    @router.get("/api/memory/conflicts")
+    async def list_conflicts():
+        store = _store()
+        out = []
+        for c in store.conflicts("open"):
+            old, new = store.get(c.old_id), store.get(c.new_id)
+            if old is None or new is None:
+                continue
+            first = store.sources(new.id)
+            out.append({"conflict": c.to_dict(), "old": old.to_dict(), "new": new.to_dict(),
+                        "new_source": asdict(first[0]) if first else None})
+        return {"conflicts": out}
+
+    @router.post("/api/memory/conflicts/{conflict_id}/settle")
+    async def settle_conflict(conflict_id: int, body: SettleIn):
+        store = _store()
+        c = store.conflict(conflict_id)
+        if c is None or c.state != "open":
+            raise HTTPException(status_code=404, detail="No open conflict with that id")
+        if body.outcome not in ("keep_old", "take_new", "both"):
+            raise HTTPException(status_code=400, detail="outcome must be keep_old, take_new or both")
+        undo = mconflicts.settle(store, c, body.outcome)
+        label = {"keep_old": "kept the old way", "take_new": "took the new way",
+                 "both": "kept both, for different cases"}[body.outcome]
+        keep = c.old_id if body.outcome != "take_new" else c.new_id
+        m = store.get(keep)
+        store.log_activity("you", f"You settled a conflict: {label}", f"{c.old_id} and {c.new_id}",
+                           [{"memory_id": keep, "hint": m.hint if m else "", "outcome": body.outcome}],
+                           undo)
+        return {"ok": True}
+
+    @router.get("/api/memory/activity")
+    async def activity(limit: int = Query(50, ge=1, le=200)):
+        store = _store()
+        since = time.time() - 30 * DAY
+        rows = store._conn.execute(
+            "SELECT memory_id, SUM(how = 'hinted') AS h, SUM(how = 'opened') AS o FROM memory_uses "
+            "WHERE ts >= ? GROUP BY memory_id ORDER BY h DESC LIMIT 12", (since,)).fetchall()
+        mems = store.get_many([r["memory_id"] for r in rows])
+        per = [{"memory": mems[r["memory_id"]].to_dict(), "hinted": int(r["h"] or 0),
+                "opened": int(r["o"] or 0)} for r in rows if r["memory_id"] in mems]
+        return {"activity": store.activity(limit), "last_30_days": store.usage_since(since),
+                "per_memory": per}
+
+    @router.post("/api/memory/activity/{activity_id}/undo")
+    async def undo_activity(activity_id: int):
+        store = _store()
+        steps = store.activity_undo(activity_id)
+        if steps is None:
+            raise HTTPException(status_code=404, detail="Nothing to undo there")
+        await asyncio.to_thread(mconflicts.apply_undo, store, steps)
+        store.mark_undone(activity_id)
+        return {"ok": True}
 
     @router.get("/api/memory/{memory_id}")
     async def get_memory(memory_id: str):
@@ -227,7 +339,30 @@ def create_router() -> APIRouter:
                      for u in uses],
             "superseded_by": (store.get(m.superseded_by).to_dict()
                               if m.superseded_by and store.get(m.superseded_by) else None),
+            "conflicts": [{**c.to_dict(), "other": o.to_dict()} for c in store.conflicts_for(memory_id)
+                          if (o := store.get(c.new_id if c.old_id == memory_id else c.old_id))],
         }
+
+    @router.post("/api/memory/{memory_id}/merge")
+    async def merge_memory(memory_id: str, body: MergeIn):
+        """Fold this memory into another: its sources back the other one
+        up, and it's marked replaced by it."""
+        store = _store()
+        m = _memory_or_404(memory_id)
+        target = _memory_or_404(body.into.strip())
+        if target.id == m.id:
+            raise HTTPException(status_code=400, detail="Pick a different memory to merge into")
+        for src in store.sources(m.id):
+            if src.session_id:
+                store.reinforce(target.id, src, delta=0.04)
+            else:
+                store.add_source(target.id, src)
+        undo = [{"op": "fields", "id": m.id, "state": m.state, "superseded_by": m.superseded_by,
+                 "superseded_at": m.superseded_at, "reason": m.reason}]
+        store.supersede(m.id, target.id, f"Merged into {target.id}.")
+        store.log_activity("you", f"You merged {m.id} into {target.id}", m.hint,
+                           [{"memory_id": target.id, "hint": target.hint, "outcome": "merged"}], undo)
+        return {"memory": (store.get(target.id) or target).to_dict()}
 
     @router.put("/api/memory/{memory_id}")
     async def edit_memory(memory_id: str, body: MemoryEdit):

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 DDL = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -178,5 +178,43 @@ CREATE INDEX IF NOT EXISTS idx_memory_uses_ts ON memory_uses(ts);
 -- Keyword search over memories (kept in step by memory/store.py).
 CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
     memory_id UNINDEXED, hint, summary, points, tokenize='porter unicode61'
+);
+
+-- The curator's place in each session's transcript: the id of the last
+-- session_events row it has read.
+CREATE TABLE IF NOT EXISTS memory_cursors (
+    session_id  TEXT PRIMARY KEY,
+    last_event  INTEGER NOT NULL,
+    read_at     REAL NOT NULL
+);
+
+-- An unclear contradiction between an established memory (old_id) and a
+-- newer one (new_id). It settles once the new way is seen in `needed`
+-- sessions on different days, or the old way is seen again first.
+CREATE TABLE IF NOT EXISTS memory_conflicts (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    old_id      TEXT NOT NULL,
+    new_id      TEXT NOT NULL,
+    opened_at   REAL NOT NULL,
+    needed      INTEGER NOT NULL,
+    seen        TEXT NOT NULL DEFAULT '[]',
+    state       TEXT NOT NULL DEFAULT 'open',
+    outcome     TEXT NOT NULL DEFAULT '',
+    settled_at  REAL
+);
+
+CREATE INDEX IF NOT EXISTS idx_memory_conflicts_state ON memory_conflicts(state);
+
+-- What the curator (and, later, the tidy pass and prompt review) did:
+-- one row a pass, with the changes and how to undo them.
+CREATE TABLE IF NOT EXISTS memory_activity (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts          REAL NOT NULL,
+    kind        TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    detail      TEXT NOT NULL DEFAULT '',
+    items       TEXT NOT NULL DEFAULT '[]',
+    undo        TEXT NOT NULL DEFAULT '[]',
+    undone_at   REAL
 );
 """
