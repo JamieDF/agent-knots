@@ -128,7 +128,15 @@ def transcript_lines(
             out.append((reply_id, f"AGENT: {text}"))
         reply.clear()
 
+    # A streamed tool call is stored twice, first with empty args: keep
+    # only the last copy of each call.
+    last_call = {str((e.get("tool_call") or {}).get("id")): eid for eid, e in events
+                 if e.get("type") == "tool_call" and (e.get("tool_call") or {}).get("id")}
     for eid, e in events:
+        if e.get("type") == "tool_call":
+            cid = str((e.get("tool_call") or {}).get("id") or "")
+            if cid and last_call.get(cid) != eid:
+                continue
         if e.get("type") == "message":
             if not reply:
                 reply_id = eid

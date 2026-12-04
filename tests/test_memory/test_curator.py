@@ -160,11 +160,12 @@ class TestCurator:
     def test_streamed_reply_is_one_line(self):
         events = [(1, {"type": "message", "message": "Done"}), (2, {"type": "thinking", "message": "x"}),
                   (3, {"type": "message", "message": ". I used"}), (4, {"type": "message", "message": " uv."}),
-                  (5, {"type": "tool_call", "tool_call": {"name": "shell_tool", "args": {}}}),
-                  (6, {"type": "message", "message": ""}), (7, {"type": "message", "message": "Bye"})]
+                  (5, {"type": "tool_call", "tool_call": {"id": "c1", "name": "shell_tool", "args": {}}}),
+                  (6, {"type": "tool_call", "tool_call": {"id": "c1", "name": "shell_tool", "args": {"a": 1}}}),
+                  (7, {"type": "message", "message": ""}), (8, {"type": "message", "message": "Bye"})]
         assert curator.transcript_lines(events, "Use uv please") == [
             (1, "USER: Use uv please"), (1, "AGENT: Done. I used uv."),
-            (5, "AGENT ran shell_tool({})"), (6, "AGENT: Bye")]
+            (6, 'AGENT ran shell_tool({"a": 1})'), (7, "AGENT: Bye")]
 
     def test_opening_prompt_is_read_once(self, chat_model, fake_chat):
         from agent_knots.config import db_path
