@@ -17,6 +17,7 @@ function scoreLine(h: MemoryHit): string {
   parts.push(`keyword ${h.keyword_rank ?? '–'}`)
   parts.push(`meaning ${h.meaning_rank ?? '–'}`)
   if (h.similarity !== null) parts.push(`similarity ${h.similarity.toFixed(2)}`)
+  if (h.graph_rank !== null) parts.push(`graph ${h.graph_rank}`)
   if (h.rerank !== null) parts.push(`rerank ${h.rerank.toFixed(2)}`)
   return parts.join(' · ')
 }

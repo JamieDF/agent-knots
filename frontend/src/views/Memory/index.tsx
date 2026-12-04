@@ -3,6 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import DeskLayout from '../../components/DeskLayout'
 import { MEMORY_EXPORT_URL, fetchMemoryStats, importMemories, type MemoryStats } from '../../lib/api'
 import { AllTab } from './AllTab'
+import { GraphTab } from './GraphTab'
 import { MapTab } from './MapTab'
 import { ActivityTab, ConflictsTab, UnapprovedTab } from './ReviewTabs'
 import { UnreadBanner } from './UnreadBanner'
@@ -33,6 +34,7 @@ function MemoryHome() {
     { id: 'conflicts', label: 'Conflicts', count: stats?.open_conflicts },
     { id: 'activity', label: 'Activity' },
     { id: 'map', label: 'Map' },
+    { id: 'graph', label: 'Graph' },
   ]
   const [note, setNote] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
@@ -69,6 +71,7 @@ function MemoryHome() {
       {tab === 'conflicts' && <ConflictsTab key={reload} onChanged={loadStats} />}
       {tab === 'activity' && <ActivityTab key={reload} onChanged={changed} />}
       {tab === 'map' && <MapTab key={reload} />}
+      {tab === 'graph' && <GraphTab entity={params.get('entity') ?? ''} onEntity={id => setParams(id ? { tab: 'graph', entity: id } : { tab: 'graph' })} />}
     </DeskLayout>
   )
 }

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 DDL = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -217,4 +217,51 @@ CREATE TABLE IF NOT EXISTS memory_activity (
     undo        TEXT NOT NULL DEFAULT '[]',
     undone_at   REAL
 );
+
+-- The knowledge graph (memory/graph.py): things memories are about, and
+-- dated relations between them. Entities come free (workspaces, tasks,
+-- files a memory names) or from the curator's reply; an edge is no
+-- longer true once valid_until is set, and contested while the memory
+-- behind it is in an unsettled conflict.
+CREATE TABLE IF NOT EXISTS entities (
+    id          TEXT PRIMARY KEY,
+    seq         INTEGER NOT NULL,
+    name        TEXT NOT NULL,
+    type        TEXT NOT NULL DEFAULT 'thing',
+    created_at  REAL NOT NULL,
+    last_seen   REAL NOT NULL,
+    mentions    INTEGER NOT NULL DEFAULT 1,
+    embedding   BLOB,
+    embed_model TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS entity_aliases (
+    alias       TEXT PRIMARY KEY,
+    entity_id   TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_entity_aliases ON entity_aliases(entity_id);
+
+CREATE TABLE IF NOT EXISTS memory_entities (
+    memory_id   TEXT NOT NULL,
+    entity_id   TEXT NOT NULL,
+    PRIMARY KEY (memory_id, entity_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_memory_entities_entity ON memory_entities(entity_id);
+
+CREATE TABLE IF NOT EXISTS edges (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    src         TEXT NOT NULL,
+    rel         TEXT NOT NULL,
+    dst         TEXT NOT NULL,
+    memory_id   TEXT NOT NULL DEFAULT '',
+    valid_from  REAL NOT NULL,
+    valid_until REAL,
+    contested   INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_edges_src ON edges(src);
+CREATE INDEX IF NOT EXISTS idx_edges_dst ON edges(dst);
+CREATE INDEX IF NOT EXISTS idx_edges_memory ON edges(memory_id);
 """

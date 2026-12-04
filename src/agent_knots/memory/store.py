@@ -455,11 +455,26 @@ class MemoryStore:
         with _write_lock:
             self._conn.execute(f"UPDATE memories SET {cols} WHERE id = ?",
                                [*fields.values(), memory_id])
+            if "state" in fields:
+                self._graph_follow(memory_id, fields["state"], fields["updated_at"])
             self._conn.commit()
             self._vectors = None
         m = self.get(memory_id)
         assert m is not None
         return m
+
+    def _graph_follow(self, memory_id: str, state: str, now: float) -> None:
+        """Keep the knowledge graph's edges in step with the memory behind
+        them: ended when it's no longer true, contested while in conflict."""
+        if state == "superseded":
+            self._conn.execute("UPDATE edges SET valid_until = ?, contested = 0 "
+                               "WHERE memory_id = ? AND valid_until IS NULL", (now, memory_id))
+        elif state == "conflict":
+            self._conn.execute("UPDATE edges SET contested = 1 WHERE memory_id = ? "
+                               "AND valid_until IS NULL", (memory_id,))
+        elif state in ("active", "held"):
+            self._conn.execute("UPDATE edges SET contested = 0, valid_until = NULL WHERE memory_id = ?",
+                               (memory_id,))
 
     def set_state(self, memory_id: str, state: str, reason: str = "") -> Memory:
         if state not in STATES:
@@ -553,6 +568,8 @@ class MemoryStore:
                 self._conn.execute(f"DELETE FROM {table} WHERE memory_id = ?", (memory_id,))
             self._conn.execute("DELETE FROM memory_conflicts WHERE old_id = ? OR new_id = ?",
                                (memory_id, memory_id))
+            self._conn.execute("DELETE FROM edges WHERE memory_id = ?", (memory_id,))
+            self._conn.execute("DELETE FROM memory_entities WHERE memory_id = ?", (memory_id,))
             self._conn.commit()
             self._vectors = None
 

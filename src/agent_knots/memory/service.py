@@ -160,11 +160,30 @@ def save(
     kind: str = "fact", scope: str = "", source: SourceIn, saved_by: str,
     update_id: str | None = None, settings: MemorySettings | None = None,
     judge: Judge | None = None, change: str = "", said_by_user: bool = False,
+    entities: list[dict] | None = None, relations: list[dict] | None = None,
 ) -> Saved:
     """saved_by: "you", "remember", "curator" or "task_summary"; it picks
     the starting confidence and, through the approval setting, whether
-    the memory is used straight away or held."""
+    the memory is used straight away or held. entities and relations
+    (from the curator's reply) go to the knowledge graph, with the free
+    ones (workspace, task, files)."""
     settings = settings or load_settings()
+    saved = _save(store, hint=hint, summary=summary, points=points, kind=kind, scope=scope,
+                  source=source, saved_by=saved_by, update_id=update_id, settings=settings,
+                  judge=judge, change=change, said_by_user=said_by_user)
+    if saved.outcome != "exception":
+        from agent_knots.memory import graph
+        current = store.get(saved.memory.id) or saved.memory
+        graph.record_safely(store, current, source, entities=entities, relations=relations,
+                            settings=settings)
+    return saved
+
+
+def _save(
+    store: MemoryStore, *, hint: str, summary: str, points: list[str] | None, kind: str,
+    scope: str, source: SourceIn, saved_by: str, update_id: str | None,
+    settings: MemorySettings, judge: Judge | None, change: str, said_by_user: bool,
+) -> Saved:
     hint, summary, points = clean_text(hint, summary, points)
     if not hint:
         raise ValueError("A memory needs a hint: one line saying what it is")

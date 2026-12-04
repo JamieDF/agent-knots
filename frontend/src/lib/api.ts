@@ -763,7 +763,7 @@ export interface Memory {
 export interface MemoryHit {
   memory: Memory; score: number; relevance: number
   keyword_rank: number | null; meaning_rank: number | null
-  similarity: number | null; rerank: number | null
+  similarity: number | null; rerank: number | null; graph_rank: number | null
 }
 
 export interface MemorySource {
@@ -782,6 +782,29 @@ export interface MemoryDetail {
   uses: { session_id: string; session_name: string; ts: number; hinted: number; opened: number }[]
   superseded_by: Memory | null
   conflicts: (MemoryConflict & { other: Memory })[]
+  about: MemoryEntity[]
+}
+
+export interface MemoryEntity { id: string; name: string; type: string; created_at: number; last_seen: number; mentions: number }
+export interface MemoryEdge { id: number; src: string; rel: string; dst: string; memory_id: string; valid_from: number; valid_until: number | null; contested: boolean }
+
+export async function fetchMemoryGraph(center = ''): Promise<{ nodes: MemoryEntity[]; edges: MemoryEdge[]; total: number; center: string }> {
+  return apiFetch(`/api/memory/graph${center ? `?center=${encodeURIComponent(center)}` : ''}`)
+}
+
+export async function fetchMemoryEntity(id: string): Promise<{
+  entity: MemoryEntity; aliases: string[]; memories: Memory[]
+  relations: (MemoryEdge & { src_name: string; dst_name: string })[]
+}> {
+  return apiFetch(`/api/memory/entities/${encodeURIComponent(id)}`)
+}
+
+export async function mergeMemoryEntity(id: string, into: string): Promise<{ entity: MemoryEntity }> {
+  return apiFetch(`/api/memory/entities/${encodeURIComponent(id)}/merge`, jsonInit('POST', { into }))
+}
+
+export async function renameMemoryEntity(id: string, name: string): Promise<{ entity: MemoryEntity }> {
+  return apiFetch(`/api/memory/entities/${encodeURIComponent(id)}/rename`, jsonInit('POST', { name }))
 }
 
 export interface MemoryConflict {

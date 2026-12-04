@@ -3,7 +3,9 @@
 1. Keyword search (SQLite FTS5), top 30.
 2. Meaning search: cosine similarity against every stored vector, top 30.
    A plain in-memory scan; fine for tens of thousands of memories.
-3. Merge the two lists with reciprocal rank fusion.
+3. Graph search: memories about things the query names, then one
+   relation away (graph.py).
+   Merge the three lists with reciprocal rank fusion.
 4. Rerank the top 20 with the reranker, when one is set.
 5. Weight by confidence, pinning and same-workspace scope, and keep only
    results whose relevance clears the cut-off.
@@ -47,6 +49,7 @@ class Hit:
     meaning_rank: int | None = None
     similarity: float | None = None
     rerank: float | None = None
+    graph_rank: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -55,6 +58,7 @@ class Hit:
             "meaning_rank": self.meaning_rank,
             "similarity": None if self.similarity is None else round(self.similarity, 3),
             "rerank": None if self.rerank is None else round(self.rerank, 3),
+            "graph_rank": self.graph_rank,
         }
 
 
@@ -105,8 +109,15 @@ def search(
             if state in states and _scope_ok(scope, workspace) and mid not in exclude:
                 sims[mid] = models.dot(qvec, vec)
     meaning_ids = sorted(sims, key=sims.__getitem__, reverse=True)[:CANDIDATES]
+    # 2b. the knowledge graph: memories about things the query names
+    from agent_knots.memory import graph
+    try:
+        graph_ids = graph.search_ids(store, query, CANDIDATES)
+    except Exception as exc:  # the graph is extra; search works without it
+        logger.info("memory graph search skipped: %s", exc)
+        graph_ids = []
 
-    candidates = store.get_many(list(dict.fromkeys(kw_ids + meaning_ids)))
+    candidates = store.get_many(list(dict.fromkeys(kw_ids + meaning_ids + graph_ids)))
     candidates = {
         mid: m for mid, m in candidates.items()
         if m.state in states and _scope_ok(m.scope, workspace) and mid not in exclude
@@ -114,11 +125,13 @@ def search(
     kw_rank = {mid: i + 1 for i, mid in enumerate(i for i in kw_ids if i in candidates)}
     kw_rank = {mid: r for mid, r in kw_rank.items() if r <= CANDIDATES}
     mn_rank = {mid: i + 1 for i, mid in enumerate(i for i in meaning_ids if i in candidates)}
+    gr_rank = {mid: i + 1 for i, mid in enumerate(i for i in graph_ids if i in candidates)}
 
     # 3. fuse
     rrf = {
         mid: (1 / (RRF_K + kw_rank[mid]) if mid in kw_rank else 0.0)
         + (1 / (RRF_K + mn_rank[mid]) if mid in mn_rank else 0.0)
+        + (1 / (RRF_K + gr_rank[mid]) if mid in gr_rank else 0.0)
         for mid in candidates
     }
     rrf = {mid: v for mid, v in rrf.items() if v > 0}
@@ -147,6 +160,8 @@ def search(
             relevance = min(1.0, sims[mid] + (0.05 if mid in kw_rank else 0.0))
         elif mid in kw_rank:
             relevance = max(0.5, 0.9 - 0.05 * (kw_rank[mid] - 1))
+        elif mid in gr_rank:
+            relevance = max(0.5, 0.85 - 0.05 * (gr_rank[mid] - 1))
         else:
             continue
         weight = 0.7 + 0.3 * m.confidence
@@ -156,7 +171,8 @@ def search(
             weight *= 1.05
         hits.append(Hit(memory=m, score=min(1.0, relevance * weight), relevance=relevance,
                         keyword_rank=kw_rank.get(mid), meaning_rank=mn_rank.get(mid),
-                        similarity=sims.get(mid), rerank=rerank_scores.get(mid)))
+                        similarity=sims.get(mid), rerank=rerank_scores.get(mid),
+                        graph_rank=gr_rank.get(mid)))
     hits.sort(key=lambda h: h.score, reverse=True)
 
     above = []

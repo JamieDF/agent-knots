@@ -154,7 +154,11 @@ Reply with only a JSON object:
   "scope": "everywhere | workspace (only true for this repo)",
   "quote": "the few words in the transcript that show it",
   "said_by_user": true or false,
-  "change": "clear if the user says it's a change from now on, exception if they say it's a one-off, else empty"
+  "change": "clear if the user says it's a change from now on, exception if they say it's a one-off, else empty",
+  "entities": [{"name": "a thing it's about: a repo, tool, library, service, person or area of code",
+                "type": "repo | tool | library | service | person | area | concept"}],
+  "relations": [{"from": "entity name", "rel": "a short verb phrase, e.g. uses, replaced, runs on",
+                 "to": "entity name"}]
 }]}"""
 
 JUDGE_SYSTEM = """You compare a new memory with the closest memories already stored, for a team \
@@ -239,6 +243,8 @@ def extract(provider: ProviderConfig, text: str, label: str) -> list[dict[str, A
             "quote": scrub(str(f.get("quote") or ""))[:300],
             "said_by_user": bool(f.get("said_by_user")),
             "change": str(f.get("change") or "") if f.get("change") in ("clear", "exception") else "",
+            "entities": [e for e in (f.get("entities") or []) if isinstance(e, dict)][:8],
+            "relations": [r for r in (f.get("relations") or []) if isinstance(r, dict)][:8],
         })
     return clean
 
@@ -468,6 +474,7 @@ def _read_session(store: MemoryStore, provider: ProviderConfig, judge: service.J
                     store, hint=f["hint"], summary=f["summary"], points=f["points"], kind=f["kind"],
                     scope=u.project_id if f["workspace"] else "", source=src, saved_by="curator",
                     settings=settings, judge=judge, change=f["change"], said_by_user=f["said_by_user"],
+                    entities=f["entities"], relations=f["relations"],
                 )
             except ValueError:
                 continue

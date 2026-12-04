@@ -155,7 +155,22 @@ def make_memory_tools(session_manager: Any, session_id: str, project_id: str | N
             session_manager.memory_event(session_id, "saved", [saved.memory], outcome=saved.outcome)
         return saved.message()
 
-    return [search_memory, recall_memory, remember]
+    @_tool_dec(description=(
+        "What memory knows about one thing: a repo, tool, library, service, person or area of "
+        "code. Lists its relations (with what's no longer true) and the memories about it."))
+    def memory_about(entity: str) -> str:
+        """Look up one thing in memory's knowledge graph.
+
+        Args:
+            entity: Its name, such as "uv" or "the cockpit".
+
+        Returns:
+            Its relations to other things and the memories about it, with ids.
+        """
+        from agent_knots.memory import graph
+        return graph.about_text(_store(), entity)
+
+    return [search_memory, recall_memory, remember, memory_about]
 
 
 def _judge() -> service.Judge | None:

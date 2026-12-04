@@ -2631,6 +2631,8 @@ test.describe('memory', () => {
     await expect(page.getByText('Is memory helping? Last 30 days')).toBeVisible()
     await page.getByRole('tab', { name: 'Map' }).click()
     await expect(page.getByText(/Each dot is a memory|The map needs at least two memories/)).toBeVisible()
+    await page.getByRole('tab', { name: 'Graph' }).click()
+    await expect(page.getByText(/entities|No entities yet/).first()).toBeVisible()
   })
 
   test('export downloads every memory as JSON', async ({ page }) => {

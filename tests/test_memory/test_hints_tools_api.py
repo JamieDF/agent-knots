@@ -61,7 +61,7 @@ class TestHints:
 class TestTools:
     def test_search_recall_remember(self, with_embeddings):
         st = _seed()
-        search_memory, recall_memory, remember = make_memory_tools(None, "sess4", "ws-a")
+        search_memory, recall_memory, remember, _ = make_memory_tools(None, "sess4", "ws-a")
         out = search_memory(query="pytest uv sync")
         assert "[m-1]" in out and "recall_memory" in out
         text = recall_memory(memory_id="m-1")
@@ -82,7 +82,7 @@ class TestTools:
     def test_superseded_recall_says_so(self):
         st = _seed()
         st.supersede("m-1", "m-2", "Switched.")
-        _, recall_memory, _ = make_memory_tools(None, "sess5", None)
+        _, recall_memory, _, _ = make_memory_tools(None, "sess5", None)
         assert "No longer true: replaced by m-2" in recall_memory(memory_id="m-1")
 
 
@@ -95,7 +95,7 @@ class TestSessions:
         _seed()
         session = await mgr.start(mode="assistant", system_prompt="Help with pytest and uv sync")
         names = {getattr(t, "tool_name", getattr(t, "__name__", "")) for t in session._agent.tool_registry.registry.values()} if hasattr(session._agent, "tool_registry") else set()
-        assert {"search_memory", "recall_memory", "remember"} <= names
+        assert {"search_memory", "recall_memory", "remember", "memory_about"} <= names
         assert "## Related memories" in session._agent.system_prompt
 
         sent: list[str] = []

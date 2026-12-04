@@ -62,6 +62,19 @@ All notable changes to agent-knots are documented here.
   Export / Import (JSON). API: `/api/memory/tidy/run`,
   `/api/memory/review/run`, `/api/memory/suggestions`, `/api/memory/map`,
   `/api/memory/export`, `/api/memory/import`.
+- **Memory's knowledge graph.** Memories are linked to what they're
+  about: free entities (their workspace, task and the files they name)
+  plus the entities and relations the curator lists in its existing
+  reply, with no extra model calls. A name matches an existing entity by
+  alias, then by embedding similarity of 0.9 or more. Relations are
+  dated: replacing a memory ends its relations ("no longer true since"),
+  and an unsettled conflict marks them contested. Search uses the graph
+  as a third ranked list (memories about what the query names, then one
+  relation away). The Memory page gains a Graph tab with entity pages
+  (relations, aliases, memories, Merge with… and Rename), a memory's page
+  shows what it's About, and agents get a `memory_about(entity)` tool.
+  API: `/api/memory/graph`, `/api/memory/entities`,
+  `/api/memory/entities/{id}` (`/merge`, `/rename`).
 - **Settings → Prompts: see and change what agents are told.** Every
   agent's system prompt is now built from named layers (`prompts.py`):
   the built-in text for the lead or the agent's mode, your own

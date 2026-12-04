@@ -66,6 +66,14 @@ export function MemoryDetail({ id }: { id: string }) {
         {stateBadges(m)}
         <span style={hint}>Used in: {scopeLabel(m.scope, names)}</span>
       </div>
+      {d.about.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginBottom: 10 }}>
+          <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--mut)' }}>About</span>
+          {d.about.map(e => (
+            <Link key={e.id} to={`/memory?tab=graph&entity=${encodeURIComponent(e.id)}`} className="btn-secondary btn-small" style={{ textDecoration: 'none', minHeight: 28, padding: '0 10px', fontSize: 12.5 }}>{e.name}</Link>
+          ))}
+        </div>
+      )}
       {editing ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <input aria-label="Hint" value={draft.hint} onChange={e => setDraft({ ...draft, hint: e.target.value })} style={{ ...inputStyle, fontSize: 15, fontWeight: 600 }} />

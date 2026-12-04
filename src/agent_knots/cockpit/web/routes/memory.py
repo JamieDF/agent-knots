@@ -13,7 +13,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from agent_knots.memory import conflicts as mconflicts
-from agent_knots.memory import curator, llm, models, search, service, upkeep
+from agent_knots.memory import curator, graph, llm, models, search, service, upkeep
 from agent_knots.memory import settings as msettings
 from agent_knots.memory.store import IN_USE, KINDS, STATES, Memory, SourceIn
 
@@ -68,6 +68,10 @@ class CuratorTestIn(BaseModel):
 
 class SettleIn(BaseModel):
     outcome: str
+
+
+class RenameIn(BaseModel):
+    name: str
 
 
 class AcceptIn(BaseModel):
@@ -318,6 +322,46 @@ def create_router() -> APIRouter:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    # ── knowledge graph ──────────────────────────────────────────────────
+
+    @router.get("/api/memory/graph")
+    async def graph_view(center: str = Query(""), limit: int = Query(40, ge=2, le=200)):
+        return graph.neighbourhood(_store(), center or None, limit)
+
+    @router.get("/api/memory/entities")
+    async def list_entities(q: str = Query(""), limit: int = Query(200, ge=1, le=1000)):
+        return {"entities": graph.list_entities(_store(), q, limit)}
+
+    @router.get("/api/memory/entities/{entity_id}")
+    async def get_entity(entity_id: str):
+        d = graph.detail(_store(), entity_id)
+        if d is None:
+            raise HTTPException(status_code=404, detail="No such entity")
+        return d
+
+    @router.post("/api/memory/entities/{entity_id}/merge")
+    async def merge_entity(entity_id: str, body: MergeIn):
+        store = _store()
+        target = graph.find(store, body.into)
+        if target is None:
+            raise HTTPException(status_code=404, detail=f"No entity called {body.into!r}")
+        try:
+            e = graph.merge(store, entity_id, target.id)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail="No such entity") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"entity": asdict(e)}
+
+    @router.post("/api/memory/entities/{entity_id}/rename")
+    async def rename_entity(entity_id: str, body: RenameIn):
+        try:
+            return {"entity": asdict(graph.rename(_store(), entity_id, body.name))}
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail="No such entity") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     # ── review: unapproved, conflicts, activity ──────────────────────────
 
     @router.post("/api/memory/approve-all")
@@ -402,6 +446,9 @@ def create_router() -> APIRouter:
                               if m.superseded_by and store.get(m.superseded_by) else None),
             "conflicts": [{**c.to_dict(), "other": o.to_dict()} for c in store.conflicts_for(memory_id)
                           if (o := store.get(c.new_id if c.old_id == memory_id else c.old_id))],
+            "about": [asdict(e) for r in store._conn.execute(
+                "SELECT entity_id FROM memory_entities WHERE memory_id = ?", (memory_id,))
+                if (e := graph.get(store, r[0]))],
         }
 
     @router.post("/api/memory/{memory_id}/merge")
