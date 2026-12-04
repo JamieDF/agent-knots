@@ -157,6 +157,29 @@ def parse_chunk_ref(ref: str) -> str:
     return ref
 
 
+def _serialised(cls: type) -> type:
+    """Run every public method under write_lock. The SQLite connection is
+    shared by every thread, and agents call tools in parallel: two
+    unguarded searches at once can read each other's rows."""
+    import functools
+
+    for name, fn in list(vars(cls).items()):
+        if name.startswith("_") or not callable(fn):
+            continue
+
+        def wrap(f: Any) -> Any:
+            @functools.wraps(f)
+            def locked(*args: Any, **kwargs: Any) -> Any:
+                with write_lock:
+                    return f(*args, **kwargs)
+
+            return locked
+
+        setattr(cls, name, wrap(fn))
+    return cls
+
+
+@_serialised
 class KnowledgeStore:
     def __init__(self, db_path: Path) -> None:
         self._db_path = Path(db_path)

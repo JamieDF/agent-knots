@@ -278,6 +278,6 @@ class TestAPI:
             )
         ).json()
         assert out["chunk_tokens"] == 100 and out["hints"]["limit"] == 4
-        assert out["hints"]["cutoff"] == 0.6
+        assert out["hints"]["cutoff"] == 0.65
         t = (await client.post("/api/knowledge/settings/test-summary", json={})).json()
         assert t["ok"]

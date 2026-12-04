@@ -248,7 +248,9 @@ def index_kb(kb_id: str, settings: KnowledgeSettings | None = None) -> dict[str,
     embed_missing(store, kb_id=kb_id)
     if settings.summaries:
         _progress(phase="summaries", done=0, total=store.counts(kb_id)["unsummarised"])
-        summarise_missing(store, settings, kb_id=kb_id)
+        _done, problem = summarise_missing(store, settings, kb_id=kb_id)
+        if problem:
+            store.log(kb_id, "summaries", "Summaries are waiting: the model didn't answer", problem)
     return total
 
 
@@ -331,7 +333,9 @@ def summarise(store: KnowledgeStore, doc: Document, settings: KnowledgeSettings)
 
 def summarise_missing(
     store: KnowledgeStore, settings: KnowledgeSettings, *, kb_id: str = "", limit: int = 500
-) -> int:
+) -> tuple[int, str]:
+    """Summarise documents that have none. Returns how many, and why it
+    stopped early (the model's error) or ""."""
     from agent_knots.memory.models import ModelError
 
     done = 0
@@ -349,12 +353,12 @@ def summarise_missing(
                     progressed = True
             except ModelError as exc:
                 logger.info("knowledge: summary skipped: %s", exc)
-                return done
+                return done, str(exc)
             done += 1
             _progress(done=done)
         if not progressed:
             break
-    return done
+    return done, ""
 
 
 # ── the refresh loop ───────────────────────────────────────────────────
@@ -377,14 +381,35 @@ def due_kbs(
     return out
 
 
+RETRY_SECONDS = 30 * 60
+_retried: dict[str, float] = {}
+
+
+def unfinished_kbs(store: KnowledgeStore, now: float | None = None) -> list[str]:
+    """Knowledge bases with chunks not embedded or documents not
+    summarised (a model was down), retried at most every 30 minutes."""
+    now = now or time.time()
+    out = []
+    for kb in store.list_kbs():
+        if not kb.enabled or now - _retried.get(kb.id, 0) < RETRY_SECONDS:
+            continue
+        c = store.counts(kb.id)
+        if c["unembedded"] or c["unsummarised"]:
+            _retried[kb.id] = now
+            out.append(kb.id)
+    return out
+
+
 async def refresh_loop() -> None:
     """Started by the server: once a minute, queue knowledge bases whose
-    sources are due a check."""
+    sources are due a check, or whose embeddings or summaries are
+    unfinished."""
     while True:
         try:
             settings = load_settings()
             if settings.enabled:
-                for kb_id in due_kbs(_store(), settings):
+                store = _store()
+                for kb_id in dict.fromkeys(due_kbs(store, settings) + unfinished_kbs(store)):
                     queue(kb_id)
         except asyncio.CancelledError:
             raise

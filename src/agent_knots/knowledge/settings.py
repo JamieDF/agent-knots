@@ -17,10 +17,12 @@ from agent_knots.storage.blobs import KEY_KNOWLEDGE, get_blob, set_blob
 class KnowledgeHints:
     limit: int = 3
     # Like memory's cut-offs: cosine similarity without a reranker, the
-    # reranker's score with one. Doc chunks are longer than memories, so
-    # they score a little differently; tune against real documents.
-    cutoff: float = 0.6
-    rerank_cutoff: float = 0.02
+    # reranker's score with one. Measured on real docs (bge-small and the
+    # ms-marco MiniLM reranker, Dec 2026): relevant chunks reranked 0.3 to
+    # 1.0 and unrelated ones under 0.015; similarity put relevant chunks at
+    # 0.68 to 0.86 and unrelated ones as high as 0.62.
+    cutoff: float = 0.65
+    rerank_cutoff: float = 0.05
 
 
 @dataclass
