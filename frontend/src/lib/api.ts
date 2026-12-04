@@ -825,7 +825,7 @@ export interface MemorySettings {
   embeddings: MemoryEndpoint; reranker: MemoryEndpoint; rerank_cap_tokens: number
   curator: { enabled: boolean; provider: string; every_hours: number }
   approval: Record<'curator' | 'remember' | 'task_summary', 'use' | 'hold'>
-  hints: { limit: number; cutoff: number; inline_strong: boolean; inline_above: number }
+  hints: { limit: number; cutoff: number; rerank_cutoff: number; inline_strong: boolean; inline_above: number }
   upkeep: { tidy_enabled: boolean; tidy_hour: number; review_enabled: boolean; review_weekday: number; review_hour: number }
 }
 
@@ -906,7 +906,7 @@ export async function fetchCuratorStatus(): Promise<CuratorStatus> {
   return apiFetch('/api/memory/curator')
 }
 
-/** Read now: every unread session, newest first. */
+/** Read now: every unread session, oldest first. */
 export async function runCurator(): Promise<CuratorStatus & { started: boolean }> {
   return apiFetch('/api/memory/curator/run', jsonInit('POST', { backfill: true }))
 }

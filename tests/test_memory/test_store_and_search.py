@@ -147,6 +147,29 @@ class TestSearch:
         assert [h.memory.hint for h in res.hits] == ["pytest needs uv"]
         assert "/v1/embeddings" in fake_models.calls and "/v1/rerank" in fake_models.calls
 
+    def test_reranker_scores_have_their_own_cutoff(self, with_embeddings, monkeypatch):
+        from agent_knots.memory import models
+        s = msettings.load()
+        s.reranker = msettings.Endpoint(api="tei", url="http://x")
+        s.hints.cutoff, s.hints.rerank_cutoff = 0.6, 0.01
+        msettings.save(s)
+        st = memory_store()
+        service.save(st, hint="pytest needs uv", source=_src(), saved_by="remember")
+        service.save(st, hint="commit as Jamie", source=_src(), saved_by="remember")
+        # A cross-encoder scores a relevant memory far under 0.6.
+        monkeypatch.setattr(models, "rerank", lambda ep, q, texts, cap=240: [
+            0.05 if "pytest" in t else 0.0005 for t in texts])
+        res = search(st, "write a test")
+        assert res.cutoff == 0.01 and [h.memory.hint for h in res.hits] == ["pytest needs uv"]
+        assert [h.memory.hint for h in res.below_cutoff] == ["commit as Jamie"]
+
+    def test_judge_sees_a_memory_still_waiting_for_its_vector(self, with_embeddings):
+        st = memory_store()
+        st.create("Local dev uses SQLite for shop-api")   # saved while embeddings were down
+        cand = service.Candidate("Local dev uses Postgres for shop-api")
+        vec = service.embedding_for(cand.text())[0]
+        assert "m-1" in [m.id for m, sim in service.closest(st, cand, vec, "") if sim >= service.RELATED]
+
 
 class TestSave:
     def test_repeat_adds_source_not_duplicate(self, with_embeddings):

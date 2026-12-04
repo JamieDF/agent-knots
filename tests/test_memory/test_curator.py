@@ -111,6 +111,55 @@ class TestFiveCases:
         assert st.get(out.memory.id).state == "active"
         assert not st.conflicts()
 
+    def test_only_the_user_makes_a_clear_change(self):
+        st = memory_store()
+        m = _save(st, "Local dev uses SQLite").memory
+        out = _save(st, "Local dev uses Postgres", session="s2",
+                    judge=_judge(Decision("contradicts", m.id, "clear_change")))
+        assert out.outcome == "conflict" and st.get(m.id).state == "conflict"
+
+    def test_conflict_days_come_from_the_session(self):
+        st = memory_store()
+        old = _save(st, "Use uv for installs").memory
+        _save(st, "Use pip for installs", session="s2",
+              judge=_judge(Decision("contradicts", old.id, "unclear")))
+        # Read in one pass today, said on two different days.
+        _save(st, "Use pip for installs", session="s3", when=time.time() - 3 * 86400)
+        r = _save(st, "Use pip for installs", session="s4", when=time.time() - 86400)
+        assert r.settled and r.settled[-1]["outcome"] == "take_new"
+        assert st.get(old.id).state == "superseded"
+
+    def test_per_workspace_in_one_workspace_is_a_conflict(self):
+        st = memory_store()
+        m = _save(st, "Local dev uses SQLite", project="ws-a").memory
+        out = _save(st, "Local dev uses Postgres", session="s2", project="ws-a",
+                    judge=_judge(Decision("per_workspace", m.id)))
+        assert out.outcome == "conflict" and st.get(m.id).state == "conflict"
+
+    def test_clear_change_keeps_the_rest_of_the_memory(self):
+        st = memory_store()
+        m = _save(st, "shop-web: pnpm only; tests in tests/").memory
+        out = _save(st, "Tests sit next to their components", session="s2", change="clear",
+                    said_by_user=True, judge=_judge(Decision(
+                        "contradicts", m.id, "clear_change", merged={
+                            "hint": "shop-web: pnpm only; tests next to their components",
+                            "summary": "", "points": []})))
+        assert out.outcome == "replaced"
+        assert out.memory.hint == "shop-web: pnpm only; tests next to their components"
+        assert st.get(m.id).state == "superseded"
+
+    def test_clear_change_ends_the_conflict_on_both_sides(self):
+        st = memory_store()
+        old = _save(st, "Tests go in tests/").memory
+        mid = _save(st, "Tests sit next to components", session="s2",
+                    judge=_judge(Decision("contradicts", old.id, "unclear"))).memory
+        out = _save(st, "From now on tests sit beside components", session="s3", change="clear",
+                    said_by_user=True, judge=_judge(Decision("contradicts", old.id, "unclear")))
+        assert out.outcome == "replaced" and not st.conflicts("open")
+        assert st.get(mid.id).state == "active"
+        conflicts.apply_undo(st, out.undo)
+        assert st.get(mid.id).state == "conflict" and len(st.conflicts("open")) == 1
+
     def test_old_way_seen_first_means_exception(self):
         st = memory_store()
         old = _save(st, "Use uv for installs").memory
@@ -184,7 +233,7 @@ class TestCurator:
     def test_read_now_reads_once_and_undo(self, chat_model, fake_chat):
         _add_session("sa", [("user", "Always commit as Jamie please"), ("message", "Will do")])
         _add_session("sb", [("user", "Nothing to remember here"), ("message", "ok")],
-                     ts=time.time() - 7200)
+                     ts=time.time() - 1800)
         fake_chat.extract = [{"memories": [{
             "hint": "Commit as Jamie", "summary": "Jamie wants commits authored as Jamie.",
             "kind": "preference", "scope": "everywhere", "quote": "Always commit as Jamie",
@@ -212,6 +261,11 @@ class TestCurator:
         _add_session("new", [("user", "fresh"), ("message", "ok")], ts=time.time() + 5)
         curator.run_pass(backfill=False)
         assert [u.session_id for u in curator.unread_sessions()] == ["old"]
+
+    def test_read_now_reads_oldest_first(self, chat_model):
+        _add_session("newer", [("user", "b"), ("message", "ok")], ts=time.time() - 3600)
+        _add_session("older", [("user", "a"), ("message", "ok")], ts=time.time() - 7200)
+        assert [u.session_id for u in curator.unread_sessions()] == ["older", "newer"]
 
     def test_live_sessions_wait_until_idle(self, chat_model):
         _add_session("busy", [("user", "hi"), ("message", "hello")], state="live", ts=time.time())

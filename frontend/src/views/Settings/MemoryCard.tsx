@@ -251,12 +251,19 @@ export function MemoryCard() {
             {[0, 1, 2, 3, 4, 5, 6, 8, 10].map(n => <option key={n} value={n}>{n === 0 ? 'None' : n}</option>)}
           </select>
         </Setting>
-        <Setting name="Score cut-off" help="Weaker matches never become hints. With embeddings this is close to similarity, so it depends on the model.">
+        <Setting name="Score cut-off" help="Weaker matches never become hints. Without a reranker this is close to embedding similarity, so it depends on the model.">
           <input aria-label="Score cut-off" type="range" min={0} max={1} step={0.05} value={s.hints.cutoff}
             onChange={e => setS({ ...s, hints: { ...s.hints, cutoff: Number(e.target.value) } })}
             onMouseUp={() => save({ hints: s.hints })} onTouchEnd={() => save({ hints: s.hints })} onKeyUp={() => save({ hints: s.hints })}
             style={{ width: 160, accentColor: 'var(--acc)' }} />
           <span style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--ink)', width: 34 }}>{s.hints.cutoff.toFixed(2)}</span>
+        </Setting>
+        <Setting name="Reranker cut-off" help="The same, for reranker scores, used whenever a reranker is set. Cross-encoders score a relevant memory far lower than an answer to a question, so this sits much lower.">
+          <input aria-label="Reranker cut-off" type="range" min={0} max={0.2} step={0.005} value={s.hints.rerank_cutoff}
+            onChange={e => setS({ ...s, hints: { ...s.hints, rerank_cutoff: Number(e.target.value) } })}
+            onMouseUp={() => save({ hints: s.hints })} onTouchEnd={() => save({ hints: s.hints })} onKeyUp={() => save({ hints: s.hints })}
+            style={{ width: 160, accentColor: 'var(--acc)' }} />
+          <span style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--ink)', width: 34 }}>{s.hints.rerank_cutoff.toFixed(3)}</span>
         </Setting>
         <Setting name="Inline a very strong match" help="Puts the top memory's full text in the prompt instead of a one-line hint.">
           <Toggle checked={s.hints.inline_strong} onChange={v => save({ hints: { ...s.hints, inline_strong: v } })} label="Inline a very strong match" />

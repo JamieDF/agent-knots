@@ -64,6 +64,8 @@ class Candidate:
     # "from now on"), "exception" ("just this once") or "" (no sign).
     change: str = ""
     said_by_user: bool = False
+    # The workspace the session it came from was in, for the judge.
+    workspace: str = ""
 
     def text(self) -> str:
         return "\n".join([self.hint, self.summary, *self.points])
@@ -125,11 +127,17 @@ def closest(
     another workspace are included: "different per workspace" needs them."""
     out: list[tuple[str, float]] = []
     if vec is not None:
-        for mid, (v, _sc, state) in store.vectors().items():
+        vectors = store.vectors()
+        for mid, (v, _sc, state) in vectors.items():
             if state in states:
                 out.append((mid, models.dot(vec, v)))
         out.sort(key=lambda x: -x[1])
         out = out[:limit]
+        # Memories still waiting for a vector would be invisible here:
+        # keyword matches among them are shown to the judge too.
+        waiting = [mid for mid in store.keyword_search(cand.text(), limit) if mid not in vectors]
+        found = store.get_many(waiting)
+        out += [(mid, RELATED) for mid in waiting if mid in found and found[mid].state in states]
     else:
         hint = cand.hint.strip().lower()
         for rank, mid in enumerate(store.keyword_search(cand.text(), limit * 2)):
@@ -161,16 +169,19 @@ def save(
     update_id: str | None = None, settings: MemorySettings | None = None,
     judge: Judge | None = None, change: str = "", said_by_user: bool = False,
     entities: list[dict] | None = None, relations: list[dict] | None = None,
+    when: float | None = None,
 ) -> Saved:
     """saved_by: "you", "remember", "curator" or "task_summary"; it picks
     the starting confidence and, through the approval setting, whether
     the memory is used straight away or held. entities and relations
     (from the curator's reply) go to the knowledge graph, with the free
-    ones (workspace, task, files)."""
+    ones (workspace, task, files). when: the time it was said (the
+    session's, when the curator reads an old one); conflicts count days
+    by it."""
     settings = settings or load_settings()
     saved = _save(store, hint=hint, summary=summary, points=points, kind=kind, scope=scope,
                   source=source, saved_by=saved_by, update_id=update_id, settings=settings,
-                  judge=judge, change=change, said_by_user=said_by_user)
+                  judge=judge, change=change, said_by_user=said_by_user, when=when)
     if saved.outcome != "exception":
         from agent_knots.memory import graph
         current = store.get(saved.memory.id) or saved.memory
@@ -183,11 +194,13 @@ def _save(
     store: MemoryStore, *, hint: str, summary: str, points: list[str] | None, kind: str,
     scope: str, source: SourceIn, saved_by: str, update_id: str | None,
     settings: MemorySettings, judge: Judge | None, change: str, said_by_user: bool,
+    when: float | None = None,
 ) -> Saved:
     hint, summary, points = clean_text(hint, summary, points)
     if not hint:
         raise ValueError("A memory needs a hint: one line saying what it is")
-    cand = Candidate(hint, summary, points, kind, scope, change, said_by_user)
+    cand = Candidate(hint, summary, points, kind, scope, change, said_by_user,
+                     workspace=source.project_id)
     text = cand.text()
 
     if update_id:
@@ -197,7 +210,7 @@ def _save(
     near = closest(store, cand, vec, scope)
     same_scope = [(m, s) for m, s in near if not (m.scope and scope and m.scope != scope)]
     if same_scope and same_scope[0][1] >= SAME:
-        return _repeat(store, same_scope[0][0], source, "Very close to an existing memory.")
+        return _repeat(store, same_scope[0][0], source, "Very close to an existing memory.", when)
 
     related = [m for m, s in near if s >= RELATED]
     decision = Decision()
@@ -211,6 +224,19 @@ def _save(
     if decision.case != "new" and target is None:
         decision = Decision(why=decision.why)
 
+    def changed_text() -> dict[str, Any]:
+        """For a contradiction of a memory that also says other things
+        still true: the judge's rewrite of it with the new way, so
+        replacing it doesn't lose the rest."""
+        merged = decision.merged or {}
+        h = str(merged.get("hint") or "").strip()
+        if not h:
+            return {}
+        mh, ms, mp = clean_text(h, str(merged.get("summary") or ""),
+                                [str(p) for p in (merged.get("points") or [])])
+        mv, mm = embedding_for("\n".join([mh, ms, *mp]), settings)
+        return {"hint": mh, "summary": ms, "points": mp, "embedding": mv, "embed_model": mm}
+
     def create(**over: Any) -> Memory:
         you = saved_by == "you"
         held = not you and settings.starts_held(saved_by)
@@ -220,10 +246,18 @@ def _save(
             "embedding": vec, "embed_model": model,
         }
         args.update(over)
-        return store.create(hint, summary, points, **args)
+        text = {k: args.pop(k) for k in ("hint", "summary", "points") if k in args}
+        return store.create(text.get("hint", hint), text.get("summary", summary),
+                            text.get("points", points), **args)
 
     if decision.case == "same" and target is not None:
-        return _repeat(store, target, source, decision.why)
+        return _repeat(store, target, source, decision.why, when)
+
+    # "Different per workspace" only holds across two workspaces. Within
+    # one, it's a contradiction the judge couldn't place.
+    if (decision.case == "per_workspace" and target is not None
+            and (target.scope or _home_workspace(store, target)) == source.project_id):
+        decision = Decision("contradicts", target.id, "unclear", why=decision.why)
 
     if decision.case == "adds_detail" and target is not None:
         merged = decision.merged or {}
@@ -253,19 +287,30 @@ def _save(
             kind_of = "clear_change"
         elif change == "exception":
             kind_of = "exception"
+        elif kind_of == "clear_change" and not said_by_user:
+            # Only you can make a clear change: an agent switching on its
+            # own is unclear, and evidence over later sessions decides.
+            kind_of = "unclear"
         if kind_of == "exception":
             return Saved(target, "exception", decision.why or "An exception; the old memory stands.", target)
         if kind_of == "clear_change":
-            m = create()
+            m = create(**changed_text())
             undo = [{"op": "delete", "id": m.id},
                     {"op": "fields", "id": target.id, "state": target.state,
                      "superseded_by": target.superseded_by, "superseded_at": target.superseded_at,
                      "reason": target.reason}]
             store.supersede(target.id, m.id, f"Replaced by {m.id}: a clear change.")
             for c in store.conflicts_for(target.id):
+                undo.append({"op": "reopen_conflict", "conflict_id": c.id})
                 store.update_conflict(c.id, state="settled", outcome="replaced")
+                # The other side was waiting on this one: it's no longer
+                # in conflict with anything.
+                other = store.get(c.new_id if c.old_id == target.id else c.old_id)
+                if other is not None and other.state == "conflict":
+                    undo.append({"op": "fields", "id": other.id, "state": other.state})
+                    store.restore_fields(other.id, state="active")
             return Saved(m, "replaced", decision.why, target, undo)
-        m = create()
+        m = create(**changed_text())
         c, undo = conflicts.open_between(store, target.id, m.id)
         m2 = store.get(m.id) or m
         return Saved(m2, "conflict", decision.why, target, [{"op": "delete", "id": m.id}, *undo])
@@ -274,7 +319,8 @@ def _save(
     return Saved(m, "added", decision.why, None, [{"op": "delete", "id": m.id}])
 
 
-def _repeat(store: MemoryStore, m: Memory, source: SourceIn, why: str) -> Saved:
+def _repeat(store: MemoryStore, m: Memory, source: SourceIn, why: str,
+            when: float | None = None) -> Saved:
     before = m.confidence
     already = bool(source.session_id) and store.has_source_session(m.id, source.session_id)
     m2 = store.reinforce(m.id, source)
@@ -284,7 +330,7 @@ def _repeat(store: MemoryStore, m: Memory, source: SourceIn, why: str) -> Saved:
                      "confidence": before})
     settled: list[dict] = []
     if source.session_id and not already:
-        settled, more = conflicts.on_seen(store, m.id, source.session_id)
+        settled, more = conflicts.on_seen(store, m.id, source.session_id, when)
         undo += more
         m2 = store.get(m.id) or m2
     return Saved(m2, "repeat", why, None, undo, settled)

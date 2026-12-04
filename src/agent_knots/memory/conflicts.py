@@ -82,7 +82,8 @@ def settle(store: MemoryStore, c: Conflict, outcome: str) -> list[dict]:
     return undo
 
 
-def on_seen(store: MemoryStore, memory_id: str, session_id: str) -> tuple[list[dict], list[dict]]:
+def on_seen(store: MemoryStore, memory_id: str, session_id: str,
+            when: float | None = None) -> tuple[list[dict], list[dict]]:
     """A memory was backed up again by a session. Moves any open conflict
     it's part of along. Returns (what happened, undo steps)."""
     happened: list[dict] = []
@@ -96,7 +97,7 @@ def on_seen(store: MemoryStore, memory_id: str, session_id: str) -> tuple[list[d
         if any(s.get("session_id") == session_id for s in c.seen):
             continue
         undo.append({"op": "conflict_seen", "conflict_id": c.id, "seen": list(c.seen)})
-        c.seen.append({"session_id": session_id, "day": day()})
+        c.seen.append({"session_id": session_id, "day": day(when)})
         store.update_conflict(c.id, seen=c.seen)
         if c.days_seen() >= c.needed:
             undo += settle(store, c, "take_new")

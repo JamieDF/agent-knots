@@ -67,6 +67,7 @@ class SearchResult:
     hits: list[Hit] = field(default_factory=list)
     below_cutoff: list[Hit] = field(default_factory=list)
     mode: str = "keyword"     # "keyword", "hybrid" or "hybrid+rerank"
+    cutoff: float = 0.0       # the cut-off the hits were held to
     note: str = ""            # e.g. why it fell back to keywords
 
 
@@ -83,6 +84,9 @@ def search(
     diversify: bool = True,
 ) -> SearchResult:
     settings = settings or load_settings()
+    # Reranker scores sit on their own scale, so they get their own
+    # cut-off unless the caller names one for both.
+    rerank_cutoff = settings.hints.rerank_cutoff if cutoff is None else cutoff
     cutoff = settings.hints.cutoff if cutoff is None else cutoff
     exclude = exclude or set()
     query = (query or "").strip()
@@ -156,6 +160,11 @@ def search(
         m = candidates[mid]
         if mid in rerank_scores:
             relevance = rerank_scores[mid]
+        elif rerank_scores:
+            # Below the reranked top: weaker by the fused ranking, and a
+            # similarity can't be compared with reranker scores. Listed
+            # in search, never a hint.
+            relevance = 0.0
         elif mid in sims:
             relevance = min(1.0, sims[mid] + (0.05 if mid in kw_rank else 0.0))
         elif mid in kw_rank:
@@ -175,9 +184,10 @@ def search(
                         graph_rank=gr_rank.get(mid)))
     hits.sort(key=lambda h: h.score, reverse=True)
 
+    result.cutoff = rerank_cutoff if rerank_scores else cutoff
     above = []
     for h in hits:
-        (above if h.relevance >= cutoff else result.below_cutoff).append(h)
+        (above if h.relevance >= result.cutoff else result.below_cutoff).append(h)
     if not (diversify and qvec is not None):
         result.hits = above[:limit]
         return result
@@ -239,8 +249,13 @@ def embedding_for(text: str, settings: MemorySettings | None = None) -> tuple[li
     ep = settings.embeddings
     if not ep.configured:
         return None, ""
-    try:
-        return models.embed(ep, [text])[0], ep.model or ep.url
-    except models.ModelError as exc:
-        logger.info("memory embed deferred: %s", exc)
-        return None, ""
+    # One retry: a memory saved without a vector is invisible to meaning
+    # search and to the judge until the next tidy fills it in, and a box
+    # that is also serving the chat model can be slow to answer once.
+    for attempt in (1, 2):
+        try:
+            return models.embed(ep, [text])[0], ep.model or ep.url
+        except models.ModelError as exc:
+            if attempt == 2:
+                logger.info("memory embed deferred: %s", exc)
+    return None, ""

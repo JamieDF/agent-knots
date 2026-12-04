@@ -36,6 +36,12 @@ class HintSettings:
     # embeddings this is close to cosine similarity, so it depends on the
     # model; 0.6 suits bge-small.
     cutoff: float = 0.6
+    # The same, for reranker scores, used whenever a reranker is set.
+    # Cross-encoders such as ms-marco MiniLM give a relevant memory a
+    # fraction of what they give a passage that answers a question, so
+    # this sits far lower: against real sessions, relevant memories
+    # scored 0.01 to 0.8 and unrelated ones under 0.003.
+    rerank_cutoff: float = 0.01
     # Put the top memory's full text in the prompt when it scores this
     # high, instead of a one-line hint.
     inline_strong: bool = False
@@ -122,6 +128,7 @@ def from_dict(d: Any) -> MemorySettings:
                 s.approval[src] = approval[src]
     s.hints.limit = max(0, min(20, s.hints.limit))
     s.hints.cutoff = max(0.0, min(1.0, s.hints.cutoff))
+    s.hints.rerank_cutoff = max(0.0, min(1.0, s.hints.rerank_cutoff))
     s.curator.every_hours = max(0.25, s.curator.every_hours)
     return s
 

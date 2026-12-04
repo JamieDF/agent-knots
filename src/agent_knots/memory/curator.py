@@ -10,8 +10,8 @@ twice.
 
 It never reads old sessions on its own: the scheduled pass only reads
 sessions active since memory's curator first ran. Older ones wait for
-"Read now" on the Memory page, which reads everything unread, newest
-first, and can be stopped.
+"Read now" on the Memory page, which reads everything unread, oldest
+first (in the order things were said), and can be stopped.
 
 When you approve a task, it also writes a short lesson about what was
 done and why, scoped to that task's workspace (summarize_task).
@@ -207,11 +207,19 @@ Reply with only a JSON object:
 JUDGE_SYSTEM = """You compare a new memory with the closest memories already stored, for a team \
 of coding agents. Decide which ONE case it is:
 - same: it says the same thing as one existing memory (wording may differ)
-- adds_detail: it's about the same thing as one existing memory and adds something true to it; \
-give the merged text
+- adds_detail: it's about the same thing as one existing memory and adds something true that a \
+future session would need; give the merged text. The merged hint stays one line under 120 \
+characters and still says plainly what the memory is; put detail in the summary and points. \
+Passing details (a version number, a path seen once) aren't worth adding: call that same
 - contradicts: it disagrees with one existing memory
 - per_workspace: it disagrees with one, but because they're about different repos or workspaces
 - new: none of the above
+
+For contradicts, if the existing memory also says other things that still hold, give "merged": \
+the existing memory rewritten with the new way in place of the old, keeping everything else.
+
+Workspaces: a memory with a workspace is only true there. Two memories that disagree but come \
+from different workspaces are per_workspace; from the same workspace, they contradict.
 
 For contradicts, also say which kind:
 - exception: a one-off ("just this once", "for this PR", tied to one task)
@@ -221,7 +229,7 @@ For contradicts, also say which kind:
 Reply with only a JSON object:
 {"case": "...", "target": "the existing memory's id, or empty for new",
  "contradiction": "exception | clear_change | unclear, or empty",
- "merged": {"hint": "...", "summary": "...", "points": ["..."]} only for adds_detail,
+ "merged": {"hint": "...", "summary": "...", "points": ["..."]} for adds_detail, or as above,
  "why": "one short sentence"}"""
 
 SUMMARY_SYSTEM = """A task was just approved. From its transcript, write ONE short lesson for \
@@ -249,6 +257,7 @@ def make_judge(provider: ProviderConfig) -> service.Judge:
             f"  {cand.hint}\n  {cand.summary}\n"
             + "".join(f"  - {p}\n" for p in cand.points)
             + f"  kind: {cand.kind}; said by the user: {'yes' if cand.said_by_user else 'no'}"
+            + (f"; from a session in workspace {cand.workspace}" if cand.workspace else "")
             + (f"; the transcript marks it as: {cand.change}" if cand.change else "")
             + "\n\nClosest existing memories:\n"
             + "\n".join(_memory_line(m) for m in near)
@@ -266,11 +275,14 @@ def make_judge(provider: ProviderConfig) -> service.Judge:
     return judge
 
 
-def extract(provider: ProviderConfig, text: str, label: str, day: str = "") -> list[dict[str, Any]]:
+def extract(provider: ProviderConfig, text: str, label: str, day: str = "",
+            workspace: str = "") -> list[dict[str, Any]]:
     # The model can't know the date, and invents one when asked for real
-    # dates without it.
+    # dates without it. Without the workspace it names the repo after
+    # whatever the session talked about.
     when = f"\nDate of this excerpt: {day}" if day else ""
-    user = f"Session: {label}{when}\n\nTranscript excerpt:\n{text}"
+    where = f"\nWorkspace (repo): {workspace}" if workspace else ""
+    user = f"Session: {label}{where}{when}\n\nTranscript excerpt:\n{text}"
     out = llm.chat_json(provider, EXTRACT_SYSTEM, user, max_tokens=1500)
     found = out.get("memories")
     if not isinstance(found, list):
@@ -317,7 +329,9 @@ def _conn():
 
 
 def unread_sessions(*, since: float | None = None, idle_only: bool = True) -> list[Unread]:
-    """Sessions with conversation the curator hasn't read, newest first.
+    """Sessions with conversation the curator hasn't read, oldest first:
+    read in the order things were said, so an old session can't look
+    like it contradicts what a newer one already changed.
     since: only sessions active at or after this time. idle_only: leave
     out live sessions that were active in the last IDLE_SECONDS."""
     rows = _conn().execute(
@@ -329,7 +343,7 @@ def unread_sessions(*, since: float | None = None, idle_only: bool = True) -> li
         "LEFT JOIN sessions s ON s.id = e.session_id "
         "GROUP BY e.session_id "
         "HAVING SUM(e.id > COALESCE(c.last_event, 0) AND e.type IN ('user', 'message')) > 0 "
-        "ORDER BY last_ts DESC"
+        "ORDER BY last_ts ASC"
     ).fetchall()
     now = time.time()
     out: list[Unread] = []
@@ -461,6 +475,13 @@ def run_pass(*, backfill: bool, settings: MemorySettings | None = None,
         progress.error, progress.started_at = "", time.time()
         progress.stop.clear()
         judge = make_judge(provider)
+        # Vectors missed while the endpoint was down, so the judge sees
+        # every memory by meaning.
+        try:
+            from agent_knots.memory.search import embed_missing
+            embed_missing(store, settings, 32, 500)
+        except ModelError as exc:
+            logger.info("curator: embeddings still down: %s", exc)
         items: list[dict[str, Any]] = []
         undo: list[dict] = []
         read = 0
@@ -516,7 +537,7 @@ def _read_session(store: MemoryStore, provider: ProviderConfig, judge: service.J
         if progress.stop.is_set():
             break
         day = time.strftime("%Y-%m-%d", time.localtime(stamps.get(first, u.last_ts)))
-        for f in extract(provider, text, u.label, day):
+        for f in extract(provider, text, u.label, day, u.project_id):
             src = SourceIn(who="curator", session_id=u.session_id, task_id=u.task_id,
                            project_id=u.project_id, label=u.label, quote=f["quote"],
                            event_from=first, event_to=last)
@@ -526,6 +547,7 @@ def _read_session(store: MemoryStore, provider: ProviderConfig, judge: service.J
                     scope=u.project_id if f["workspace"] else "", source=src, saved_by="curator",
                     settings=settings, judge=judge, change=f["change"], said_by_user=f["said_by_user"],
                     entities=f["entities"], relations=f["relations"],
+                    when=stamps.get(last, u.last_ts),
                 )
             except ValueError:
                 continue

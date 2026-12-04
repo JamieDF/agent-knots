@@ -214,9 +214,11 @@ def create_router() -> APIRouter:
                 search.search, store, q, workspace=workspace, limit=limit, cutoff=0.0,
                 states=states or (*IN_USE, "held", "archived"), diversify=False,
             )
-            cutoff = msettings.load().hints.cutoff
             hits = [h for h in res.hits if (not kind or h.memory.kind == kind)
                     and (appr is None or h.memory.approved == appr)]
+            # The cut-off hints are held to: the reranker's when it scored.
+            s = msettings.load()
+            cutoff = s.hints.rerank_cutoff if res.mode.endswith("+rerank") else s.hints.cutoff
             return {"mode": res.mode, "note": res.note, "cutoff": cutoff,
                     "hits": [h.to_dict() for h in hits]}
         items, total = store.list(states=states or (*IN_USE, "held"), kind=kind,
