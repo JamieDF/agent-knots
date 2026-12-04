@@ -104,6 +104,20 @@ export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onTog
     )
   }
 
+  if (evt.type === 'memory' && evt.data?.kind === 'kb_hints') {
+    const docs = (evt.data?.docs as { id: string; heading: string; kb: string; kb_id: string }[] | undefined) ?? []
+    return (
+      <div style={{ fontSize: 11.5, color: 'var(--mut)', padding: '2px 0 2px 36px', display: 'flex', flexWrap: 'wrap', gap: '2px 8px', alignItems: 'baseline' }}>
+        <span style={{ color: 'var(--acc)', fontWeight: 600 }}>❖ {evt.message}</span>
+        {docs.map(d => (
+          <Link key={d.id} to={`/knowledge/${encodeURIComponent(d.kb_id)}/chunk/${d.id.split('#')[1]}`} title={`${d.heading} (${d.kb})`} style={{ color: 'var(--mut)', maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {d.heading}
+          </Link>
+        ))}
+      </div>
+    )
+  }
+
   if (evt.type === 'memory') {
     const mems = (evt.data?.memories as { id: string; hint: string }[] | undefined) ?? []
     const saved = evt.data?.kind === 'saved'

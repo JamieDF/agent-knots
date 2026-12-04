@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import DeskLayout from '../../components/DeskLayout'
 import { AppearanceCard } from './AppearanceCard'
 import { IntegrationsCard } from './IntegrationsCard'
+import { KnowledgeCard } from './KnowledgeCard'
 import { MemoryCard } from './MemoryCard'
 import { PlaygroundCard } from './PlaygroundCard'
 import { PoliciesCard } from './PoliciesCard'
@@ -20,6 +21,7 @@ const PAGES: { id: string; label: string; sub: string; body: () => ReactNode }[]
   { id: 'models', label: 'Models', sub: 'The model providers agents run on.', body: () => <ProvidersCard /> },
   { id: 'prompts', label: 'Prompts', sub: 'What agents are told: your instructions, the built-in prompts, and a preview.', body: () => <PromptsCard /> },
   { id: 'memory', label: 'Memory', sub: 'Models, schedule, approval and hints. The memories themselves are on the Memory page.', body: () => <MemoryCard /> },
+  { id: 'knowledge', label: 'Knowledge', sub: 'Hints, chunking, refresh and summaries. The knowledge bases themselves are on the Knowledge page.', body: () => <KnowledgeCard /> },
   { id: 'workspaces', label: 'Workspaces', sub: 'The folders and repos agents work in.', body: () => <><WorkspacesCard /><PlaygroundCard /></> },
   { id: 'tools', label: 'Tools', sub: 'What agents can use, the rules they follow, and how finished work lands.', body: () => <><ToolsCard /><PoliciesCard /><IntegrationsCard /></> },
   { id: 'vault', label: 'Vault', sub: 'Encrypted credentials agents can use without seeing.', body: () => <VaultCard /> },

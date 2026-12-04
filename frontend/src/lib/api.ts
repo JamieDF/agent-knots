@@ -997,3 +997,132 @@ export async function importMemories(data: unknown): Promise<{ added: number; sk
 export async function undoMemoryActivity(id: number): Promise<void> {
   await apiFetch(`/api/memory/activity/${id}/undo`, jsonInit('POST'))
 }
+
+// ── knowledge bases ─────────────────────────────────────────────────────────
+
+export type KbSourceKind = 'folder' | 'repo_path' | 'url' | 'upload'
+export type KbTarget = 'everywhere' | 'workspace' | 'role' | 'workspace_role' | 'lead'
+export type KbAdditions = 'off' | 'hold' | 'use'
+
+export interface KbSource {
+  id: string; kb_id: string; kind: KbSourceKind | 'agent'; location: string
+  options: Record<string, unknown>; created_at: number; checked_at: number | null; error: string
+}
+export interface KbAttachment { kb_id?: string; target: KbTarget; workspace: string; role: string; mode: 'hints' | 'search'; id?: number }
+export interface KbCounts { documents: number; held: number; chunks: number; unembedded: number; unsummarised: number }
+export interface KbStatus { state: 'idle' | 'queued' | 'indexing'; phase?: string; done?: number; total?: number; current?: string }
+export interface KbActivity { id: number; ts: number; kind: string; title: string; detail: string }
+
+/** A knowledge base: documents the user brought in for agents. */
+export interface KnowledgeBase {
+  id: string; name: string; description: string; enabled: boolean; agent_additions: KbAdditions
+  created_at: number; updated_at: number; indexed_at: number | null
+  counts: KbCounts; sources: KbSource[]; attachments: KbAttachment[]; status: KbStatus
+  uses_30d: Record<string, number>; activity?: KbActivity[]
+}
+
+export interface KbDocument {
+  id: string; kb_id: string; source_id: string; path: string; title: string; summary: string
+  modified_at: number | null; indexed_at: number; state: 'active' | 'held' | 'rejected'
+  author: string; session_id: string; task_id: string; project_id: string; about: string; reason: string
+  chunks: number; hinted: number; opened: number; source_kind?: string
+  kb_name?: string; text?: string
+}
+export interface KbChunk { id: string; kb_id: string; document_id: string; position: number; heading: string; text: string; tokens: number; has_embedding: boolean }
+export interface KbHit {
+  chunk: KbChunk; document: KbDocument; kb_name: string; ref: string; relevance: number
+  keyword_rank: number | null; meaning_rank: number | null; similarity: number | null; rerank: number | null
+}
+export interface KnowledgeSettings {
+  enabled: boolean; chunk_tokens: number; overlap_tokens: number; max_file_mb: number
+  summaries: boolean; summary_provider: string; refresh_hours: number; max_pages: number
+  hints: { limit: number; cutoff: number; rerank_cutoff: number }
+  max_additions: number; max_addition_tokens: number
+}
+
+const kbUrl = (kb: string, rest = '') => `/api/knowledge/${encodeURIComponent(kb)}${rest}`
+/** "team/d3" -> "d3", "team#41" -> "41": the part routes take. */
+export const kbLocal = (id: string) => id.includes('#') ? id.split('#')[1] : id.split('/').slice(1).join('/')
+
+export async function fetchKnowledgeBases(): Promise<{ knowledge_bases: KnowledgeBase[]; unapproved: number }> {
+  return apiFetch('/api/knowledge')
+}
+export async function fetchKnowledgeBase(id: string): Promise<KnowledgeBase> {
+  return apiFetch(kbUrl(id))
+}
+export async function createKnowledgeBase(kb: {
+  name: string; description: string; agent_additions: KbAdditions
+  sources: { kind: KbSourceKind; location: string; options?: Record<string, unknown> }[]; attachments: KbAttachment[]
+}): Promise<KnowledgeBase> {
+  return apiFetch('/api/knowledge', jsonInit('POST', kb))
+}
+export async function updateKnowledgeBase(id: string, change: Partial<Pick<KnowledgeBase, 'name' | 'description' | 'enabled' | 'agent_additions'>>): Promise<KnowledgeBase> {
+  return apiFetch(kbUrl(id), jsonInit('PUT', change))
+}
+export async function deleteKnowledgeBase(id: string): Promise<void> {
+  await apiFetch(kbUrl(id), { method: 'DELETE' })
+}
+export async function indexKnowledgeBase(id: string): Promise<KbStatus> {
+  return apiFetch(kbUrl(id, '/index'), jsonInit('POST'))
+}
+export async function fetchKbStatus(id: string): Promise<KbStatus & { counts: KbCounts }> {
+  return apiFetch(kbUrl(id, '/status'))
+}
+export async function addKbSource(id: string, s: { kind: KbSourceKind; location: string; options?: Record<string, unknown> }): Promise<KbSource> {
+  return apiFetch(kbUrl(id, '/sources'), jsonInit('POST', s))
+}
+export async function deleteKbSource(sourceId: string): Promise<void> {
+  const [kb, sid] = sourceId.split('/')
+  await apiFetch(kbUrl(kb, `/sources/${encodeURIComponent(sid)}`), { method: 'DELETE' })
+}
+export async function saveKbAttachments(id: string, items: KbAttachment[]): Promise<KbAttachment[]> {
+  return apiFetch(kbUrl(id, '/attachments'), jsonInit('PUT', items))
+}
+export async function uploadKbFile(id: string, file: File): Promise<{ name: string; bytes: number }> {
+  return apiFetch(kbUrl(id, `/upload?name=${encodeURIComponent(file.name)}`), {
+    method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
+  })
+}
+export async function fetchKbDocuments(id: string, p: { state?: string; q?: string; limit?: number; offset?: number } = {}): Promise<{ documents: KbDocument[]; total: number }> {
+  const q = new URLSearchParams()
+  for (const [k, v] of Object.entries(p)) if (v !== undefined && v !== '') q.set(k, String(v))
+  return apiFetch(kbUrl(id, `/documents?${q}`))
+}
+export async function fetchKbDocument(docId: string): Promise<KbDocument & { where: string; chunks: KbChunk[]; notes: KbDocument[]; text: string }> {
+  const kb = docId.split('/')[0]
+  return apiFetch(kbUrl(kb, `/documents/${encodeURIComponent(kbLocal(docId))}`))
+}
+export async function deleteKbDocument(docId: string): Promise<void> {
+  await apiFetch(kbUrl(docId.split('/')[0], `/documents/${encodeURIComponent(kbLocal(docId))}`), { method: 'DELETE' })
+}
+export async function addKbNote(id: string, note: { title: string; text: string; about?: string }): Promise<KbDocument> {
+  return apiFetch(kbUrl(id, '/notes'), jsonInit('POST', note))
+}
+export async function editKbNote(docId: string, change: { title?: string; text?: string }): Promise<KbDocument> {
+  return apiFetch(kbUrl(docId.split('/')[0], `/documents/${encodeURIComponent(kbLocal(docId))}`), jsonInit('PUT', change))
+}
+export async function reviewKbNote(docId: string, action: 'approve' | 'reject', reason = ''): Promise<KbDocument> {
+  return apiFetch(kbUrl(docId.split('/')[0], `/documents/${encodeURIComponent(kbLocal(docId))}/${action}`), jsonInit('POST', { reason }))
+}
+export async function fetchKbUnapproved(): Promise<{ documents: KbDocument[]; total: number }> {
+  return apiFetch('/api/knowledge/unapproved')
+}
+export async function fetchKbChunk(chunkId: string, around = 1): Promise<{ chunk: KbChunk; document: KbDocument | null; where: string; as_agent_sees: string }> {
+  const kb = chunkId.split('#')[0]
+  return apiFetch(kbUrl(kb, `/chunks/${encodeURIComponent(kbLocal(chunkId))}?around=${around}`))
+}
+export async function searchKnowledgeBase(id: string, q: string): Promise<{ hits: KbHit[]; below_cutoff: KbHit[]; mode: string; cutoff: number; note: string }> {
+  return apiFetch(kbUrl(id, `/search?q=${encodeURIComponent(q)}`))
+}
+export async function fetchKbTargets(): Promise<{ workspaces: { id: string; name: string }[]; roles: { key: string; name: string }[] }> {
+  return apiFetch('/api/knowledge/targets')
+}
+export async function fetchKnowledgeSettings(): Promise<KnowledgeSettings> {
+  return apiFetch('/api/knowledge/settings')
+}
+export async function saveKnowledgeSettings(values: Partial<Omit<KnowledgeSettings, 'hints'>> & { hints?: Partial<KnowledgeSettings['hints']> }): Promise<KnowledgeSettings> {
+  return apiFetch('/api/knowledge/settings', jsonInit('PUT', { values }))
+}
+export async function testKnowledgeSummaries(provider = ''): Promise<{ ok: boolean; ms: number; detail: string }> {
+  return apiFetch('/api/knowledge/settings/test-summary', jsonInit('POST', { provider }))
+}
