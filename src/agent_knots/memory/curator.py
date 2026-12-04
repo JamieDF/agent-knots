@@ -108,6 +108,41 @@ def render_event(e: dict[str, Any]) -> str:
     return ""
 
 
+def transcript_lines(
+    events: list[tuple[int, dict[str, Any]]], opening: str = "",
+) -> list[tuple[int, str]]:
+    """(event id, line) pairs for the curator model. The agent's replies
+    are stored as streamed pieces, often a token each, so consecutive
+    message events are joined into one AGENT line (events that render to
+    nothing, such as thinking, don't break a run). opening: the prompt the
+    session was started with, which has no event of its own."""
+    out: list[tuple[int, str]] = []
+    if opening.strip() and events:
+        out.append((events[0][0], f"USER: {opening.strip()}"))
+    reply: list[str] = []
+    reply_id = 0
+
+    def flush() -> None:
+        text = "".join(reply).strip()
+        if text:
+            out.append((reply_id, f"AGENT: {text}"))
+        reply.clear()
+
+    for eid, e in events:
+        if e.get("type") == "message":
+            if not reply:
+                reply_id = eid
+            reply.append(str(e.get("message") or ""))
+            continue
+        line = render_event(e)
+        if not line:
+            continue
+        flush()
+        out.append((eid, line))
+    flush()
+    return out
+
+
 def chunks(lines: list[tuple[int, str]]) -> list[tuple[int, int, str]]:
     """Cut (event id, line) pairs into (first id, last id, text) chunks."""
     out: list[tuple[int, int, str]] = []
@@ -223,8 +258,11 @@ def make_judge(provider: ProviderConfig) -> service.Judge:
     return judge
 
 
-def extract(provider: ProviderConfig, text: str, label: str) -> list[dict[str, Any]]:
-    user = f"Session: {label}\n\nTranscript excerpt:\n{text}"
+def extract(provider: ProviderConfig, text: str, label: str, day: str = "") -> list[dict[str, Any]]:
+    # The model can't know the date, and invents one when asked for real
+    # dates without it.
+    when = f"\nDate of this excerpt: {day}" if day else ""
+    user = f"Session: {label}{when}\n\nTranscript excerpt:\n{text}"
     out = llm.chat_json(provider, EXTRACT_SYSTEM, user, max_tokens=1500)
     found = out.get("memories")
     if not isinstance(found, list):
@@ -261,6 +299,7 @@ class Unread:
     task_id: str
     project_id: str
     label: str
+    prompt: str = ""
 
 
 def _conn():
@@ -297,7 +336,8 @@ def unread_sessions(*, since: float | None = None, idle_only: bool = True) -> li
             data = {}
         label = str(data.get("name") or data.get("title") or r["sid"])
         out.append(Unread(r["sid"], int(r["last_id"]), float(r["last_ts"]), int(r["cur"]),
-                          r["state"] or "", r["task_id"] or "", r["project_id"] or "", label))
+                          r["state"] or "", r["task_id"] or "", r["project_id"] or "", label,
+                          str(data.get("prompt") or "")))
     return out
 
 
@@ -457,7 +497,9 @@ def run_pass(*, backfill: bool, settings: MemorySettings | None = None,
 def _read_session(store: MemoryStore, provider: ProviderConfig, judge: service.Judge, u: Unread,
                   settings: MemorySettings) -> tuple[list[dict], list[dict]]:
     events = _events_after(u.session_id, u.cursor)
-    lines = [(eid, scrub(line)) for eid, e in events if (line := render_event(e))]
+    opening = u.prompt if u.cursor == 0 else ""
+    stamps = {eid: float(e.get("timestamp") or u.last_ts) for eid, e in events}
+    lines = [(eid, scrub(line)) for eid, line in transcript_lines(events, opening)]
     items: list[dict] = []
     undo: list[dict] = []
     parts = chunks(lines)
@@ -465,7 +507,8 @@ def _read_session(store: MemoryStore, provider: ProviderConfig, judge: service.J
     for first, last, text in parts[:MAX_CHUNKS]:
         if progress.stop.is_set():
             break
-        for f in extract(provider, text, u.label):
+        day = time.strftime("%Y-%m-%d", time.localtime(stamps.get(first, u.last_ts)))
+        for f in extract(provider, text, u.label, day):
             src = SourceIn(who="curator", session_id=u.session_id, task_id=u.task_id,
                            project_id=u.project_id, label=u.label, quote=f["quote"],
                            event_from=first, event_to=last)

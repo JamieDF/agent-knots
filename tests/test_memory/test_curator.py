@@ -157,6 +157,29 @@ class TestCurator:
         assert "left out" in curator.render_event(long)
         assert curator.render_event({"type": "thinking", "message": "hmm"}) == ""
 
+    def test_streamed_reply_is_one_line(self):
+        events = [(1, {"type": "message", "message": "Done"}), (2, {"type": "thinking", "message": "x"}),
+                  (3, {"type": "message", "message": ". I used"}), (4, {"type": "message", "message": " uv."}),
+                  (5, {"type": "tool_call", "tool_call": {"name": "shell_tool", "args": {}}}),
+                  (6, {"type": "message", "message": ""}), (7, {"type": "message", "message": "Bye"})]
+        assert curator.transcript_lines(events, "Use uv please") == [
+            (1, "USER: Use uv please"), (1, "AGENT: Done. I used uv."),
+            (5, "AGENT ran shell_tool({})"), (6, "AGENT: Bye")]
+
+    def test_opening_prompt_is_read_once(self, chat_model, fake_chat):
+        from agent_knots.config import db_path
+        from agent_knots.storage.db import get_connection
+
+        _add_session("so", [("message", "Sure"), ("message", ", done")])
+        c = get_connection(db_path())
+        c.execute("UPDATE sessions SET data = ? WHERE id = 'so'",
+                  (json.dumps({"name": "so", "prompt": "Our staging server is birch"}),))
+        c.commit()
+        curator.run_pass(backfill=True)
+        text = fake_chat.requests[-1]["messages"][1]["content"]
+        assert "USER: Our staging server is birch" in text and "AGENT: Sure, done" in text
+        assert "Date of this excerpt: " + time.strftime("%Y-%m-%d", time.localtime(time.time() - 3600)) in text
+
     def test_read_now_reads_once_and_undo(self, chat_model, fake_chat):
         _add_session("sa", [("user", "Always commit as Jamie please"), ("message", "Will do")])
         _add_session("sb", [("user", "Nothing to remember here"), ("message", "ok")],
@@ -251,3 +274,33 @@ class TestReviewRoutes:
         assert r.status_code == 200 and "unread" in r.json()
         r = await client.post("/api/memory/curator/test", json={"provider": ""})
         assert r.json()["ok"] is True
+
+
+class TestThinkingModels:
+    def _provider(self):
+        from agent_knots.provider import ProviderConfig
+        return ProviderConfig(model="m", api_key="k", base_url="http://x/v1")
+
+    def test_reasoning_gets_room_on_top(self, monkeypatch):
+        import httpx
+
+        from agent_knots.memory import llm
+        seen = {}
+
+        def handler(request):
+            seen.update(json.loads(request.content))
+            return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {
+                "reasoning_content": "thinking...", "content": '{"ok": true}'}}]})
+        monkeypatch.setattr(llm, "_transport", httpx.MockTransport(handler))
+        assert llm.chat_json(self._provider(), "s", "u", max_tokens=20) == {"ok": True}
+        assert seen["max_tokens"] == 20 + llm.REASONING_ALLOWANCE
+
+    def test_out_of_tokens_while_thinking_says_so(self, monkeypatch):
+        import httpx
+
+        from agent_knots.memory import llm
+        from agent_knots.memory.models import ModelError
+        monkeypatch.setattr(llm, "_transport", httpx.MockTransport(lambda r: httpx.Response(200, json={
+            "choices": [{"finish_reason": "length", "message": {"content": ""}}]})))
+        with pytest.raises(ModelError, match="ran out of tokens"):
+            llm.chat_json(self._provider(), "s", "u")

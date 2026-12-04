@@ -23,6 +23,12 @@ from agent_knots.provider import ProviderConfig, resolve_provider, resolve_provi
 _transport: httpx.BaseTransport | None = None
 TIMEOUT = 120.0
 DEFAULT_BASE = "https://api.openai.com/v1"
+# Thinking models (Qwen3, DeepSeek R1, MiniMax M2) spend completion tokens
+# on reasoning before the answer, and servers count those against
+# max_tokens. Callers size max_tokens for the JSON answer alone; this much
+# is added on top so the thinking doesn't eat the answer. Models that don't
+# think just stop early, so it costs nothing.
+REASONING_ALLOWANCE = 6000
 
 
 def provider_for(name: str) -> ProviderConfig | None:
@@ -67,7 +73,7 @@ def chat_json(provider: ProviderConfig, system: str, user: str, *, max_tokens: i
         "model": provider.model,
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         "temperature": 0,
-        "max_tokens": max_tokens,
+        "max_tokens": max_tokens + REASONING_ALLOWANCE,
         "response_format": {"type": "json_object"},
     }
     try:
@@ -77,12 +83,16 @@ def chat_json(provider: ProviderConfig, system: str, user: str, *, max_tokens: i
                 body.pop("response_format")
                 r = client.post(f"{base}/chat/completions", json=body, headers=headers)
             r.raise_for_status()
-            content = r.json()["choices"][0]["message"]["content"] or ""
+            choice = r.json()["choices"][0]
+            content = choice["message"]["content"] or ""
     except httpx.HTTPStatusError as exc:
         raise ModelError(f"The curator model returned {exc.response.status_code}: "
                          f"{exc.response.text[:200]}") from exc
     except (httpx.HTTPError, OSError, KeyError, IndexError, TypeError, ValueError) as exc:
         raise ModelError(f"Couldn't reach the curator model: {exc}") from exc
+    if not content.strip() and choice.get("finish_reason") == "length":
+        raise ModelError("The curator model ran out of tokens before it answered "
+                         "(it spent them all thinking)")
     return _parse(content)
 
 

@@ -123,6 +123,8 @@ class Session:
     # when no profiles are saved). Display only.
     provider_name: str = ""
     started_at: float = field(default_factory=time.time)
+    # The prompt the session was started with (stored in its snapshot).
+    opening_prompt: str = ""
 
     # Git branch this session works on. None = no branch (not a repo, no
     # working dir, advisory session, or git refused — see
@@ -539,6 +541,7 @@ class SessionManager:
             role=role,
             parent_id=parent_id,
             started_at=resume_started_at or time.time(),
+            opening_prompt=task_description or "",
             _agent=agent,
             _background_pids=background_pids,
             _base_prompt=system_prompt,
@@ -735,6 +738,9 @@ class SessionManager:
             ),
             "tokens_used": session.tokens_used,
             "started_at": session.started_at,
+            # The prompt it was started with has no event of its own; the
+            # memory curator reads it from here.
+            "prompt": session.opening_prompt,
             "pid": os.getpid(),
         }
 

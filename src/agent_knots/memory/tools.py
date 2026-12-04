@@ -119,7 +119,8 @@ def make_memory_tools(session_manager: Any, session_id: str, project_id: str | N
     @_tool_dec(description=(
         "Save something worth knowing beyond this task: a preference the user stated, a fact "
         "about the repo, a fix that worked, or a mistake to avoid. Keep it short: a one-line "
-        "hint, a few sentences, up to 5 key points. Never save secrets or keys."))
+        "hint, a few sentences, up to 5 key points. Never save secrets or keys. "
+        f"Today is {time.strftime('%Y-%m-%d')}: write that date, not a guessed one."))
     def remember(
         hint: str, summary: str = "", key_points: list[str] | None = None,
         kind: str = "fact", scope: str = "everywhere", update_id: str = "",
