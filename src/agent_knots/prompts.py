@@ -17,7 +17,8 @@ ever having to rewrite a whole prompt. In order:
                   was started with.
 6. ``context``    The workspace and task blocks (generated).
 7. ``previous``   The task's earlier progress (generated).
-8. Extra layers from register_layer_provider(), e.g. recalled memories.
+8. ``memory``     The session's start hints from memory (memory/hints.py),
+                  then extra layers from register_layer_provider().
 9. ``notes``      Anything start() needs the agent to know, such as
                   credentials that couldn't be unlocked.
 
@@ -264,6 +265,7 @@ class PromptLayer:
 class PromptContext:
     """Everything the builder needs to know about one session."""
     role: str = ""                 # "lead" for a lead, else a workflow role key or ""
+    session_id: str = ""           # set for a real session; layer providers key on it
     mode: str = "agent"
     project_id: str | None = None
     working_dir: str | None = None
@@ -353,8 +355,10 @@ def build_layers(ctx: PromptContext, config: PromptConfig | None = None) -> list
     # 7. previous
     add("previous", "Previous sessions", ctx.previous_context, "generated")
 
-    # 8. extras (memory, later)
-    for provider in list(_layer_providers):
+    # 8. memory hints chosen at session start, then any registered extras
+    from agent_knots.memory.hints import start_layer
+
+    for provider in [start_layer, *_layer_providers]:
         try:
             layer = provider(ctx)
         except Exception:

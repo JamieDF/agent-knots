@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { subscribeToAgent, type SSEEvent } from '../../lib/sse'
 import { answerAgent } from '../../lib/api'
 import Markdown from '../../components/Markdown'
@@ -100,6 +101,21 @@ export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onTog
       <Bubble align="left" ts={tsStr}>
         <span style={{ fontSize: 13, color: 'var(--err)' }}>{evt.error || evt.message}</span>
       </Bubble>
+    )
+  }
+
+  if (evt.type === 'memory') {
+    const mems = (evt.data?.memories as { id: string; hint: string }[] | undefined) ?? []
+    const saved = evt.data?.kind === 'saved'
+    return (
+      <div style={{ fontSize: 11.5, color: 'var(--mut)', padding: '2px 0 2px 36px', display: 'flex', flexWrap: 'wrap', gap: '2px 8px', alignItems: 'baseline' }}>
+        <span style={{ color: 'var(--acc)', fontWeight: 600 }}>✦ {saved ? evt.message.split(':')[0] : evt.message}</span>
+        {mems.map(m => (
+          <Link key={m.id} to={`/memory/${encodeURIComponent(m.id)}`} title={m.hint} style={{ color: 'var(--mut)', maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <span style={{ fontFamily: 'var(--font-mono)' }}>{m.id}</span> {m.hint}
+          </Link>
+        ))}
+      </div>
     )
   }
 

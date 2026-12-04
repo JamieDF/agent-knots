@@ -1,0 +1,158 @@
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { Card, Toggle, inputStyle } from '../../components/primitives'
+import {
+  fetchMemorySettings, reembedMemories, saveMemorySettings, testMemoryEndpoint,
+  type MemoryEndpointIn, type MemorySettings,
+} from '../../lib/api'
+
+const title: React.CSSProperties = { fontWeight: 600, fontSize: 16, color: 'var(--ink)', fontFamily: 'var(--font-head)' }
+const hint: React.CSSProperties = { fontSize: 12.5, color: 'var(--mut)' }
+const row: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 16px', padding: '10px 0', borderTop: 'var(--bw) solid var(--line)' }
+const select: React.CSSProperties = { ...inputStyle, width: 'auto', minHeight: 40 }
+
+const JOBS = {
+  embeddings: {
+    label: 'Embeddings', what: 'Search by meaning. Without it, memory searches by keyword only.',
+    apis: [{ value: 'tei', label: 'TEI /embed' }, { value: 'openai', label: 'OpenAI-style /v1/embeddings' }],
+    urlHint: 'http://models.lan:8090', modelHint: 'BAAI/bge-small-en-v1.5',
+  },
+  reranker: {
+    label: 'Reranker', what: 'Re-scores the best matches more precisely. Optional.',
+    apis: [{ value: 'tei', label: 'TEI /rerank' }, { value: 'cohere', label: 'Cohere-style /v1/rerank' }],
+    urlHint: 'http://models.lan:8091', modelHint: 'cross-encoder/ms-marco-MiniLM-L-6-v2',
+  },
+} as const
+type Job = keyof typeof JOBS
+
+function Setting({ name, help, children }: { name: string; help?: string; children: React.ReactNode }) {
+  return (
+    <div style={row}>
+      <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+        <div style={{ fontWeight: 600, fontSize: 13.5, color: 'var(--ink)' }}>{name}</div>
+        {help && <div style={hint}>{help}</div>}
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>{children}</div>
+    </div>
+  )
+}
+
+/** One model endpoint: API type, URL, key, model and a Test button. */
+function EndpointEditor({ job, s, onSaved }: { job: Job; s: MemorySettings; onSaved: (s: MemorySettings) => void }) {
+  const cur = s[job]
+  const meta = JOBS[job]
+  const [draft, setDraft] = useState<MemoryEndpointIn>({ api: cur.api, url: cur.url, model: cur.model, api_key: null })
+  const [test, setTest] = useState<{ ok: boolean; ms: number; detail: string } | null>(null)
+  const [busy, setBusy] = useState('')
+  const dirty = draft.api !== cur.api || draft.url !== cur.url || draft.model !== cur.model || draft.api_key !== null
+
+  const save = async () => {
+    setBusy('Saving…')
+    try {
+      onSaved(await saveMemorySettings({ [job]: draft }))
+      setDraft(d => ({ ...d, api_key: null }))
+      setBusy('')
+    } catch (e) { setBusy(e instanceof Error ? e.message : 'Could not save') }
+  }
+  const runTest = async () => {
+    setTest(null)
+    setBusy('Testing…')
+    try { setTest(await testMemoryEndpoint(job, draft)); setBusy('') } catch (e) { setBusy(e instanceof Error ? e.message : 'Test failed') }
+  }
+
+  return (
+    <div style={{ padding: '12px 0', borderTop: 'var(--bw) solid var(--line)' }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'baseline', marginBottom: 8 }}>
+        <b style={{ color: 'var(--ink)' }}>{meta.label}</b>
+        <span style={hint}>{meta.what}</span>
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+        <select aria-label={`${meta.label} API`} value={draft.api} onChange={e => setDraft({ ...draft, api: e.target.value })} style={select}>
+          {meta.apis.map(a => <option key={a.value} value={a.value}>{a.label}</option>)}
+        </select>
+        <input aria-label={`${meta.label} URL`} value={draft.url} placeholder={meta.urlHint} onChange={e => setDraft({ ...draft, url: e.target.value })}
+          style={{ ...inputStyle, flex: '1 1 220px', fontFamily: 'var(--font-mono)', minHeight: 40 }} />
+        <input aria-label={`${meta.label} model`} value={draft.model} placeholder={meta.modelHint} onChange={e => setDraft({ ...draft, model: e.target.value })}
+          style={{ ...inputStyle, flex: '1 1 200px', minHeight: 40 }} />
+        <input aria-label={`${meta.label} API key`} type="password" value={draft.api_key ?? ''} autoComplete="off"
+          placeholder={cur.has_key ? 'Key saved (type to replace)' : 'API key, if it needs one'}
+          onChange={e => setDraft({ ...draft, api_key: e.target.value })} style={{ ...inputStyle, flex: '1 1 160px', minHeight: 40 }} />
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginTop: 8 }}>
+        <button className="btn-secondary btn-small" onClick={runTest} disabled={!draft.url.trim()}>Test</button>
+        {dirty && <button className="btn-primary btn-small" onClick={save}>Save</button>}
+        {test && <span role="status" style={{ fontSize: 12.5, fontWeight: 600, color: test.ok ? 'var(--ok)' : 'var(--err)' }}>{test.ok ? `✓ ${test.ms} ms · ${test.detail}` : `✕ ${test.detail}`}</span>}
+        {busy && <span role="status" style={hint}>{busy}</span>}
+      </div>
+    </div>
+  )
+}
+
+/** Settings → Memory: setup only. The memories themselves are on the
+ * Memory page. */
+export function MemoryCard() {
+  const [s, setS] = useState<MemorySettings | null>(null)
+  const [error, setError] = useState('')
+  const [reembed, setReembed] = useState('')
+  useEffect(() => { fetchMemorySettings().then(setS).catch(e => setError(e instanceof Error ? e.message : 'Could not load')) }, [])
+
+  if (!s) return <Card>{error || 'Loading…'}</Card>
+  const save = async (change: Parameters<typeof saveMemorySettings>[0]) => {
+    setError('')
+    try { setS(await saveMemorySettings(change)) } catch (e) { setError(e instanceof Error ? e.message : 'Could not save') }
+  }
+
+  return (
+    <>
+      <Card large>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <div style={{ flex: 1, minWidth: 200 }}>
+            <div style={title}>Memory</div>
+            <div style={hint}>Agents save what's worth knowing and get short hints from it. See and edit everything on the <Link to="/memory">Memory page</Link>.</div>
+          </div>
+          <Toggle checked={s.enabled} onChange={v => save({ enabled: v })} label="Memory on" />
+        </div>
+        {error && <div role="alert" style={{ color: 'var(--err)', fontSize: 13, marginTop: 8 }}>{error}</div>}
+      </Card>
+
+      <Card large>
+        <div style={title}>Models</div>
+        <div style={{ ...hint, marginBottom: 4 }}>Each points at an endpoint you choose, such as your own model box.</div>
+        <EndpointEditor key={`e-${s.embeddings.url}-${s.embeddings.api}`} job="embeddings" s={s} onSaved={setS} />
+        <EndpointEditor key={`r-${s.reranker.url}-${s.reranker.api}`} job="reranker" s={s} onSaved={setS} />
+        <Setting name="Reranker text cap" help="Each candidate is cut to about this many tokens to fit the reranker's window.">
+          <input aria-label="Reranker text cap" type="number" min={32} max={2000} value={s.rerank_cap_tokens}
+            onChange={e => save({ rerank_cap_tokens: Number(e.target.value) || 240 })} style={{ ...inputStyle, width: 90, minHeight: 40 }} />
+          <span style={hint}>tokens</span>
+        </Setting>
+        <div style={{ ...row, gap: 8 }}>
+          <button className="btn-secondary btn-small" disabled={!s.embeddings.url} onClick={async () => {
+            setReembed('Embedding…')
+            try { const r = await reembedMemories(); setReembed(r.embedded ? `Embedded ${r.embedded} memories.` : 'Every memory already has a vector from this model.') } catch (e) { setReembed(e instanceof Error ? e.message : 'Failed') }
+          }}>Re-embed memories</button>
+          <span role="status" style={hint}>{reembed || 'Fills in vectors after you change the embedding model, or for memories saved while it was down.'}</span>
+        </div>
+      </Card>
+
+      <Card large>
+        <div style={title}>Hints</div>
+        <div style={{ ...hint, marginBottom: 4 }}>Agents get one-line hints, not whole memories, and open the ones that look relevant.</div>
+        <Setting name="Hints per prompt">
+          <select aria-label="Hints per prompt" value={s.hints.limit} onChange={e => save({ hints: { ...s.hints, limit: Number(e.target.value) } })} style={select}>
+            {[0, 1, 2, 3, 4, 5, 6, 8, 10].map(n => <option key={n} value={n}>{n === 0 ? 'None' : n}</option>)}
+          </select>
+        </Setting>
+        <Setting name="Score cut-off" help="Weaker matches never become hints. With embeddings this is close to similarity, so it depends on the model.">
+          <input aria-label="Score cut-off" type="range" min={0} max={1} step={0.05} value={s.hints.cutoff}
+            onChange={e => setS({ ...s, hints: { ...s.hints, cutoff: Number(e.target.value) } })}
+            onMouseUp={() => save({ hints: s.hints })} onTouchEnd={() => save({ hints: s.hints })} onKeyUp={() => save({ hints: s.hints })}
+            style={{ width: 160, accentColor: 'var(--acc)' }} />
+          <span style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--ink)', width: 34 }}>{s.hints.cutoff.toFixed(2)}</span>
+        </Setting>
+        <Setting name="Inline a very strong match" help="Puts the top memory's full text in the prompt instead of a one-line hint.">
+          <Toggle checked={s.hints.inline_strong} onChange={v => save({ hints: { ...s.hints, inline_strong: v } })} label="Inline a very strong match" />
+        </Setting>
+      </Card>
+    </>
+  )
+}

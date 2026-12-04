@@ -29,6 +29,7 @@ from agent_knots.cockpit.web.routes import (
     fs,
     lead,
     mcp,
+    memory,
     models,
     playground,
     prompts,
@@ -171,6 +172,7 @@ def create_app(
     app.include_router(playground.create_router(session_manager))
     app.include_router(settings_routes.create_router())
     app.include_router(prompts.create_router(session_manager))
+    app.include_router(memory.create_router())
     app.include_router(vault_routes.create_router(vault))
     app.include_router(mcp.create_router())
     app.include_router(tools.create_router())

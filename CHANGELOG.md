@@ -5,6 +5,25 @@ All notable changes to agent-knots are documented here.
 ## [Unreleased]
 
 ### Added
+- **Memory: agents remember what's worth knowing.** A built-in store
+  (SQLite, `memories` plus versions, sources and uses) that agents write
+  with `remember` and read with `search_memory` and `recall_memory`.
+  Search mixes keyword (FTS5) and meaning (embeddings) with reciprocal
+  rank fusion, weighted by confidence, pins and workspace. Agents get
+  one-line hints, not whole memories: at session start in a "Related
+  memories" prompt layer, and with each message (the transcript keeps
+  your original text and shows a ✦ marker linking each hint). A repeat of
+  a memory backs it up instead of copying it, and each memory keeps the
+  session it was first seen in plus the latest 20 that backed it up.
+  Embeddings and the reranker are endpoints you choose (TEI, OpenAI-style
+  or Cohere-style), with a Test button; without embeddings memory falls
+  back to keyword search. The Memory page lists, filters and searches
+  memories the way agents do, with the score behind each match, and one
+  memory's page has edit, approve, pin, archive, delete, its sources,
+  how often it was hinted and opened, and its history with Restore.
+  Settings → Memory holds the switch, models and hint settings. API:
+  `/api/memory`, `/api/memory/{id}`, `/api/memory/settings`,
+  `/api/memory/test`, `/api/memory/reembed`, `/api/memory/stats`.
 - **Settings → Prompts: see and change what agents are told.** Every
   agent's system prompt is now built from named layers (`prompts.py`):
   the built-in text for the lead or the agent's mode, your own

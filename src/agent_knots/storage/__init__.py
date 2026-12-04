@@ -8,6 +8,7 @@ from agent_knots.config import db_path
 from agent_knots.storage.db import close_connection
 
 if TYPE_CHECKING:
+    from agent_knots.memory.store import MemoryStore
     from agent_knots.project.store import ProjectStore
     from agent_knots.session.persist import SessionRecorder
     from agent_knots.task.store import TaskStore
@@ -17,6 +18,7 @@ _task_store: TaskStore | None = None
 _project_store: ProjectStore | None = None
 _wastebin_store: WastebinStore | None = None
 _session_recorder: SessionRecorder | None = None
+_memory_store: MemoryStore | None = None
 
 
 def task_store() -> TaskStore:
@@ -59,13 +61,24 @@ def session_recorder() -> SessionRecorder:
     return _session_recorder
 
 
+def memory_store() -> MemoryStore:
+    """Return the shared MemoryStore."""
+    global _memory_store
+    from agent_knots.memory.store import MemoryStore
+
+    if _memory_store is None:
+        _memory_store = MemoryStore(db_path())
+    return _memory_store
+
+
 def reset_stores() -> None:
     """Clear cached store instances and close the DB connection (tests only)."""
-    global _task_store, _project_store, _wastebin_store, _session_recorder
+    global _task_store, _project_store, _wastebin_store, _session_recorder, _memory_store
     if _session_recorder is not None:
         _session_recorder.close()
         _session_recorder = None
     _task_store = None
     _project_store = None
     _wastebin_store = None
+    _memory_store = None
     close_connection()

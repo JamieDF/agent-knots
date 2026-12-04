@@ -6,7 +6,7 @@ import { useWorkspaceScope } from '../lib/workspaceContext'
 import { useTheme } from '../theme/ThemeContext'
 import WorkspaceSwitcher from './WorkspaceSwitcher'
 
-type NavId = 'chat' | 'agents' | 'tasks' | 'review' | 'workflows' | 'settings'
+type NavId = 'chat' | 'agents' | 'tasks' | 'review' | 'workflows' | 'memory' | 'settings'
 
 const NAV: { id: NavId; to: string; label: string; icon: string; end?: boolean }[] = [
   { id: 'chat', to: '/', label: 'Chat', icon: '⌂', end: true },
@@ -14,6 +14,7 @@ const NAV: { id: NavId; to: string; label: string; icon: string; end?: boolean }
   { id: 'tasks', to: '/tasks', label: 'Tasks', icon: '▦' },
   { id: 'review', to: '/review', label: 'Review', icon: '✓' },
   { id: 'workflows', to: '/workflows', label: 'Workflows', icon: '⇄' },
+  { id: 'memory', to: '/memory', label: 'Memory', icon: '✦' },
   { id: 'settings', to: '/settings', label: 'Settings', icon: '⚙' },
 ]
 // The phone's bottom bar has room for four, plus More for the rest.

@@ -482,3 +482,17 @@ code {
   .provider-health { width: auto; padding-left: 48px; }
   .provider-actions { width: auto; flex: 1 1 auto; }
 }
+
+/* Memory page rows: text left, numbers right; stacked on a phone. */
+.memory-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; align-items: center;
+  padding: 12px 14px; border-top: var(--bw) solid var(--line);
+}
+.memory-row:first-child { border-top: none; }
+.memory-row-stats { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.memory-split { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+@media (max-width: 719px) {
+  .memory-row { grid-template-columns: minmax(0, 1fr); }
+  .memory-row-stats { align-items: flex-start; }
+}
+@media (max-width: 1099px) { .memory-split { grid-template-columns: minmax(0, 1fr); } }

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 DDL = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -97,5 +97,86 @@ CREATE TABLE IF NOT EXISTS session_messages (
     session_id  TEXT PRIMARY KEY,
     updated_at  REAL NOT NULL,
     data        TEXT NOT NULL
+);
+
+-- Memory (memory/store.py). A memory is a short summary and key points,
+-- never a transcript. scope is '' for everywhere or a workspace id.
+-- state: active, held (waiting for approval before use), conflict,
+-- superseded or archived. approved is separate from state: most memories
+-- are in use before anyone approves them.
+CREATE TABLE IF NOT EXISTS memories (
+    id            TEXT PRIMARY KEY,
+    seq           INTEGER NOT NULL,
+    hint          TEXT NOT NULL,
+    summary       TEXT NOT NULL DEFAULT '',
+    points        TEXT NOT NULL DEFAULT '[]',
+    kind          TEXT NOT NULL DEFAULT 'fact',
+    scope         TEXT NOT NULL DEFAULT '',
+    state         TEXT NOT NULL DEFAULT 'active',
+    approved      INTEGER NOT NULL DEFAULT 0,
+    pinned        INTEGER NOT NULL DEFAULT 0,
+    confidence    REAL NOT NULL DEFAULT 0.5,
+    evidence      INTEGER NOT NULL DEFAULT 1,
+    hinted        INTEGER NOT NULL DEFAULT 0,
+    opened        INTEGER NOT NULL DEFAULT 0,
+    last_used     REAL,
+    created_at    REAL NOT NULL,
+    updated_at    REAL NOT NULL,
+    valid_from    REAL NOT NULL,
+    superseded_at REAL,
+    superseded_by TEXT,
+    reason        TEXT NOT NULL DEFAULT '',
+    embedding     BLOB,
+    embed_model   TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_memories_state ON memories(state);
+CREATE INDEX IF NOT EXISTS idx_memories_scope ON memories(scope);
+
+-- Every earlier text of a memory, for its history and Restore.
+CREATE TABLE IF NOT EXISTS memory_versions (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    memory_id  TEXT NOT NULL,
+    ts         REAL NOT NULL,
+    how        TEXT NOT NULL,
+    data       TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_memory_versions ON memory_versions(memory_id, id);
+
+-- The audit trail: where a memory was first seen, then each session that
+-- backed it up. who is 'you', 'curator' or 'agent:<name>'.
+CREATE TABLE IF NOT EXISTS memory_sources (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    memory_id   TEXT NOT NULL,
+    ts          REAL NOT NULL,
+    kind        TEXT NOT NULL,
+    who         TEXT NOT NULL DEFAULT '',
+    session_id  TEXT NOT NULL DEFAULT '',
+    task_id     TEXT NOT NULL DEFAULT '',
+    project_id  TEXT NOT NULL DEFAULT '',
+    label       TEXT NOT NULL DEFAULT '',
+    quote       TEXT NOT NULL DEFAULT '',
+    event_from  INTEGER,
+    event_to    INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_memory_sources ON memory_sources(memory_id, id);
+
+-- Each time a memory was hinted to a session or opened by one.
+CREATE TABLE IF NOT EXISTS memory_uses (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    memory_id   TEXT NOT NULL,
+    session_id  TEXT NOT NULL,
+    ts          REAL NOT NULL,
+    how         TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_memory_uses ON memory_uses(memory_id, id);
+CREATE INDEX IF NOT EXISTS idx_memory_uses_ts ON memory_uses(ts);
+
+-- Keyword search over memories (kept in step by memory/store.py).
+CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
+    memory_id UNINDEXED, hint, summary, points, tokenize='porter unicode61'
 );
 """
