@@ -29,6 +29,7 @@ from agent_knots.cockpit.web.routes import (
     fs,
     lead,
     mcp,
+    memory,
     models,
     playground,
     prompts,
@@ -67,12 +68,16 @@ def create_app(
         # Tidies up worktrees of tasks whose pull requests have merged
         # since (merged_cleanup.py). Local merges clean up on the spot.
         sweeper = asyncio.create_task(sweep_loop(session_manager))
+        # Memory's curator: reads idle sessions on its schedule.
+        from agent_knots.memory.curator import curator_loop
+        curator = asyncio.create_task(curator_loop())
         try:
             yield
         finally:
-            sweeper.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await sweeper
+            for job in (sweeper, curator):
+                job.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await job
 
     app = FastAPI(title="agent-knots", lifespan=lifespan)
 
@@ -171,6 +176,7 @@ def create_app(
     app.include_router(playground.create_router(session_manager))
     app.include_router(settings_routes.create_router())
     app.include_router(prompts.create_router(session_manager))
+    app.include_router(memory.create_router())
     app.include_router(vault_routes.create_router(vault))
     app.include_router(mcp.create_router())
     app.include_router(tools.create_router())

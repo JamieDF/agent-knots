@@ -32,6 +32,9 @@ class EventType(StrEnum):
     CHECKPOINT = "checkpoint"
     USER = "user"
     ENDED = "ended"
+    # Memory activity in a transcript: hints given with a message, or a
+    # memory the agent saved (data.kind "hints" / "saved").
+    MEMORY = "memory"
 
 
 @dataclass

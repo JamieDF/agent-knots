@@ -10,6 +10,7 @@ import TaskDetail from './views/TaskDetail'
 import TaskForm from './views/tasks/TaskForm'
 import Review from './views/Review'
 import Workflows from './views/Workflows'
+import MemoryPage from './views/Memory'
 import SettingsPage from './views/Settings'
 import './index.css'
 import { applyAppearance, cachedAppearance, resolveMode } from './theme/appearance'
@@ -54,6 +55,8 @@ createRoot(document.getElementById('root')!).render(
           <Route path="review/:id" element={<Review />} />
           <Route path="workflows" element={<Workflows />} />
           <Route path="workflows/:id" element={<Workflows />} />
+          <Route path="memory" element={<MemoryPage />} />
+          <Route path="memory/:id" element={<MemoryPage />} />
           {/* Vault folded into a Settings section (jump-to via the side
               nav's #vault anchor) instead of its own top-nav screen. */}
           <Route path="vault" element={<Navigate to="/settings/vault" replace />} />

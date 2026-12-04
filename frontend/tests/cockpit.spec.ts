@@ -2582,3 +2582,72 @@ test.describe('prompts', () => {
   })
 
 })
+
+test.describe('memory', () => {
+  test.beforeEach(async ({ page }) => {
+    await authPage(page)
+  })
+
+  test('add a memory, find it, edit it, then delete it', async ({ page }) => {
+    const marker = `Run pytest through uv ${Date.now()}`
+    let id = ''
+    try {
+      await page.goto(`${BASE}/memory`)
+      await expect(page.getByRole('heading', { name: 'Memory' })).toBeVisible()
+      await page.getByRole('button', { name: '+ Add memory' }).click()
+      await page.getByRole('dialog').getByRole('textbox', { name: 'Hint' }).fill(marker)
+      await page.getByRole('dialog').getByRole('textbox', { name: 'Summary' }).fill('The repo pins its tools with uv.')
+      await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click()
+      await expect(page.getByRole('dialog')).toBeHidden()
+
+      await page.getByRole('textbox', { name: 'Search memories' }).fill(marker.split(' ').slice(-1)[0])
+      const row = page.getByRole('link').filter({ hasText: marker })
+      await expect(row).toBeVisible()
+      await row.click()
+      await expect(page).toHaveURL(/\/memory\/m-\d+/)
+      id = decodeURIComponent(page.url().split('/memory/')[1])
+
+      await page.getByRole('button', { name: 'Edit' }).click()
+      await page.getByRole('textbox', { name: 'Hint' }).fill(`${marker} (edited)`)
+      await page.getByRole('button', { name: 'Save', exact: true }).click()
+      await expect(page.getByText(`${marker} (edited)`).first()).toBeVisible()
+      await expect(page.getByText('Edited · current')).toBeVisible()
+
+      await page.getByRole('button', { name: 'Delete', exact: true }).click()
+      await page.getByRole('button', { name: 'Delete for good' }).click()
+      await expect(page).toHaveURL(/\/memory$/)
+      id = ''
+    } finally {
+      if (id) await page.request.delete(`${BASE}/api/memory/${id}`)
+    }
+  })
+
+  test('the review tabs open: unapproved, conflicts and activity', async ({ page }) => {
+    await page.goto(`${BASE}/memory?tab=unapproved`)
+    await expect(page.getByText('Memories you haven\'t approved yet.')).toBeVisible()
+    await page.getByRole('tab', { name: /Conflicts/ }).click()
+    await expect(page.getByText('A contradiction that isn\'t clearly an exception')).toBeVisible()
+    await page.getByRole('tab', { name: /Activity/ }).click()
+    await expect(page.getByText('Is memory helping? Last 30 days')).toBeVisible()
+    await page.getByRole('tab', { name: 'Map' }).click()
+    await expect(page.getByText(/Each dot is a memory|The map needs at least two memories/)).toBeVisible()
+    await page.getByRole('tab', { name: 'Graph' }).click()
+    await expect(page.getByText(/entities|No entities yet/).first()).toBeVisible()
+  })
+
+  test('export downloads every memory as JSON', async ({ page }) => {
+    const res = await page.request.get(`${BASE}/api/memory/export`)
+    expect(res.status()).toBe(200)
+    const data = await res.json()
+    expect(Array.isArray(data.memories)).toBe(true)
+  })
+
+  test('settings → memory shows the model endpoints', async ({ page }) => {
+    await page.goto(`${BASE}/settings/memory`)
+    await expect(page.getByRole('textbox', { name: 'Embeddings URL' })).toBeVisible()
+    await expect(page.getByRole('textbox', { name: 'Reranker URL' })).toBeVisible()
+    await expect(page.getByRole('combobox', { name: 'Hints per prompt' })).toBeVisible()
+    await expect(page.getByRole('combobox', { name: 'Curator model' })).toBeVisible()
+    await expect(page.getByRole('combobox', { name: 'Curator approval' })).toBeVisible()
+  })
+})

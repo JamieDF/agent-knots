@@ -5,6 +5,76 @@ All notable changes to agent-knots are documented here.
 ## [Unreleased]
 
 ### Added
+- **Memory: agents remember what's worth knowing.** A built-in store
+  (SQLite, `memories` plus versions, sources and uses) that agents write
+  with `remember` and read with `search_memory` and `recall_memory`.
+  Search mixes keyword (FTS5) and meaning (embeddings) with reciprocal
+  rank fusion, weighted by confidence, pins and workspace. Agents get
+  one-line hints, not whole memories: at session start in a "Related
+  memories" prompt layer, and with each message (the transcript keeps
+  your original text and shows a ✦ marker linking each hint). A repeat of
+  a memory backs it up instead of copying it, and each memory keeps the
+  session it was first seen in plus the latest 20 that backed it up.
+  Embeddings and the reranker are endpoints you choose (TEI, OpenAI-style
+  or Cohere-style), with a Test button; without embeddings memory falls
+  back to keyword search. The Memory page lists, filters and searches
+  memories the way agents do, with the score behind each match, and one
+  memory's page has edit, approve, pin, archive, delete, its sources,
+  how often it was hinted and opened, and its history with Restore.
+  Settings → Memory holds the switch, models and hint settings. API:
+  `/api/memory`, `/api/memory/{id}`, `/api/memory/settings`,
+  `/api/memory/test`, `/api/memory/reembed`, `/api/memory/stats`.
+- **Memory's curator reads sessions for you.** A background job (every 2
+  hours by default; Settings → Memory) reads what's new in idle and
+  ended sessions, the lead's included, and asks the curator model (the
+  main default model unless you pick another) what's worth remembering.
+  Keys and tokens are stripped first, and long tool output is left out.
+  Every new memory, from the curator or `remember`, is compared with its
+  closest matches: a repeat backs up the existing one, new detail makes
+  a new version, a different-per-workspace pair is narrowed to each
+  workspace, and a contradiction is an exception (the old one stands),
+  a clear change (the new one replaces it) or unclear (both kept, in
+  conflict, until the new way shows up in 2 more sessions on different
+  days, more for a well-established memory, or the old way shows up
+  first). Approving a task writes a short lesson about it. An approval
+  setting per source can hold new memories until you approve them. The
+  Memory page gains Unapproved (Approve, Merge with…, Discard, Approve
+  all), Conflicts (settle one by hand) and Activity (each pass, with
+  Undo, and the 30-day open rate), and "N sessions not yet read" with
+  Read now, which reads older sessions on request and can be stopped.
+  API: `/api/memory/curator` (`/run`, `/stop`, `/test`),
+  `/api/memory/conflicts`, `/api/memory/activity`, `/api/memory/approve-all`,
+  `/api/memory/{id}/merge`.
+- **Memory keeps itself tidy, and suggests prompt changes.** Hints are
+  picked by maximal marginal relevance, so they're varied rather than
+  five wordings of one thing. A nightly tidy (3 AM by default) merges
+  near-duplicates through the curator model (a merge that touched an
+  approved memory comes out unapproved), archives memories hinted 20+
+  times and never opened, weak ones unused for 90 days and faded
+  exceptions, narrows a memory used only in one workspace to it, and
+  fills in missing embeddings; each run is in Activity with Undo. A
+  weekly prompt review (Mondays 9 AM) turns settled preferences and
+  lessons into suggested edits to your instructions or a workspace's,
+  shown in Settings → Prompts with a diff, Accept, Edit first and
+  Dismiss; accepting goes through the prompt catalogue ("suggested by
+  memory review") and archives the memories it covers. The Memory page
+  gains a Map (memories placed by meaning, likely duplicates joined) and
+  Export / Import (JSON). API: `/api/memory/tidy/run`,
+  `/api/memory/review/run`, `/api/memory/suggestions`, `/api/memory/map`,
+  `/api/memory/export`, `/api/memory/import`.
+- **Memory's knowledge graph.** Memories are linked to what they're
+  about: free entities (their workspace, task and the files they name)
+  plus the entities and relations the curator lists in its existing
+  reply, with no extra model calls. A name matches an existing entity by
+  alias, then by embedding similarity of 0.9 or more. Relations are
+  dated: replacing a memory ends its relations ("no longer true since"),
+  and an unsettled conflict marks them contested. Search uses the graph
+  as a third ranked list (memories about what the query names, then one
+  relation away). The Memory page gains a Graph tab with entity pages
+  (relations, aliases, memories, Merge with… and Rename), a memory's page
+  shows what it's About, and agents get a `memory_about(entity)` tool.
+  API: `/api/memory/graph`, `/api/memory/entities`,
+  `/api/memory/entities/{id}` (`/merge`, `/rename`).
 - **Settings → Prompts: see and change what agents are told.** Every
   agent's system prompt is now built from named layers (`prompts.py`):
   the built-in text for the lead or the agent's mode, your own

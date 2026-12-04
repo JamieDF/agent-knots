@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import DeskLayout from '../../components/DeskLayout'
 import { AppearanceCard } from './AppearanceCard'
 import { IntegrationsCard } from './IntegrationsCard'
+import { MemoryCard } from './MemoryCard'
 import { PlaygroundCard } from './PlaygroundCard'
 import { PoliciesCard } from './PoliciesCard'
 import { PromptsCard } from './PromptsCard'
@@ -13,12 +14,12 @@ import { VaultCard } from './VaultCard'
 import { WastebinCard } from './WastebinCard'
 import { WorkspacesCard } from './WorkspacesCard'
 
-/** Settings, one page per topic. (Memory gets a page once the memory
- * module exists; nothing renders that doesn't work.) */
+/** Settings, one page per topic. Nothing renders that doesn't work. */
 const PAGES: { id: string; label: string; sub: string; body: () => ReactNode }[] = [
   { id: 'appearance', label: 'Appearance', sub: 'Theme, colours, font, light or dark, text size.', body: () => <AppearanceCard /> },
   { id: 'models', label: 'Models', sub: 'The model providers agents run on.', body: () => <ProvidersCard /> },
   { id: 'prompts', label: 'Prompts', sub: 'What agents are told: your instructions, the built-in prompts, and a preview.', body: () => <PromptsCard /> },
+  { id: 'memory', label: 'Memory', sub: 'Models, schedule, approval and hints. The memories themselves are on the Memory page.', body: () => <MemoryCard /> },
   { id: 'workspaces', label: 'Workspaces', sub: 'The folders and repos agents work in.', body: () => <><WorkspacesCard /><PlaygroundCard /></> },
   { id: 'tools', label: 'Tools', sub: 'What agents can use, the rules they follow, and how finished work lands.', body: () => <><ToolsCard /><PoliciesCard /><IntegrationsCard /></> },
   { id: 'vault', label: 'Vault', sub: 'Encrypted credentials agents can use without seeing.', body: () => <VaultCard /> },

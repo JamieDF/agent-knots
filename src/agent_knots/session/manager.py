@@ -123,6 +123,8 @@ class Session:
     # when no profiles are saved). Display only.
     provider_name: str = ""
     started_at: float = field(default_factory=time.time)
+    # The prompt the session was started with (stored in its snapshot).
+    opening_prompt: str = ""
 
     # Git branch this session works on. None = no branch (not a repo, no
     # working dir, advisory session, or git refused — see
@@ -461,8 +463,17 @@ class SessionManager:
         # read from the worktree the agent will actually work in.
         from agent_knots.prompts import PromptContext, build_prompt
 
+        # Memories matching the task (or the session's own prompt) become
+        # its start hints. Off the event loop: it may call the embedder.
+        if not resume_id:
+            from agent_knots.memory.hints import prepare_start
+
+            hint_query = task_context or task_description or system_prompt
+            await asyncio.to_thread(prepare_start, session_id, hint_query, project_id)
+
         full_prompt = build_prompt(PromptContext(
-            role=role, mode=mode, project_id=project_id, working_dir=resolved_working_dir,
+            role=role, session_id=session_id, mode=mode, project_id=project_id,
+            working_dir=resolved_working_dir,
             session_prompt=system_prompt, workspace_context=workspace_context,
             task_context=task_context, previous_context=previous_context, notes=prompt_notes,
         ))
@@ -530,6 +541,7 @@ class SessionManager:
             role=role,
             parent_id=parent_id,
             started_at=resume_started_at or time.time(),
+            opening_prompt=task_description or "",
             _agent=agent,
             _background_pids=background_pids,
             _base_prompt=system_prompt,
@@ -588,6 +600,9 @@ class SessionManager:
         if session is None:
             return
         await session.cancel()
+        from agent_knots.memory.hints import forget
+
+        forget(session_id)
 
         # Background=true commands (dev servers, watchers) are meant to
         # outlive any single turn, but not the session itself — clean
@@ -723,6 +738,9 @@ class SessionManager:
             ),
             "tokens_used": session.tokens_used,
             "started_at": session.started_at,
+            # The prompt it was started with has no event of its own; the
+            # memory curator reads it from here.
+            "prompt": session.opening_prompt,
             "pid": os.getpid(),
         }
 
@@ -854,6 +872,10 @@ class SessionManager:
                     data=None if source == "user" else {"source": source},
                 ))
 
+                # New memory hints for this message go on the agent's copy
+                # of it, not into the prompt.
+                agent_message = await self._with_memory_hints(session, message)
+
                 # A new turn is a fresh start — drop any error from the previous
                 # turn so the UI's indicator doesn't stay red once work resumes.
                 session._last_error = ""
@@ -863,10 +885,52 @@ class SessionManager:
                 self.refresh_prompt(session)
 
                 session._task = asyncio.create_task(
-                    self._run_agent(session, session._agent, message)
+                    self._run_agent(session, session._agent, agent_message)
                 )
         finally:
             session._starting -= 1
+
+    async def _with_memory_hints(self, session: Session, message: str) -> str:
+        """message plus a note of memories that match it and this session
+        hasn't seen. Gives up quietly after a few seconds: memory must
+        never hold up a turn."""
+        from agent_knots.memory.hints import for_message, message_note
+
+        try:
+            hits = await asyncio.wait_for(
+                asyncio.to_thread(for_message, session.id, message, session.project_id), 5,
+            )
+        except Exception:
+            return message
+        if not hits:
+            return message
+        self.memory_event(session.id, "hints", [h.memory for h in hits])
+        return f"{message}\n\n{message_note(hits)}"
+
+    def memory_event(
+        self, session_id: str, kind: str, memories: list[Any], *, outcome: str = "",
+    ) -> None:
+        """Show memory activity in a transcript: kind "hints" (given with a
+        message) or "saved" (the agent saved or matched one)."""
+        session = self._sessions.get(session_id)
+        if session is None or not memories:
+            return
+        items = [{"id": m.id, "hint": m.hint, "kind": m.kind, "evidence": m.evidence}
+                 for m in memories]
+        if kind == "saved":
+            what = {"repeat": "Matched an existing memory", "updated": "Updated memory",
+                    "exception": "Not saved, an exception to memory",
+                    "conflict": "Saved to memory, in conflict with another",
+                    "replaced": "Saved to memory, replacing an older one",
+                    "per_workspace": "Saved to memory for this workspace"}.get(
+                outcome, "Saved to memory")
+            text = f"{what}: {memories[0].id}"
+        else:
+            text = f"{len(items)} memory hint{'s' if len(items) != 1 else ''} for this message"
+        session._broadcast(Event(
+            type=EventType.MEMORY, session_id=session_id, message=text,
+            data={"kind": kind, "outcome": outcome, "memories": items},
+        ))
 
     async def deliver(self, session_id: str, message: str, *, source: str) -> str:
         """Hand a session a message from another agent: start a turn now
@@ -1423,7 +1487,8 @@ class SessionManager:
         from agent_knots.prompts import PromptContext
 
         return PromptContext(
-            role=session.role, mode=session.mode, project_id=session.project_id,
+            role=session.role, session_id=session.id, mode=session.mode,
+            project_id=session.project_id,
             working_dir=session.working_dir, session_prompt=session._base_prompt,
             workspace_context=session._workspace_context, task_context=session._task_context,
             previous_context=session._previous_context, notes=list(session._prompt_notes),
@@ -1772,6 +1837,12 @@ class SessionManager:
         if not is_child:
             all_tools.extend(make_subagent_tools(self, session_id))
         all_tools.append(make_ask_user_tool(self, session_id))
+
+        from agent_knots.memory.settings import load as load_memory_settings
+        from agent_knots.memory.tools import make_memory_tools
+
+        if load_memory_settings().enabled:
+            all_tools.extend(make_memory_tools(self, session_id, project_id))
         return all_tools
 
     @staticmethod

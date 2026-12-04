@@ -740,3 +740,260 @@ export async function deleteSavedPrompt(id: string): Promise<void> {
 export async function applySavedPrompt(id: string): Promise<PromptSettings> {
   return apiFetch(`/api/prompts/saved/${encodeURIComponent(id)}/use`, jsonInit('POST'))
 }
+
+// ── memory ──────────────────────────────────────────────────────────────────
+
+export type MemoryKind = 'preference' | 'fact' | 'howto' | 'lesson'
+export type MemoryState = 'active' | 'held' | 'conflict' | 'superseded' | 'archived'
+
+/** A memory: a one-line hint, a short summary and key points. state says
+ * whether agents get it; approved is separate (most are in use before
+ * anyone approves them). scope '' = everywhere, else a workspace id. */
+export interface Memory {
+  id: string; seq: number; hint: string; summary: string; points: string[]
+  kind: MemoryKind; scope: string; state: MemoryState; approved: boolean; pinned: boolean
+  confidence: number; evidence: number; hinted: number; opened: number
+  last_used: number | null; created_at: number; updated_at: number; valid_from: number
+  superseded_at: number | null; superseded_by: string | null; reason: string
+  embed_model: string; has_embedding: boolean; in_use: boolean
+  /** Where it was first seen; only when listed with origin=true. */
+  origin?: MemorySource | null
+}
+
+export interface MemoryHit {
+  memory: Memory; score: number; relevance: number
+  keyword_rank: number | null; meaning_rank: number | null
+  similarity: number | null; rerank: number | null; graph_rank: number | null
+}
+
+export interface MemorySource {
+  id: number; kind: 'first' | 'support'; ts: number; who: string
+  session_id: string; session_name: string; task_id: string; project_id: string
+  label: string; quote: string
+}
+
+export interface MemoryVersion {
+  id: number; ts: number; how: string; hint: string; summary: string
+  points: string[]; kind: MemoryKind; scope: string
+}
+
+export interface MemoryDetail {
+  memory: Memory; sources: MemorySource[]; source_count: number; versions: MemoryVersion[]
+  uses: { session_id: string; session_name: string; ts: number; hinted: number; opened: number }[]
+  superseded_by: Memory | null
+  conflicts: (MemoryConflict & { other: Memory })[]
+  about: MemoryEntity[]
+}
+
+export interface MemoryEntity { id: string; name: string; type: string; created_at: number; last_seen: number; mentions: number }
+export interface MemoryEdge { id: number; src: string; rel: string; dst: string; memory_id: string; valid_from: number; valid_until: number | null; contested: boolean }
+
+export async function fetchMemoryGraph(center = ''): Promise<{ nodes: MemoryEntity[]; edges: MemoryEdge[]; total: number; center: string }> {
+  return apiFetch(`/api/memory/graph${center ? `?center=${encodeURIComponent(center)}` : ''}`)
+}
+
+export async function fetchMemoryEntity(id: string): Promise<{
+  entity: MemoryEntity; aliases: string[]; memories: Memory[]
+  relations: (MemoryEdge & { src_name: string; dst_name: string })[]
+}> {
+  return apiFetch(`/api/memory/entities/${encodeURIComponent(id)}`)
+}
+
+export async function mergeMemoryEntity(id: string, into: string): Promise<{ entity: MemoryEntity }> {
+  return apiFetch(`/api/memory/entities/${encodeURIComponent(id)}/merge`, jsonInit('POST', { into }))
+}
+
+export async function renameMemoryEntity(id: string, name: string): Promise<{ entity: MemoryEntity }> {
+  return apiFetch(`/api/memory/entities/${encodeURIComponent(id)}/rename`, jsonInit('POST', { name }))
+}
+
+export interface MemoryConflict {
+  id: number; old_id: string; new_id: string; opened_at: number; needed: number
+  seen: { session_id: string; day: string }[]; days_seen: number; state: string; outcome: string
+}
+
+export interface MemoryStats {
+  total: number; in_use: number; unapproved: number; held: number; conflicts: number; archived: number
+  open_conflicts: number
+  last_30_days: { hinted: number; opened: number }
+}
+
+export interface MemoryEndpoint { api: string; url: string; model: string; has_key: boolean }
+
+export interface MemorySettings {
+  enabled: boolean
+  embeddings: MemoryEndpoint; reranker: MemoryEndpoint; rerank_cap_tokens: number
+  curator: { enabled: boolean; provider: string; every_hours: number }
+  approval: Record<'curator' | 'remember' | 'task_summary', 'use' | 'hold'>
+  hints: { limit: number; cutoff: number; rerank_cutoff: number; inline_strong: boolean; inline_above: number }
+  upkeep: { tidy_enabled: boolean; tidy_hour: number; review_enabled: boolean; review_weekday: number; review_hour: number }
+}
+
+export interface MemoryListParams {
+  q?: string; kind?: string; workspace?: string; state?: string; approved?: string; sort?: string; limit?: number; origin?: boolean
+}
+
+export async function fetchMemories(p: MemoryListParams = {}): Promise<{ items: Memory[]; total: number }> {
+  const q = new URLSearchParams()
+  for (const [k, v] of Object.entries(p)) if (v !== undefined && v !== '') q.set(k, String(v))
+  return apiFetch(`/api/memory?${q}`)
+}
+
+export async function searchMemories(p: MemoryListParams & { q: string }): Promise<{ mode: string; note: string; cutoff: number; hits: MemoryHit[] }> {
+  const q = new URLSearchParams()
+  for (const [k, v] of Object.entries(p)) if (v !== undefined && v !== '') q.set(k, String(v))
+  return apiFetch(`/api/memory?${q}`)
+}
+
+export async function fetchMemory(id: string): Promise<MemoryDetail> {
+  return apiFetch(`/api/memory/${encodeURIComponent(id)}`)
+}
+
+export async function fetchMemoryStats(): Promise<MemoryStats> {
+  return apiFetch('/api/memory/stats')
+}
+
+export async function addMemory(m: { hint: string; summary?: string; points?: string[]; kind?: string; scope?: string }): Promise<{ memory: Memory; outcome: string }> {
+  return apiFetch('/api/memory', jsonInit('POST', m))
+}
+
+export async function editMemory(id: string, m: Partial<Pick<Memory, 'hint' | 'summary' | 'points' | 'kind' | 'scope'>>): Promise<{ memory: Memory }> {
+  return apiFetch(`/api/memory/${encodeURIComponent(id)}`, jsonInit('PUT', m))
+}
+
+export async function deleteMemory(id: string): Promise<void> {
+  await apiFetch(`/api/memory/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+export async function memoryAction(id: string, action: 'approve' | 'archive' | 'unarchive'): Promise<{ memory: Memory }> {
+  return apiFetch(`/api/memory/${encodeURIComponent(id)}/${action}`, jsonInit('POST'))
+}
+
+export async function pinMemory(id: string, pinned: boolean): Promise<{ memory: Memory }> {
+  return apiFetch(`/api/memory/${encodeURIComponent(id)}/pin`, jsonInit('POST', { pinned }))
+}
+
+export async function restoreMemoryVersion(id: string, versionId: number): Promise<{ memory: Memory }> {
+  return apiFetch(`/api/memory/${encodeURIComponent(id)}/restore`, jsonInit('POST', { version_id: versionId }))
+}
+
+export async function fetchMemorySettings(): Promise<MemorySettings> {
+  return apiFetch('/api/memory/settings')
+}
+
+/** api_key: undefined/null keeps the stored key, '' clears it. */
+export type MemoryEndpointIn = { api: string; url: string; model: string; api_key?: string | null }
+
+export async function saveMemorySettings(change: Partial<Omit<MemorySettings, 'embeddings' | 'reranker'>> & { embeddings?: MemoryEndpointIn; reranker?: MemoryEndpointIn }): Promise<MemorySettings> {
+  return apiFetch('/api/memory/settings', jsonInit('PUT', change))
+}
+
+export async function testMemoryEndpoint(job: 'embeddings' | 'reranker', endpoint: MemoryEndpointIn): Promise<{ ok: boolean; ms: number; detail: string }> {
+  return apiFetch('/api/memory/test', jsonInit('POST', { job, endpoint }))
+}
+
+export async function reembedMemories(): Promise<{ embedded: number }> {
+  return apiFetch('/api/memory/reembed', jsonInit('POST'))
+}
+
+export interface CuratorStatus {
+  unread: number; unread_scheduled: number; last_pass: number | null; next_pass: number | null; model: string
+  last_tidy: number | null; last_review: number | null
+  progress: { running: boolean; kind: string; total: number; done: number; current: string; error: string; started_at: number }
+}
+
+export async function fetchCuratorStatus(): Promise<CuratorStatus> {
+  return apiFetch('/api/memory/curator')
+}
+
+/** Read now: every unread session, oldest first. */
+export async function runCurator(): Promise<CuratorStatus & { started: boolean }> {
+  return apiFetch('/api/memory/curator/run', jsonInit('POST', { backfill: true }))
+}
+
+export async function stopCurator(): Promise<{ stopping: boolean }> {
+  return apiFetch('/api/memory/curator/stop', jsonInit('POST'))
+}
+
+export async function testCuratorModel(provider: string): Promise<{ ok: boolean; ms: number; detail: string }> {
+  return apiFetch('/api/memory/curator/test', jsonInit('POST', { provider }))
+}
+
+export async function approveAllMemories(): Promise<{ approved: number }> {
+  return apiFetch('/api/memory/approve-all', jsonInit('POST'))
+}
+
+export async function mergeMemory(id: string, into: string): Promise<{ memory: Memory }> {
+  return apiFetch(`/api/memory/${encodeURIComponent(id)}/merge`, jsonInit('POST', { into }))
+}
+
+export interface ConflictItem {
+  conflict: MemoryConflict; old: Memory; new: Memory
+  new_source: MemorySource | null
+}
+
+export async function fetchMemoryConflicts(): Promise<{ conflicts: ConflictItem[] }> {
+  return apiFetch('/api/memory/conflicts')
+}
+
+export async function settleMemoryConflict(id: number, outcome: 'keep_old' | 'take_new' | 'both'): Promise<void> {
+  await apiFetch(`/api/memory/conflicts/${id}/settle`, jsonInit('POST', { outcome }))
+}
+
+export interface MemoryActivity {
+  id: number; ts: number; kind: string; title: string; detail: string; can_undo: boolean; undone_at: number | null
+  items: { memory_id: string; hint: string; outcome: string; why?: string; other_id?: string; session?: string; session_id?: string }[]
+}
+
+export async function fetchMemoryActivity(): Promise<{
+  activity: MemoryActivity[]; last_30_days: { hinted: number; opened: number }
+  per_memory: { memory: Memory; hinted: number; opened: number }[]
+}> {
+  return apiFetch('/api/memory/activity')
+}
+
+export async function runMemoryTidy(): Promise<{ detail: string }> {
+  return apiFetch('/api/memory/tidy/run', jsonInit('POST'))
+}
+
+export async function runPromptReview(): Promise<{ detail: string }> {
+  return apiFetch('/api/memory/review/run', jsonInit('POST'))
+}
+
+export interface PromptSuggestion {
+  id: string; target: string; label: string; before: string; after: string
+  memory_ids: string[]; reason: string; created_at: number; memories: Memory[]
+}
+
+export async function fetchPromptSuggestions(): Promise<{ suggestions: PromptSuggestion[] }> {
+  return apiFetch('/api/memory/suggestions')
+}
+
+/** text: your edited version, if you changed it first. */
+export async function acceptPromptSuggestion(id: string, text?: string): Promise<void> {
+  await apiFetch(`/api/memory/suggestions/${encodeURIComponent(id)}/accept`, jsonInit('POST', { text: text ?? null }))
+}
+
+export async function dismissPromptSuggestion(id: string): Promise<void> {
+  await apiFetch(`/api/memory/suggestions/${encodeURIComponent(id)}/dismiss`, jsonInit('POST'))
+}
+
+export interface MemoryMap {
+  points: { id: string; x: number; y: number; kind: MemoryKind; scope: string; state: MemoryState; hint: string }[]
+  likely_duplicates: [string, string][]
+  without_vectors: number
+}
+
+export async function fetchMemoryMap(): Promise<MemoryMap> {
+  return apiFetch('/api/memory/map')
+}
+
+export const MEMORY_EXPORT_URL = '/api/memory/export'
+
+export async function importMemories(data: unknown): Promise<{ added: number; skipped: number }> {
+  return apiFetch('/api/memory/import', jsonInit('POST', data))
+}
+
+export async function undoMemoryActivity(id: number): Promise<void> {
+  await apiFetch(`/api/memory/activity/${id}/undo`, jsonInit('POST'))
+}

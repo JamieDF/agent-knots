@@ -34,6 +34,7 @@ one isn't alive for some other reason (e.g. a server restart since it
 paused).
 """
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -316,6 +317,9 @@ def create_router(session_manager: Any) -> APIRouter:
                 await maybe_pause_or_stop_finished_sessions(session_manager, task.status.value, task)
                 maybe_fire_role_triggers(session_manager, old_status, task.status.value, task)
                 result["task_status"] = task.status.value
+                # Memory: a short lesson about what was done and why.
+                from agent_knots.memory.curator import summarize_task_soon
+                asyncio.get_running_loop().create_task(summarize_task_soon(task.id))
 
                 # Only now, after the stop above. Reaching review merely
                 # *pauses* a session, and a paused session still holds
