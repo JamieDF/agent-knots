@@ -182,7 +182,8 @@ FUTURE sessions, beyond this one task:
 - lesson: a mistake to avoid, and why
 
 Leave out: anything only about this task's progress, things any agent already knows, guesses, \
-and secrets or keys. Most excerpts hold nothing worth keeping; then return an empty list. Keep \
+and secrets or keys. Do include a lasting rule or fact again when this excerpt shows it again, \
+or shows a different way of doing it: memory counts each session that backs something up. Most excerpts hold nothing worth keeping; then return an empty list. Keep \
 at most 5, the most useful first.
 
 Write each so it makes sense on its own later: name things instead of "it" or "this repo", and \
