@@ -327,7 +327,7 @@ def create_router() -> APIRouter:
     # ── knowledge graph ──────────────────────────────────────────────────
 
     @router.get("/api/memory/graph")
-    async def graph_view(center: str = Query(""), limit: int = Query(40, ge=2, le=200)):
+    async def graph_view(center: str = Query(""), limit: int = Query(14, ge=2, le=200)):
         return graph.neighbourhood(_store(), center or None, limit)
 
     @router.get("/api/memory/entities")

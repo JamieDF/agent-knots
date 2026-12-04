@@ -298,22 +298,48 @@ def list_entities(store: MemoryStore, q: str = "", limit: int = 200) -> list[dic
     return [asdict(_entity(r)) for r in rows]
 
 
-def neighbourhood(store: MemoryStore, center: str | None = None, limit: int = 40) -> dict[str, Any]:
-    """Nodes and edges for the graph view: around one entity, or the most
-    mentioned ones."""
+def _hub(store: MemoryStore) -> str:
+    """The entity with the most relations (then mentions): where the graph
+    view starts when nobody has picked one."""
+    r = _conn(store).execute(
+        "SELECT e.id, (SELECT COUNT(*) FROM edges x WHERE x.src = e.id OR x.dst = e.id) AS n "
+        "FROM entities e ORDER BY n DESC, e.mentions DESC LIMIT 1").fetchone()
+    return r[0] if r else ""
+
+
+def _all_neighbours(store: MemoryStore, entity_id: str) -> list[str]:
+    """Current relations first, then ended ones (drawn dashed)."""
     c = _conn(store)
+    rows = c.execute(
+        "SELECT CASE WHEN src = ? THEN dst ELSE src END, valid_until IS NOT NULL AS ended "
+        "FROM edges WHERE src = ? OR dst = ? ORDER BY ended", (entity_id, entity_id, entity_id))
+    return list(dict.fromkeys(r[0] for r in rows))
+
+
+def neighbourhood(store: MemoryStore, center: str | None = None, limit: int = 14) -> dict[str, Any]:
+    """Nodes and edges for the graph view: one entity and what it's
+    related to, then their relations, up to limit. With no entity picked,
+    it starts from the best-connected one. Only connected entities are
+    shown, so the picture reads as relations rather than a list."""
+    c = _conn(store)
+    center = center or _hub(store)
+    ids: list[str] = []
     if center:
-        ids = [center, *neighbours(store, center)]
-        for n in list(ids[1:]):
-            ids += [x for x in neighbours(store, n) if x not in ids][:3]
-        ids = ids[:limit]
-    else:
-        ids = [r[0] for r in c.execute("SELECT id FROM entities ORDER BY mentions DESC LIMIT ?", (limit,))]
+        ids = [center]
+        frontier = [center]
+        while frontier and len(ids) < limit:
+            nxt: list[str] = []
+            for n in frontier:
+                for x in _all_neighbours(store, n):
+                    if x not in ids and len(ids) < limit:
+                        ids.append(x)
+                        nxt.append(x)
+            frontier = nxt
     nodes = [asdict(e) for i in ids if (e := get(store, i))]
     keep = {n["id"] for n in nodes}
     edges = [asdict(e) for e in edges_for(store, list(keep)) if e.src in keep and e.dst in keep]
     total = int(c.execute("SELECT COUNT(*) FROM entities").fetchone()[0])
-    return {"nodes": nodes, "edges": edges, "total": total, "center": center or ""}
+    return {"nodes": nodes, "edges": edges, "total": total, "center": center}
 
 
 def detail(store: MemoryStore, entity_id: str) -> dict[str, Any] | None:

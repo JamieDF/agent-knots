@@ -102,6 +102,19 @@ class TestGraphSearch:
         assert "knows nothing" in about("kubernetes")
 
 
+class TestGraphView:
+    def test_starts_from_the_best_connected_and_leaves_out_loose_ones(self):
+        st = memory_store()
+        _save(st, "This repo uses uv", **USES_UV)
+        _save(st, "Tests run with pytest", session="s2", entities=[{"name": "agent-knots", "type": "repo"},
+              {"name": "pytest", "type": "tool"}], relations=[{"from": "agent-knots", "rel": "tested with", "to": "pytest"}])
+        _save(st, "A loose one", session="s3", entities=[{"name": "lonely", "type": "concept"}] * 3)
+        g = graph.neighbourhood(st)
+        names = {n["name"] for n in g["nodes"]}
+        assert graph.get(st, g["center"]).name == "agent-knots"
+        assert {"uv", "pytest"} <= names and "lonely" not in names
+
+
 class TestEditingEntities:
     def test_merge_and_rename(self):
         st = memory_store()

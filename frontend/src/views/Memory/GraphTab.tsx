@@ -14,39 +14,60 @@ const TYPE_COLOUR: Record<string, string> = {
 const linkButton: React.CSSProperties = { background: 'none', border: 0, padding: 0, margin: 0, minHeight: 0, minWidth: 0, font: 'inherit', color: 'inherit', cursor: 'pointer', textDecoration: 'underline', textDecorationColor: 'var(--line2)', textUnderlineOffset: 3 }
 const label: React.CSSProperties = { fontSize: 12, fontWeight: 700, color: 'var(--mut)', margin: '10px 0 6px' }
 
-/** A small force layout, run once: nodes repel, edges pull. */
+/** A small force layout, run once: nodes repel, edges pull, the centre
+ * stays put. It runs in its own space and is then scaled to fit the box,
+ * so nothing gets pinned against an edge, with room left for labels. */
 function layout(nodes: MemoryEntity[], edges: MemoryEdge[], W: number, H: number, center: string) {
-  const pos: Record<string, { x: number; y: number; vx: number; vy: number }> = {}
-  nodes.forEach((n, i) => {
-    const a = (i / Math.max(1, nodes.length)) * Math.PI * 2
-    pos[n.id] = n.id === center ? { x: W / 2, y: H / 2, vx: 0, vy: 0 } : { x: W / 2 + Math.cos(a) * W * 0.3, y: H / 2 + Math.sin(a) * H * 0.3, vx: 0, vy: 0 }
+  const pos: Record<string, { x: number; y: number }> = {}
+  const n = Math.max(1, nodes.length)
+  // A deterministic start: a spiral, so the same graph lays out the same way.
+  nodes.forEach((node, i) => {
+    const a = i * 2.4, r = node.id === center ? 0 : 30 + 12 * i
+    pos[node.id] = { x: Math.cos(a) * r, y: Math.sin(a) * r }
   })
-  const k = Math.sqrt((W * H) / Math.max(1, nodes.length)) * 0.6
-  for (let it = 0; it < 300; it++) {
-    for (const a of nodes) for (const b of nodes) {
-      if (a === b) continue
-      const p = pos[a.id], q = pos[b.id]
-      const dx = p.x - q.x, dy = p.y - q.y, d = Math.max(1, Math.hypot(dx, dy))
-      const f = (k * k) / d / 60
-      p.vx += (dx / d) * f; p.vy += (dy / d) * f
+  const k = 120
+  let temp = 60
+  for (let it = 0; it < 400; it++) {
+    const disp: Record<string, { x: number; y: number }> = {}
+    for (const v of nodes) disp[v.id] = { x: 0, y: 0 }
+    for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
+      const p = pos[nodes[i].id], q = pos[nodes[j].id]
+      const dx = p.x - q.x, dy = p.y - q.y, d = Math.max(0.5, Math.hypot(dx, dy))
+      const f = (k * k) / d
+      disp[nodes[i].id].x += (dx / d) * f; disp[nodes[i].id].y += (dy / d) * f
+      disp[nodes[j].id].x -= (dx / d) * f; disp[nodes[j].id].y -= (dy / d) * f
     }
     for (const e of edges) {
       const p = pos[e.src], q = pos[e.dst]
       if (!p || !q) continue
-      const dx = q.x - p.x, dy = q.y - p.y, d = Math.max(1, Math.hypot(dx, dy))
-      const f = (d * d) / k / 60
-      p.vx += (dx / d) * f; p.vy += (dy / d) * f; q.vx -= (dx / d) * f; q.vy -= (dy / d) * f
+      const dx = p.x - q.x, dy = p.y - q.y, d = Math.max(0.5, Math.hypot(dx, dy))
+      const f = (d * d) / k
+      disp[e.src].x -= (dx / d) * f; disp[e.src].y -= (dy / d) * f
+      disp[e.dst].x += (dx / d) * f; disp[e.dst].y += (dy / d) * f
     }
-    for (const n of nodes) {
-      const p = pos[n.id]
-      if (n.id === center) { p.vx = p.vy = 0; continue }
-      p.vx += (W / 2 - p.x) * 0.002; p.vy += (H / 2 - p.y) * 0.002
-      p.x = Math.min(W - 40, Math.max(40, p.x + Math.max(-8, Math.min(8, p.vx))))
-      p.y = Math.min(H - 30, Math.max(24, p.y + Math.max(-8, Math.min(8, p.vy))))
-      p.vx *= 0.6; p.vy *= 0.6
+    for (const v of nodes) {
+      if (v.id === center) continue
+      const p = pos[v.id], d = disp[v.id], len = Math.max(0.01, Math.hypot(d.x, d.y))
+      // A gentle pull to the middle keeps separate pieces together.
+      p.x += (d.x / len) * Math.min(len, temp) - p.x * 0.01
+      p.y += (d.y / len) * Math.min(len, temp) - p.y * 0.01
     }
+    temp = Math.max(1, temp * 0.985)
   }
-  return pos
+  // Fit into the box: wide margins left and right for the labels under each
+  // node, and the same scale both ways so the shape isn't squashed.
+  const xs = nodes.map(v => pos[v.id].x), ys = nodes.map(v => pos[v.id].y)
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys)
+  const mx = 80, top = 26, bottom = 40
+  const sx = (W - 2 * mx) / Math.max(1, maxX - minX), sy = (H - top - bottom) / Math.max(1, maxY - minY)
+  // The box is usually wider than the layout: stretch sideways up to twice
+  // as much as up and down, which spreads the labels out.
+  const scy = Math.min(sy, sx, 6), scx = Math.min(sx, scy * 2)
+  const ox = (W - (maxX - minX) * scx) / 2, oy = top + (H - top - bottom - (maxY - minY) * scy) / 2
+  const out: Record<string, { x: number; y: number }> = {}
+  for (const v of nodes) out[v.id] = { x: ox + (pos[v.id].x - minX) * scx, y: oy + (pos[v.id].y - minY) * scy }
+  if (n === 1) out[nodes[0].id] = { x: W / 2, y: H / 2 }
+  return out
 }
 
 function EntityPanel({ id, onChanged, onOpen }: { id: string; onChanged: () => void; onOpen: (id: string) => void }) {
@@ -121,8 +142,22 @@ export function GraphTab({ entity, onEntity }: { entity: string; onEntity: (id: 
     ro.observe(el)
     return () => ro.disconnect()
   }, [g])
-  const W = Math.max(280, width), H = Math.round(Math.min(460, Math.max(320, W < 520 ? W * 1.15 : W * 0.62)))
+  const W = Math.max(280, width), H = Math.round(Math.min(520, Math.max(340, W < 520 ? W * 1.15 : W * 0.66)))
   const pos = useMemo(() => g ? layout(g.nodes, g.edges, W, H, g.center) : {}, [g, W, H])
+  // One line per pair of entities: several relations between the same two
+  // would stack their labels on one spot. The first current one is shown,
+  // the rest counted (all of them in the tooltip and the side panel).
+  const pairs = useMemo(() => {
+    const by = new Map<string, MemoryEdge[]>()
+    for (const e of g?.edges ?? []) {
+      const key = [e.src, e.dst].sort().join('|')
+      by.set(key, [...(by.get(key) ?? []), e])
+    }
+    return [...by.values()].map(list => {
+      const sorted = [...list].sort((a, b) => Number(a.valid_until !== null) - Number(b.valid_until !== null))
+      return { e: sorted[0], more: sorted.slice(1) }
+    })
+  }, [g])
 
   if (!g) return <Card>{error ? <span role="alert" style={{ color: 'var(--err)' }}>{error}</span> : 'Loading…'}</Card>
   if (g.nodes.length === 0) {
@@ -132,20 +167,26 @@ export function GraphTab({ entity, onEntity }: { entity: string; onEntity: (id: 
   const graph = (
     <Card large>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px', ...hint, fontSize: 13, marginBottom: 6 }}>
-        <span>{g.nodes.length} of {g.total} entities{centerName ? <> around <b style={{ color: 'var(--ink)' }}>{centerName}</b></> : ', the most mentioned'}</span>
-        {g.center && <button className="btn-ghost btn-small" style={{ minHeight: 0, padding: 0 }} onClick={() => onEntity('')}>Show the most mentioned</button>}
+        <span>{g.nodes.length} of {g.total} entities{centerName ? <> around <b style={{ color: 'var(--ink)' }}>{centerName}</b></> : ''}</span>
+        {entity && <button className="btn-ghost btn-small" style={{ minHeight: 0, padding: 0 }} onClick={() => onEntity('')}>Back to the best connected</button>}
         <span style={{ marginLeft: 'auto' }}>Dashed: no longer true</span>
       </div>
       <div ref={box} style={{ overflow: 'hidden' }}>
         <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Knowledge graph" style={{ display: 'block' }}>
-          {g.edges.map(e => {
+          {pairs.map(({ e, more }) => {
             const p = pos[e.src], q = pos[e.dst]
             if (!p || !q) return null
             const ended = e.valid_until !== null
             return (
               <g key={e.id}>
                 <line x1={p.x} y1={p.y} x2={q.x} y2={q.y} stroke={e.contested ? 'var(--warn)' : ended ? 'var(--mut2)' : 'var(--line2)'} strokeWidth={1.5} strokeDasharray={ended ? '4 4' : undefined} />
-                <text x={(p.x + q.x) / 2} y={(p.y + q.y) / 2 - 4} textAnchor="middle" fontSize={11.5} fill="var(--mut)" style={{ paintOrder: 'stroke', stroke: 'var(--card)', strokeWidth: 4 }}>{e.rel}</text>
+                {/* A short line has no room for its label next to the two names:
+                    the tooltip and the side panel carry it. */}
+                {Math.hypot(q.x - p.x, q.y - p.y) >= 120 && <text x={e.src === g.center ? p.x + (q.x - p.x) * 0.6 : e.dst === g.center ? q.x + (p.x - q.x) * 0.6 : (p.x + q.x) / 2}
+                  y={(e.src === g.center ? p.y + (q.y - p.y) * 0.6 : e.dst === g.center ? q.y + (p.y - q.y) * 0.6 : (p.y + q.y) / 2) - 4} textAnchor="middle" fontSize={11.5} fill="var(--mut)" style={{ paintOrder: 'stroke', stroke: 'var(--card)', strokeWidth: 4 }}>
+                  {e.rel.length > 22 ? `${e.rel.slice(0, 21)}…` : e.rel}{ended ? ` (until ${new Date(e.valid_until! * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })})` : ''}{more.length ? ` +${more.length}` : ''}
+                </text>}
+                <title>{[e, ...more].map(x => x.rel).join('\n')}</title>
               </g>
             )
           })}
@@ -157,7 +198,7 @@ export function GraphTab({ entity, onEntity }: { entity: string; onEntity: (id: 
               <g key={n.id} style={{ cursor: 'pointer' }} onClick={() => onEntity(n.id)}>
                 <circle cx={p.x} cy={p.y} r={r} fill={TYPE_COLOUR[n.type] ?? 'var(--mut)'} stroke={n.id === g.center ? 'var(--ink)' : 'none'} strokeWidth={3} />
                 <text x={p.x} y={p.y + r + 14} textAnchor="middle" fontSize={12.5} fontWeight={600} fill="var(--ink)" style={{ paintOrder: 'stroke', stroke: 'var(--card)', strokeWidth: 4 }}>
-                  {n.name.length > 24 ? `${n.name.slice(0, 23)}…` : n.name}
+                  {n.name.length > 22 ? `${n.name.slice(0, 21)}…` : n.name}
                 </text>
                 <title>{`${n.name} (${n.type})`}</title>
               </g>
