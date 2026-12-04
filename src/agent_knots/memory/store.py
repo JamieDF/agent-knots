@@ -32,7 +32,9 @@ MAX_POINT = 200
 # Sources kept per memory besides the first: the latest this many.
 KEEP_SOURCES = 20
 
-_write_lock = threading.RLock()
+# Every write to the memory tables holds this, including graph.py's and
+# the curator's cursor writes: SQLite gets one writer at a time.
+write_lock = threading.RLock()
 
 
 @dataclass
@@ -370,7 +372,7 @@ class MemoryStore:
         kind = kind if kind in KINDS else "fact"
         state = state if state in STATES else "active"
         now = time.time()
-        with _write_lock:
+        with write_lock:
             mid, seq = self._next_id()
             self._conn.execute(
                 "INSERT INTO memories (id, seq, hint, summary, points, kind, scope, state, approved, "
@@ -415,7 +417,7 @@ class MemoryStore:
         if not text_changed and (new_kind, new_scope) == (m.kind, m.scope):
             return m
         now = time.time()
-        with _write_lock:
+        with write_lock:
             self._conn.execute(
                 "UPDATE memories SET hint=?, summary=?, points=?, kind=?, scope=?, updated_at=? "
                 "WHERE id=?",
@@ -452,7 +454,7 @@ class MemoryStore:
             raise LookupError(memory_id)
         fields["updated_at"] = time.time()
         cols = ", ".join(f"{k} = ?" for k in fields)
-        with _write_lock:
+        with write_lock:
             self._conn.execute(f"UPDATE memories SET {cols} WHERE id = ?",
                                [*fields.values(), memory_id])
             if "state" in fields:
@@ -501,7 +503,7 @@ class MemoryStore:
         return self._set(memory_id, pinned=int(pinned))
 
     def set_embedding(self, memory_id: str, vec: list[float], model: str) -> None:
-        with _write_lock:
+        with write_lock:
             self._conn.execute("UPDATE memories SET embedding = ?, embed_model = ? WHERE id = ?",
                                (to_blob(vec), model, memory_id))
             self._conn.commit()
@@ -516,7 +518,7 @@ class MemoryStore:
         if self.has_source_session(memory_id, src.session_id):
             return m
         now = time.time()
-        with _write_lock:
+        with write_lock:
             self._add_source(memory_id, src, "support", now)
             self._conn.execute(
                 "UPDATE memories SET evidence = evidence + 1, confidence = MIN(1.0, confidence + ?), "
@@ -529,12 +531,12 @@ class MemoryStore:
         return m2
 
     def add_source(self, memory_id: str, src: SourceIn) -> None:
-        with _write_lock:
+        with write_lock:
             self._add_source(memory_id, src, "support", time.time())
             self._conn.commit()
 
     def adjust_confidence(self, memory_id: str, delta: float) -> None:
-        with _write_lock:
+        with write_lock:
             self._conn.execute(
                 "UPDATE memories SET confidence = MAX(0.0, MIN(1.0, confidence + ?)) WHERE id = ?",
                 (delta, memory_id),
@@ -547,7 +549,7 @@ class MemoryStore:
             return
         col = "hinted" if how == "hinted" else "opened"
         now = time.time()
-        with _write_lock:
+        with write_lock:
             for mid in memory_ids:
                 self._conn.execute(
                     "INSERT INTO memory_uses (memory_id, session_id, ts, how) VALUES (?,?,?,?)",
@@ -560,7 +562,7 @@ class MemoryStore:
             self._conn.commit()
 
     def delete(self, memory_id: str) -> None:
-        with _write_lock:
+        with write_lock:
             cur = self._conn.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
             if cur.rowcount == 0:
                 raise LookupError(memory_id)
@@ -583,7 +585,7 @@ class MemoryStore:
     def remove_support(self, memory_id: str, session_id: str) -> None:
         """Take back a repeat: drop that session's supporting source and
         the evidence it added."""
-        with _write_lock:
+        with write_lock:
             cur = self._conn.execute(
                 "DELETE FROM memory_sources WHERE memory_id = ? AND session_id = ? AND kind = 'support'",
                 (memory_id, session_id),
@@ -609,7 +611,7 @@ class MemoryStore:
                         outcome=r["outcome"], settled_at=r["settled_at"])
 
     def open_conflict(self, old_id: str, new_id: str, needed: int) -> Conflict:
-        with _write_lock:
+        with write_lock:
             cur = self._conn.execute(
                 "INSERT INTO memory_conflicts (old_id, new_id, opened_at, needed) VALUES (?,?,?,?)",
                 (old_id, new_id, time.time(), needed),
@@ -638,13 +640,13 @@ class MemoryStore:
         if "seen" in fields:
             fields["seen"] = json.dumps(fields["seen"])
         cols = ", ".join(f"{k} = ?" for k in fields)
-        with _write_lock:
+        with write_lock:
             self._conn.execute(f"UPDATE memory_conflicts SET {cols} WHERE id = ?",
                                [*fields.values(), conflict_id])
             self._conn.commit()
 
     def delete_conflict(self, conflict_id: int) -> None:
-        with _write_lock:
+        with write_lock:
             self._conn.execute("DELETE FROM memory_conflicts WHERE id = ?", (conflict_id,))
             self._conn.commit()
 
@@ -652,7 +654,7 @@ class MemoryStore:
 
     def log_activity(self, kind: str, title: str, detail: str = "", items: list[dict] | None = None,
                      undo: list[dict] | None = None) -> int:
-        with _write_lock:
+        with write_lock:
             cur = self._conn.execute(
                 "INSERT INTO memory_activity (ts, kind, title, detail, items, undo) VALUES (?,?,?,?,?,?)",
                 (time.time(), kind, title, detail, json.dumps(items or []), json.dumps(undo or [])),
@@ -678,7 +680,7 @@ class MemoryStore:
         return json.loads(r["undo"] or "[]")
 
     def mark_undone(self, activity_id: int) -> None:
-        with _write_lock:
+        with write_lock:
             self._conn.execute("UPDATE memory_activity SET undone_at = ? WHERE id = ?",
                                (time.time(), activity_id))
             self._conn.commit()

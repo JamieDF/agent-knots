@@ -33,7 +33,7 @@ from agent_knots.memory import models
 from agent_knots.memory.search import embedding_for
 from agent_knots.memory.settings import MemorySettings
 from agent_knots.memory.settings import load as load_settings
-from agent_knots.memory.store import Memory, MemoryStore, SourceIn, _write_lock
+from agent_knots.memory.store import Memory, MemoryStore, SourceIn, write_lock
 
 logger = logging.getLogger(__name__)
 
@@ -123,11 +123,11 @@ def resolve(store: MemoryStore, name: str, type_: str = "thing",
             if v is not None and (sim := models.dot(vec, v)) > best_sim:
                 best, best_sim = row["id"], sim
         if best is not None and best_sim >= SAME_ENTITY:
-            with _write_lock:
+            with write_lock:
                 c.execute("INSERT OR IGNORE INTO entity_aliases (alias, entity_id) VALUES (?, ?)", (key, best))
                 c.commit()
             return get(store, best)
-    with _write_lock:
+    with write_lock:
         seq = int(c.execute("SELECT COALESCE(MAX(seq), 0) FROM entities").fetchone()[0]) + 1
         eid = f"e-{seq}"
         c.execute(
@@ -142,7 +142,7 @@ def resolve(store: MemoryStore, name: str, type_: str = "thing",
 
 def link(store: MemoryStore, memory_id: str, entity_id: str) -> None:
     c = _conn(store)
-    with _write_lock:
+    with write_lock:
         cur = c.execute("INSERT OR IGNORE INTO memory_entities (memory_id, entity_id) VALUES (?, ?)",
                         (memory_id, entity_id))
         if cur.rowcount:
@@ -156,7 +156,7 @@ def add_edge(store: MemoryStore, src: str, rel: str, dst: str, memory_id: str, *
     if not rel or src == dst:
         return
     c = _conn(store)
-    with _write_lock:
+    with write_lock:
         exists = c.execute(
             "SELECT id FROM edges WHERE src = ? AND rel = ? AND dst = ? AND valid_until IS NULL",
             (src, rel, dst)).fetchone()
@@ -395,7 +395,7 @@ def merge(store: MemoryStore, entity_id: str, into: str) -> Entity:
     if a.id == b.id:
         raise ValueError("Pick a different entity to merge into")
     c = _conn(store)
-    with _write_lock:
+    with write_lock:
         c.execute("UPDATE entity_aliases SET entity_id = ? WHERE entity_id = ?", (b.id, a.id))
         c.execute("UPDATE OR IGNORE memory_entities SET entity_id = ? WHERE entity_id = ?", (b.id, a.id))
         c.execute("DELETE FROM memory_entities WHERE entity_id = ?", (a.id,))
@@ -418,7 +418,7 @@ def rename(store: MemoryStore, entity_id: str, name: str) -> Entity:
     if e is None:
         raise LookupError(entity_id)
     c = _conn(store)
-    with _write_lock:
+    with write_lock:
         c.execute("UPDATE entities SET name = ? WHERE id = ?", (name, e.id))
         c.execute("INSERT OR REPLACE INTO entity_aliases (alias, entity_id) VALUES (?, ?)", (norm(name), e.id))
         c.commit()

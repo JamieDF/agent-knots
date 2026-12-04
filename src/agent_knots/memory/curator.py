@@ -379,8 +379,8 @@ def _events_after(session_id: str, after: int) -> list[tuple[int, dict[str, Any]
 
 
 def _set_cursor(session_id: str, last_event: int) -> None:
-    from agent_knots.memory.store import _write_lock
-    with _write_lock:
+    from agent_knots.memory.store import write_lock
+    with write_lock:
         c = _conn()
         c.execute(
             "INSERT INTO memory_cursors (session_id, last_event, read_at) VALUES (?,?,?) "

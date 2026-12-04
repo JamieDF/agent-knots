@@ -19,7 +19,10 @@ const label: React.CSSProperties = { fontSize: 12, fontWeight: 700, color: 'var(
  * so nothing gets pinned against an edge, with room left for labels. */
 function layout(nodes: MemoryEntity[], edges: MemoryEdge[], W: number, H: number, center: string) {
   const pos: Record<string, { x: number; y: number }> = {}
-  const n = Math.max(1, nodes.length)
+  // A new install has no entities yet: nothing to lay out (the empty
+  // state below says so).
+  if (nodes.length === 0) return pos
+  const n = nodes.length
   // A deterministic start: a spiral, so the same graph lays out the same way.
   nodes.forEach((node, i) => {
     const a = i * 2.4, r = node.id === center ? 0 : 30 + 12 * i
