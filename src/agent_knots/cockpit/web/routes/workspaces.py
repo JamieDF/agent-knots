@@ -55,6 +55,8 @@ def _workspace_to_response(w: Project) -> dict:
         "auto_assign": w.auto_assign,
         "max_concurrent": w.max_concurrent,
         "workflow": w.workflow,
+        "custom_instructions": w.custom_instructions,
+        "read_repo_instructions": w.read_repo_instructions,
         "default_branch": w.default_branch,
         "archived": w.archived,
         "created_at": w.created_at,
@@ -204,6 +206,8 @@ def create_router(session_manager: Any = None) -> APIRouter:
             tags=body.tags,
             auto_assign=body.auto_assign,
             max_concurrent=body.max_concurrent,
+            custom_instructions=body.custom_instructions,
+            read_repo_instructions=body.read_repo_instructions,
         )
         store.create(ws)
 
@@ -257,6 +261,10 @@ def create_router(session_manager: Any = None) -> APIRouter:
             ws.max_concurrent = body.max_concurrent
         if body.archived is not None:
             ws.archived = body.archived
+        if body.custom_instructions is not None:
+            ws.custom_instructions = body.custom_instructions
+        if body.read_repo_instructions is not None:
+            ws.read_repo_instructions = body.read_repo_instructions
         store.update(ws)
         return {"status": "ok"}
 

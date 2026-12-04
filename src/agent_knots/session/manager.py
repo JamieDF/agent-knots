@@ -9,6 +9,7 @@ for consumption by the cockpit UIs (TUI + web).
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 import uuid
 from collections.abc import Callable
@@ -38,6 +39,8 @@ from agent_knots.gitutil import (
     worktree_path,
 )
 from agent_knots.vault.store import VaultStore
+
+logger = logging.getLogger(__name__)
 
 
 class CancelKind(Enum):
@@ -187,6 +190,11 @@ class Session:
     _base_prompt: str = field(default="", repr=False)
     _task_context: str = field(default="", repr=False)
     _workspace_context: str = field(default="", repr=False)
+    # The task's earlier progress, captured at start (and on a mode
+    # change) rather than every turn, so the prompt stays stable.
+    _previous_context: str = field(default="", repr=False)
+    # Things start() tells the agent, e.g. credentials it couldn't unlock.
+    _prompt_notes: list[str] = field(default_factory=list, repr=False)
     # Pending ask_user question — a dict with keys: event (threading.Event),
     # answer (str), question (str), options (list[str] | None). The tool
     # blocks on the Event; the /api/agent/{id}/answer endpoint sets it.
@@ -413,7 +421,7 @@ class SessionManager:
 
         task_context = self._resolve_task_context(session_id, task_id, advisory)
         workspace_context = self._build_workspace_context(project_id)
-        full_prompt = self._build_full_prompt(system_prompt, task_context, workspace_context, mode, task_id)
+        previous_context = _previous_context(task_id)
         resolved_working_dir = self._resolve_working_dir(working_dir, project_id, session_id)
 
         # Branch before anything binds to the working tree — the sandbox
@@ -447,8 +455,17 @@ class SessionManager:
         # as a re-resolving provider, so unlocking the vault later still
         # takes effect on the next command.
         cred_env, cred_problems = self._resolve_credential_env(task_id, session_id)
-        if cred_problems:
-            full_prompt = full_prompt + "\n\nUnavailable credentials: " + "; ".join(cred_problems)
+        prompt_notes = ["Unavailable credentials: " + "; ".join(cred_problems)] if cred_problems else []
+
+        # Built here, after the branch step, so the repo's AGENTS.md is
+        # read from the worktree the agent will actually work in.
+        from agent_knots.prompts import PromptContext, build_prompt
+
+        full_prompt = build_prompt(PromptContext(
+            role=role, mode=mode, project_id=project_id, working_dir=resolved_working_dir,
+            session_prompt=system_prompt, workspace_context=workspace_context,
+            task_context=task_context, previous_context=previous_context, notes=prompt_notes,
+        ))
 
         # Custom (shell-command) tools are bound to resolved_working_dir here
         # since, unlike the built-in shell/editor tools below, they have no
@@ -518,6 +535,8 @@ class SessionManager:
             _base_prompt=system_prompt,
             _task_context=task_context,
             _workspace_context=workspace_context,
+            _previous_context=previous_context,
+            _prompt_notes=prompt_notes,
         )
         self._sessions[session_id] = session
         if resume_history:
@@ -839,6 +858,10 @@ class SessionManager:
                 # turn so the UI's indicator doesn't stay red once work resumes.
                 session._last_error = ""
 
+                # Pick up prompt edits (Settings → Prompts, workspace
+                # instructions, AGENTS.md) made since the last turn.
+                self.refresh_prompt(session)
+
                 session._task = asyncio.create_task(
                     self._run_agent(session, session._agent, message)
                 )
@@ -945,16 +968,8 @@ class SessionManager:
         session.mode = mode
 
         # Rebuild the system prompt from stored components with the new mode.
-        if session._agent is not None:
-            new_prompt = _build_system_prompt(
-                session._base_prompt, session._task_context, session._workspace_context, mode,
-            )
-            if session.task_id:
-                from agent_knots.session.features import inject_memory
-                memory_block = inject_memory(session.task_id)
-                if memory_block:
-                    new_prompt = new_prompt + "\n\n" + memory_block
-            session._agent.system_prompt = new_prompt
+        session._previous_context = _previous_context(session.task_id)
+        self.refresh_prompt(session)
 
         session._broadcast(Event(
             type=EventType.STATE_CHANGE,
@@ -1403,6 +1418,42 @@ class SessionManager:
             self._claim_task(store, task, session_id)
 
     @staticmethod
+    def prompt_context(session: Session) -> Any:
+        """What the prompt builder (prompts.py) needs for this session."""
+        from agent_knots.prompts import PromptContext
+
+        return PromptContext(
+            role=session.role, mode=session.mode, project_id=session.project_id,
+            working_dir=session.working_dir, session_prompt=session._base_prompt,
+            workspace_context=session._workspace_context, task_context=session._task_context,
+            previous_context=session._previous_context, notes=list(session._prompt_notes),
+        )
+
+    def prompt_layers(self, session_id: str) -> list[Any]:
+        """The session's system prompt as it would be built now, layer by layer."""
+        session = self._sessions.get(session_id)
+        if session is None:
+            raise ValueError(f"session {session_id!r} not found")
+        from agent_knots.prompts import build_layers
+
+        return build_layers(self.prompt_context(session))
+
+    def refresh_prompt(self, session: Session) -> None:
+        """Rebuild the agent's system prompt from its stored parts and the
+        current settings. Never raises: a prompt problem must not stop a turn."""
+        if session._agent is None:
+            return
+        from agent_knots.prompts import build_prompt
+
+        try:
+            prompt = build_prompt(self.prompt_context(session))
+        except Exception:
+            logger.exception("couldn't rebuild the prompt for %s", session.id)
+            return
+        if prompt != getattr(session._agent, "system_prompt", None):
+            session._agent.system_prompt = prompt
+
+    @staticmethod
     def _build_workspace_context(project_id: str | None) -> str:
         """Fetch the workspace's prompt context, if project_id names one.
 
@@ -1419,20 +1470,6 @@ class SessionManager:
         if not project:
             return ""
         return _build_workspace_prompt(project)
-
-    @staticmethod
-    def _build_full_prompt(
-        system_prompt: str, task_context: str, workspace_context: str, mode: str, task_id: str | None,
-    ) -> str:
-        """Assemble the system prompt, then inject cross-session memory
-        from the task's own prior progress log, if there is one."""
-        full_prompt = _build_system_prompt(system_prompt, task_context, workspace_context, mode)
-        if task_id:
-            from agent_knots.session.features import inject_memory
-            memory_block = inject_memory(task_id)
-            if memory_block:
-                full_prompt = full_prompt + "\n\n" + memory_block
-        return full_prompt
 
     async def _ensure_branch(
         self,
@@ -2028,40 +2065,10 @@ def _build_workspace_prompt(project: Any) -> str:
     return "\n".join(parts)
 
 
-def _build_system_prompt(base_prompt: str, task_context: str, workspace_context: str, mode: str) -> str:
-    """Assemble the full system prompt."""
-    parts = []
+def _previous_context(task_id: str | None) -> str:
+    """The task's earlier progress, for the prompt's "previous sessions" layer."""
+    if not task_id:
+        return ""
+    from agent_knots.session.features import inject_memory
 
-    if base_prompt:
-        parts.append(base_prompt)
-
-    if workspace_context:
-        parts.append(workspace_context)
-
-    if mode == "agent":
-        parts.append("You are an autonomous coding agent. You have tools for reading/writing files, running shell commands, editing code, and managing tasks. Work through tasks systematically. Log progress after every meaningful action using the task tools provided.")
-    elif mode == "assistant":
-        parts.append("You are a coding assistant working interactively with a user. You have tools for reading/writing files, running shell commands, editing code, and managing tasks. Ask clarifying questions when needed. Log progress using the task tools provided.")
-    elif mode == "reviewer":
-        parts.append("You are a code reviewer. Focus on finding issues, suggesting improvements, and verifying correctness. Do not make changes unless asked.")
-    elif mode == "security":
-        parts.append("You are a security auditor. Focus on finding vulnerabilities, unsafe patterns, and security anti-patterns. Do not make changes unless asked.")
-
-    if mode in ("agent", "assistant"):
-        parts.append(
-            "When starting a dev server or any other long-running process the user needs to keep using "
-            "(npm run dev, vite, next dev, etc.), call the shell tool with background=true — it starts "
-            "the process detached and returns immediately with its pid and a log file, instead of being "
-            "killed once the tool call's timeout is reached (which a plain foreground shell call always "
-            "is, even though the command looked like it started fine). Do not try to hand-roll this "
-            "yourself with `nohup ... &`; use background=true. "
-            "Also bind dev servers to all network interfaces (e.g. add `--host` / `--host 0.0.0.0`) "
-            "instead of leaving them on the tool's default host — on many systems 'localhost' resolves "
-            "to the IPv6 loopback only, so a server bound to the default can be running fine yet "
-            "unreachable from the user's browser at http://localhost:<port> or http://127.0.0.1:<port>."
-        )
-
-    if task_context:
-        parts.append(task_context)
-
-    return "\n\n".join(parts)
+    return inject_memory(task_id)

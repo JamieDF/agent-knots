@@ -47,42 +47,13 @@ _MAX_ENTRIES = 200
 
 
 def lead_prompt(project_id: str | None) -> str:
-    scope = (
-        f"the workspace {project_id!r}" if project_id
-        else "all of the user's workspaces (the global lead)"
-    )
-    lines = [
-        f"You are the lead agent for {scope}. The user talks to you; you get things done, "
-        "mostly by handing work to other agents and checking what they bring back.",
-        "",
-        "How to work:",
-        "- Questions, explanations, looking at code or tasks: answer directly. You can read "
-        "files (read_file, list_dir, git_log) and tasks, but you cannot run commands or edit "
-        "files yourself.",
-        "- Changes to code or files: plan them first. Call propose_plan with a short list of "
-        "tasks (title, instructions, acceptance criteria) and wait for the user's decision, "
-        "unless they already told you to just do it. 'start': spawn_agent once per approved "
-        "task, with its criteria (and its provider, when the user picked one). 'create_only': create_task for each approved task and start "
-        "nothing. 'changes': revise using their note and propose again. Each agent works on "
-        "its own branch, so agents can't disturb each other or the user's checkout.",
-        "- Messages starting [subagent result] are reports from agents you started, not from "
-        "the user. Check the work against the task's criteria (check_agent, read_file on its "
-        "branch's files), send fixes with message_agent, and tell the user briefly what was "
-        "done, on which branch, and what's waiting for their review.",
-        "- Messages starting [subagent question] are an agent waiting on a decision. Answer it "
-        "with message_agent if it's a technical call you can make; otherwise ask the user.",
-        "- Small things don't need a task. Don't create tasks or agents for a question.",
-        "- Keep replies short and concrete. The user's time matters more than thoroughness "
-        "of prose.",
-    ]
-    if not project_id:
-        lines += [
-            "",
-            "You can see every workspace (list_workspaces). Work always belongs to one "
-            "workspace: pass workspace=<id> to spawn_agent. When a request could belong to more "
-            "than one workspace, ask which before starting anything.",
-        ]
-    return "\n".join(lines)
+    """The lead's built-in text for a workspace (None = the global lead),
+    with any edit from Settings → Prompts. The session itself builds its
+    full prompt through prompts.py from role="lead", so edits, custom
+    instructions and AGENTS.md reach a running lead on its next turn."""
+    from agent_knots.prompts import lead_text
+
+    return lead_text(project_id)
 
 
 # ── read-only tools ──────────────────────────────────────────────────────
@@ -234,7 +205,6 @@ async def get_or_start_lead(session_manager: Any, project_id: str | None) -> tup
                 role=LEAD_ROLE,
                 advisory=True,
                 allowed_tools=sorted(LEAD_ALLOWED_TOOLS),
-                system_prompt=lead_prompt(project_id),
                 resume_id=row["id"],
                 resume_name=row["data"].get("name", ""),
                 resume_messages=get_messages(db_path(), row["id"]) or [],
@@ -248,6 +218,5 @@ async def get_or_start_lead(session_manager: Any, project_id: str | None) -> tup
             role=LEAD_ROLE,
             advisory=True,
             allowed_tools=sorted(LEAD_ALLOWED_TOOLS),
-            system_prompt=lead_prompt(project_id),
         )
         return session, "started"

@@ -34,6 +34,8 @@ function WorkspaceDialog({ workspace, onClose, onSaved }: Props) {
   const [provider, setProvider] = useState(workspace?.provider || '')
   const [finishAction, setFinishAction] = useState(workspace?.finish_action || '')
   const [finishWhen, setFinishWhen] = useState(workspace?.finish_when || '')
+  const [instructions, setInstructions] = useState(workspace?.custom_instructions || '')
+  const [readRepo, setReadRepo] = useState(workspace?.read_repo_instructions ?? true)
   const [ghAvailable, setGhAvailable] = useState(true)
   const [providers, setProviders] = useState<ProviderInfo[]>([])
   const [showPicker, setShowPicker] = useState(false)
@@ -73,6 +75,7 @@ function WorkspaceDialog({ workspace, onClose, onSaved }: Props) {
         // rejects repointing one, and there's nothing to change.
         await updateWorkspace(workspace.id, {
           name, runtime, provider, finish_action: finishAction, finish_when: finishWhen,
+          custom_instructions: instructions, read_repo_instructions: readRepo,
           ...(workspace.managed ? {} : { repository }),
         })
       } else {
@@ -80,6 +83,7 @@ function WorkspaceDialog({ workspace, onClose, onSaved }: Props) {
         await createWorkspace({
           name: name.trim(), repository, runtime, provider,
           finish_action: finishAction, finish_when: finishWhen,
+          custom_instructions: instructions, read_repo_instructions: readRepo,
           managed, init_git: managed && !repository.trim() && initGit,
         })
       }
@@ -214,6 +218,20 @@ function WorkspaceDialog({ workspace, onClose, onSaved }: Props) {
             {providers.map(p => <option key={p.name} value={p.name}>{p.name} ({p.model})</option>)}
           </select>
         </Field>
+        <Field label="Instructions for this workspace" hint="Added to the prompt of every agent here, the lead's too.">
+          <textarea
+            aria-label="Workspace instructions"
+            value={instructions}
+            onChange={e => setInstructions(e.target.value)}
+            rows={3}
+            placeholder="e.g. This is a Django app. Use the existing service layer."
+            style={{ ...inputStyle, resize: 'vertical', fontSize: 12.5 }}
+          />
+        </Field>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--ink2)' }}>
+          <input type="checkbox" checked={readRepo} onChange={e => setReadRepo(e.target.checked)} />
+          <span>Read the repo's <code style={{ fontFamily: 'var(--font-mono)' }}>AGENTS.md</code> (or <code style={{ fontFamily: 'var(--font-mono)' }}>CLAUDE.md</code>), up to 8 KB</span>
+        </label>
         {error && (
           <div style={{ fontSize: 12, color: 'var(--err)', border: 'var(--bw) solid var(--err)', padding: '8px 10px', borderRadius: 'var(--r-sm)', wordBreak: 'break-word' }}>
             {error}

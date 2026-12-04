@@ -201,6 +201,8 @@ class CreateWorkspaceRequest(BaseModel):
     tags: list = []
     auto_assign: bool = False
     max_concurrent: int = 2
+    custom_instructions: str = ""
+    read_repo_instructions: bool = True
 
 
 class PushBranchRequest(BaseModel):
@@ -224,3 +226,5 @@ class UpdateWorkspaceRequest(BaseModel):
     auto_assign: bool | None = None
     max_concurrent: int | None = None
     archived: bool | None = None
+    custom_instructions: str | None = None
+    read_repo_instructions: bool | None = None

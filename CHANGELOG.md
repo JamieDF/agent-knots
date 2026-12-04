@@ -5,6 +5,27 @@ All notable changes to agent-knots are documented here.
 ## [Unreleased]
 
 ### Added
+- **Settings → Prompts: see and change what agents are told.** Every
+  agent's system prompt is now built from named layers (`prompts.py`):
+  the built-in text for the lead or the agent's mode, your own
+  instructions for every agent, the workspace's instructions, the repo's
+  `AGENTS.md` (or `CLAUDE.md`, up to 8 KB, on by default, off per
+  workspace), the workflow role or session prompt, then the generated
+  workspace, task and earlier-progress blocks. The built-in texts (lead,
+  global lead, the four modes, dev-server advice) can be edited and reset.
+  A preview shows the full prompt for any kind of agent, workspace and
+  workflow role, and ⋯ → Prompt on an agent (or Prompt in the lead chat)
+  shows a running agent's, part by part. Running agents, leads included,
+  pick up changes on their next turn. API: `GET`/`PUT /api/prompts`,
+  `GET /api/prompts/preview`, `GET /api/agent/{id}/prompt`.
+- **A prompt catalogue.** Every save of a prompt on Settings → Prompts
+  (your instructions and each built-in) is kept as a version: History
+  lists the latest 50 and Restore puts one back. "Save as…" keeps a
+  prompt's text under a name; the Saved prompts card lists them by prompt,
+  and Use switches to one (recorded in its history too). API:
+  `GET /api/prompts/history`, `POST /api/prompts/restore`,
+  `GET`/`POST /api/prompts/saved`, `DELETE /api/prompts/saved/{id}`,
+  `POST /api/prompts/saved/{id}/use`.
 - **Settings → Appearance: pick a theme, colours, font and light/dark.**
   Four themes (Atelier, Console, Workshop, Editorial) set shape and type:
   corners, border weight, shadows, heading font. Four palettes (Violet,

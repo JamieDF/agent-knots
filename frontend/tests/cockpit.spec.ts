@@ -246,13 +246,17 @@ test.describe('cockpit — real agent flow', () => {
     await expect(page.locator('text=Working autonomously on the task')).toHaveCount(0)
     await expect(page.locator('text=Taking over now.')).toBeVisible({ timeout: 5000 })
 
-    // 5. Turn Autonomous back on (resumes the task — nothing is running
-    // after the interrupt, so the nudge is delivered straight away), then
-    // off again directly: the "I see it going wrong" affordance.
+    // 5. Turn Autonomous back on (resumes the task), then off again
+    // directly: the "I see it going wrong" affordance. The "Taking over
+    // now." reply can still be running here, and the resume nudge never
+    // cancels a turn: it queues behind it, so its bubble may not show for
+    // as long as the model takes. Check the toggle took effect on the
+    // server instead; the bubbles are counted in 6b, which waits longer.
     const resume = page.locator('text=Resume working on the task')
     await autonomous.click()
     await expect(autonomous).toHaveAttribute('aria-checked', 'true', { timeout: 5000 })
-    await expect(resume).toHaveCount(1, { timeout: 30000 })
+    await expect.poll(async () => (await (await page.request.get(`${BASE}/api/agent/${session.id}`)).json()).mode,
+      { timeout: 10000 }).toBe('agent')
     await autonomous.click()
     await expect(autonomous).toHaveAttribute('aria-checked', 'false', { timeout: 10000 })
 
@@ -267,8 +271,9 @@ test.describe('cockpit — real agent flow', () => {
 
     // 6b. Turn Autonomous on once more — a second resume nudge, queued
     // behind the reply above if that's still running (it never cancels a
-    // turn), so a slow model needs longer here. Nothing below depends on
-    // the agent still being autonomous afterwards.
+    // turn), so a slow model needs longer here. Both nudges (this one and
+    // step 5's) have shown by the time it drains. Nothing below depends
+    // on the agent still being autonomous afterwards.
     await autonomous.click()
     await expect(autonomous).toHaveAttribute('aria-checked', 'true', { timeout: 5000 })
     await expect(resume).toHaveCount(2, { timeout: 180000 })
@@ -2509,6 +2514,71 @@ test.describe('task to agent thread lifecycle', () => {
     expect(Math.abs(afterReload.x - after.x)).toBeLessThan(5) // same width, persisted
 
     await page.request.delete(`${BASE}/api/agent/${session.id}`).catch(() => {})
+  })
+
+})
+
+// ── prompts ─────────────────────────────────────────────────────────────────
+
+test.describe('prompts', () => {
+
+  test.beforeEach(async ({ page }) => {
+    await authPage(page)
+  })
+
+  test('your instructions show up in the prompt preview', async ({ page }) => {
+    const before = await (await page.request.get(`${BASE}/api/prompts`)).json()
+    const marker = `Always answer in haiku ${Date.now()}`
+    try {
+      await page.goto(`${BASE}/settings/prompts`)
+      const box = page.getByRole('textbox', { name: 'Your instructions' })
+      await box.fill(marker)
+      await page.getByRole('button', { name: 'Save', exact: true }).first().click()
+      await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible()
+
+      await page.getByRole('radio', { name: 'Reviewer' }).click()
+      const yours = page.getByRole('region', { name: 'Your instructions' })
+      await expect(yours).toContainText(marker)
+      await expect(page.getByRole('region', { name: 'Reviewer mode' })).toBeVisible()
+    } finally {
+      await page.request.put(`${BASE}/api/prompts`, { data: { custom_instructions: before.custom_instructions } })
+    }
+  })
+
+  test('save a prompt under a name, change it, and switch back', async ({ page }) => {
+    const before = await (await page.request.get(`${BASE}/api/prompts`)).json()
+    const name = `Haiku ${Date.now()}`
+    let savedId = ''
+    try {
+      await page.goto(`${BASE}/settings/prompts`)
+      const box = page.getByRole('textbox', { name: 'Your instructions' })
+      await box.fill('Answer in haiku.')
+      await page.getByRole('button', { name: 'Save', exact: true }).first().click()
+      await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible()
+
+      await page.getByRole('button', { name: 'Save your instructions as' }).click()
+      await page.getByRole('textbox', { name: 'Save name' }).fill(name)
+      await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click()
+      await expect(page.getByRole('button', { name: `Use ${name}` })).toBeVisible()
+
+      await box.fill('Answer in prose.')
+      await page.getByRole('button', { name: 'Save', exact: true }).first().click()
+      await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible()
+
+      await page.getByRole('button', { name: `Use ${name}` }).click()
+      await expect(box).toHaveValue('Answer in haiku.')
+
+      await page.getByRole('button', { name: 'History of your instructions' }).click()
+      await expect(page.getByRole('dialog')).toContainText(`used “${name}”`)
+      await page.getByRole('dialog').getByRole('button', { name: 'Restore' }).first().click()
+      await expect(box).toHaveValue('Answer in prose.')
+
+      const saved = await (await page.request.get(`${BASE}/api/prompts/saved`)).json()
+      savedId = saved.saved.find((x: { name: string }) => x.name === name)?.id ?? ''
+    } finally {
+      if (savedId) await page.request.delete(`${BASE}/api/prompts/saved/${savedId}`)
+      await page.request.put(`${BASE}/api/prompts`, { data: { custom_instructions: before.custom_instructions } })
+    }
   })
 
 })

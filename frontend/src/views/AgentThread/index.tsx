@@ -8,6 +8,7 @@ import { subscribeToAgent, type SSEEvent } from '../../lib/sse'
 import { Badge, Toggle, type Tone } from '../../components/primitives'
 import { shortTaskId } from '../../lib/format'
 import ConfirmDialog from '../../components/ConfirmDialog'
+import { AgentPromptDialog } from '../../components/PromptLayers'
 import { BrowserPanel } from './BrowserPanel'
 import { CommandLogPanel } from './CommandLogPanel'
 import { DiffPanel } from './DiffPanel'
@@ -46,6 +47,7 @@ function AgentThread() {
   const [draft, setDraft] = useState('')
   const [tab, setTab] = useState<Tab>('terminal')
   const [moreOpen, setMoreOpen] = useState(false)
+  const [promptOpen, setPromptOpen] = useState(false)
   // Phones show one pane at a time: the transcript or a tool.
   const [pane, setPane] = useState<'transcript' | 'tools'>('transcript')
   const [files, setFiles] = useState<FileChange[]>([])
@@ -279,6 +281,7 @@ function AgentThread() {
         )}
       </div>
 
+      <AgentPromptDialog agentId={id ?? null} open={promptOpen} onClose={() => setPromptOpen(false)} />
       <ConfirmDialog
         open={confirmDelete}
         title="Delete this session?"
@@ -397,6 +400,8 @@ function AgentThread() {
                     <button key={t} role="menuitem" onClick={() => { setTab(t); setPane('tools'); setMoreOpen(false) }}
                       style={{ display: 'block', width: '100%', textAlign: 'left', minHeight: 40, padding: '0 10px', borderRadius: 'var(--r-sm)', fontSize: 13, color: 'var(--ink)', fontWeight: tab === t ? 600 : 500 }}>{label}</button>
                   ))}
+                  <button role="menuitem" onClick={() => { setPromptOpen(true); setMoreOpen(false) }}
+                    style={{ display: 'block', width: '100%', textAlign: 'left', minHeight: 40, padding: '0 10px', borderRadius: 'var(--r-sm)', fontSize: 13, color: 'var(--ink)', fontWeight: 500, borderTop: 'var(--bw) solid var(--line)' }}>Prompt</button>
                 </div>
               )}
             </div>
