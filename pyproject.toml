@@ -23,6 +23,7 @@ dependencies = [
     "strands-shell>=0.1",
     "openai>=2.44.0",
     "litellm>=1.91.0",
+    "pypdf>=5.0",
 ]
 
 [project.optional-dependencies]

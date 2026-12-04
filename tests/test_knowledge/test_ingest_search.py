@@ -1,0 +1,240 @@
+"""Extraction, chunking, indexing sources, refresh and search."""
+
+from __future__ import annotations
+
+import subprocess
+import time
+
+import httpx
+
+from agent_knots.knowledge import extract, ingest, sources
+from agent_knots.knowledge import settings as ksettings
+from agent_knots.knowledge.search import search
+from agent_knots.knowledge.store import Attachment
+from agent_knots.storage import knowledge_store
+
+
+def _kb_with_folder(root):
+    st = knowledge_store()
+    kb = st.create_kb("Team notes", "Runbooks and notes")
+    st.add_source(kb.id, "folder", str(root))
+    return st, kb
+
+
+class TestExtract:
+    def test_markdown_headings(self):
+        doc = extract.extract(
+            "a.md",
+            b"# Title\n\nIntro.\n\n## One\n\nText one.\n\n### Deep\n\n"
+            b"Deeper.\n\n```\n# not a heading\n```\n\n## Two\n\nText two.",
+        )
+        assert doc.title == "Title"
+        heads = [s.heading for s in doc.sections]
+        assert heads == ["", "One", "One › Deep", "Two"]
+        assert "# not a heading" in doc.sections[2].text
+
+    def test_html(self):
+        html = (
+            b"<html><head><title>T</title><script>x()</script></head><body><nav>menu</nav>"
+            b"<h1>Guide</h1><p>Hello <b>there</b>.</p><h2>Setup</h2><p>Install it.</p>"
+            b"<a href='/b'>b</a></body></html>"
+        )
+        doc = extract.extract("page.html", html)
+        assert doc.title == "Guide"
+        assert [s.heading for s in doc.sections] == ["", "Setup"]
+        assert "menu" not in doc.text and "x()" not in doc.text
+        assert extract.html_links(html.decode()) == ["/b"]
+
+    def test_pdf(self):
+        from pypdf import PdfWriter
+
+        w = PdfWriter()
+        w.add_blank_page(100, 100)
+        import io
+
+        buf = io.BytesIO()
+        w.write(buf)
+        doc = extract.extract("x.pdf", buf.getvalue())
+        assert doc is not None and doc.sections == []
+
+    def test_unsupported_and_binary(self):
+        assert extract.extract("a.png", b"\x89PNG") is None
+        assert extract.extract("a.txt", b"ab\x00cd") is None
+
+    def test_chunk_sizes_and_overlap(self):
+        para = " ".join(f"word{i}" for i in range(60))  # ~100 tokens
+        text = "# Big\n\n## Part\n\n" + "\n\n".join([para] * 12)
+        doc = extract.extract("big.md", text.encode())
+        pieces = extract.chunk(doc, size=300, overlap=120)
+        assert len(pieces) >= 4
+        assert all(p.tokens <= 300 + 120 for p in pieces)
+        assert all(p.heading == "Part" for p in pieces)
+
+    def test_small_sections_pack_together(self):
+        doc = extract.extract("s.md", b"# D\n\n## A\n\nshort a\n\n## B\n\nshort b\n")
+        pieces = extract.chunk(doc, size=400)
+        assert len(pieces) == 1 and "[B]" in pieces[0].text and pieces[0].heading == "A"
+
+
+class TestIndexing:
+    def test_folder_index_refresh_and_remove(self, home, with_embeddings, docs):
+        st, kb = _kb_with_folder(docs)
+        counts = ingest.index_kb(kb.id)
+        assert counts["added"] == 3
+        paths = sorted(d.path for d in st.documents(kb.id)[0])
+        assert paths == ["notes.txt", "runbooks/deploy.md", "webhooks.md"]
+        deploy = next(d for d in st.documents(kb.id)[0] if d.path == "runbooks/deploy.md")
+        assert deploy.title == "Deploying shop-api"
+        chunk = st.chunks_of(deploy.id)[0]
+        assert chunk.heading.startswith("Deploying shop-api › Rolling back")
+        assert chunk.has_embedding
+        # Summaries came from the chat model, one per document.
+        assert st.get_document(deploy.id).summary == "About Deploying shop-api."
+        # Nothing changed: nothing re-read.
+        again = ingest.index_kb(kb.id)
+        assert again["unchanged"] == 3 and again["added"] == again["updated"] == 0
+        # A change re-indexes that document only, keeping its id.
+        time.sleep(0.01)
+        (docs / "webhooks.md").write_text("# Stripe webhooks\n\nUse the raw body. Changed.\n")
+        third = ingest.index_kb(kb.id)
+        assert third["updated"] == 1
+        # A deleted file goes.
+        (docs / "notes.txt").unlink()
+        assert ingest.index_kb(kb.id)["removed"] == 1
+        assert st.counts(kb.id)["documents"] == 2
+        assert any("Indexed" in a["title"] for a in st.activity(kb.id))
+
+    def test_touch_same_content(self, home, with_embeddings, docs):
+        st, kb = _kb_with_folder(docs)
+        ingest.index_kb(kb.id)
+        p = docs / "notes.txt"
+        p.write_text(p.read_text())  # new mtime, same bytes
+        assert ingest.index_kb(kb.id)["unchanged"] == 3
+
+    def test_missing_folder_is_reported(self, home, with_embeddings, tmp_path):
+        st = knowledge_store()
+        kb = st.create_kb("Gone")
+        src = st.add_source(kb.id, "folder", str(tmp_path / "nope"))
+        ingest.index_kb(kb.id)
+        assert "not found" in st.get_source(src.id).error
+
+    def test_embeddings_down_then_filled(self, home, with_embeddings, docs):
+        with_embeddings.down = True
+        st, kb = _kb_with_folder(docs)
+        ingest.index_kb(kb.id)
+        assert st.counts(kb.id)["unembedded"] > 0
+        with_embeddings.down = False
+        assert ingest.embed_missing(st) > 0
+        assert st.counts(kb.id)["unembedded"] == 0
+
+    def test_queue_runs_in_background(self, home, with_embeddings, docs):
+        st, kb = _kb_with_folder(docs)
+        ingest.queue(kb.id)
+        assert ingest.wait_idle(20)
+        assert st.counts(kb.id)["documents"] == 3
+
+    def test_due_for_refresh(self, home, docs):
+        st, kb = _kb_with_folder(docs)
+        s = ksettings.load()
+        assert ingest.due_kbs(st, s) == [kb.id]
+        for src in st.sources(kb.id):
+            st.set_source_state(src.id, {})
+        assert ingest.due_kbs(st, s) == []
+        assert ingest.due_kbs(st, s, now=time.time() + 7 * 3600) == [kb.id]
+
+
+class TestRepoAndWeb:
+    def test_repo_path(self, home, with_embeddings, tmp_path):
+        from agent_knots.project.models import Project
+        from agent_knots.storage import project_store
+
+        repo = tmp_path / "repo"
+        (repo / "docs").mkdir(parents=True)
+        (repo / "docs" / "api.md").write_text("# API\n\nThe API uses tokens.\n")
+        (repo / "src.py").write_text("print('x')\n")
+
+        def run(*a):
+            subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
+
+        run("init", "-q", "-b", "main")
+        run("-c", "user.email=a@b", "-c", "user.name=a", "add", ".")
+        run("-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", "init")
+        # Uncommitted edits are not indexed: the default branch is.
+        (repo / "docs" / "draft.md").write_text("# Draft\n\nnot yet\n")
+        project_store().create(
+            Project(id="shop", name="shop", repository=str(repo), default_branch="main")
+        )
+        st = knowledge_store()
+        kb = st.create_kb("Shop docs")
+        src = st.add_source(kb.id, "repo_path", "docs", {"workspace": "shop"})
+        ingest.index_kb(kb.id)
+        assert [d.path for d in st.documents(kb.id)[0]] == ["docs/api.md"]
+        assert st.get_source(src.id).state["commit"]
+
+    def test_web_crawl(self, home, with_embeddings, monkeypatch):
+        pages = {
+            "/docs/": "<h1>Home</h1><p>Welcome to the docs.</p><a href='guide'>g</a>"
+            "<a href='/elsewhere'>x</a><a href='https://other.test/'>o</a>",
+            "/docs/guide": "<h1>Guide</h1><p>Install with pip.</p><a href='deep'>d</a>",
+            "/docs/deep": "<h1>Deep</h1><p>Too deep.</p>",
+        }
+        hits: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            hits.append(request.url.path)
+            if request.url.path == "/robots.txt":
+                return httpx.Response(404)
+            if request.headers.get("if-none-match") == '"v1"':
+                return httpx.Response(304)
+            body = pages.get(request.url.path)
+            if body is None:
+                return httpx.Response(404)
+            return httpx.Response(
+                200, text=body, headers={"content-type": "text/html", "etag": '"v1"'}
+            )
+
+        monkeypatch.setattr(sources, "_transport", httpx.MockTransport(handler))
+        st = knowledge_store()
+        kb = st.create_kb("Site")
+        st.add_source(kb.id, "url", "https://docs.test/docs/", {"depth": 1})
+        ingest.index_kb(kb.id)
+        titles = sorted(d.title for d in st.documents(kb.id)[0])
+        assert titles == ["Guide", "Home"]
+        assert "/elsewhere" not in hits
+        # Second crawl: 304s keep both pages without re-indexing.
+        counts = ingest.index_kb(kb.id)
+        assert counts["unchanged"] == 2 and counts["removed"] == 0
+
+
+class TestSearch:
+    def test_hybrid_search_and_per_doc_cap(self, home, with_embeddings, docs):
+        st, kb = _kb_with_folder(docs)
+        ingest.index_kb(kb.id)
+        r = search(st, "how do I roll back a release", [kb.id], limit=5, cutoff=0.0)
+        assert r.mode == "hybrid"
+        assert r.hits[0].document.path == "runbooks/deploy.md"
+        assert "Rolling back" in r.hits[0].chunk.heading
+        # Unknown or unattached ids find nothing.
+        assert search(st, "roll back", ["nope"]).hits == []
+
+    def test_keyword_only_without_embeddings(self, home, docs):
+        st, kb = _kb_with_folder(docs)
+        ingest.index_kb(kb.id)
+        r = search(st, "signature raw body", [kb.id], cutoff=0.0)
+        assert r.mode == "keyword" and r.hits[0].document.path == "webhooks.md"
+
+    def test_disabled_kb_not_searched(self, home, with_embeddings, docs):
+        st, kb = _kb_with_folder(docs)
+        ingest.index_kb(kb.id)
+        st.update_kb(kb.id, enabled=False)
+        assert search(st, "roll back", [kb.id], cutoff=0.0).hits == []
+
+    def test_attachment_rules(self):
+        a = Attachment(kb_id="k", target="workspace_role", workspace="shop", role="reviewer")
+        assert a.applies("shop", "reviewer") and not a.applies("shop", "builder")
+        assert not a.applies("other", "reviewer")
+        lead = Attachment(kb_id="k", target="lead")
+        assert (
+            lead.applies("", "lead") and lead.applies("shop", "lead") and not lead.applies("", "")
+        )
+        assert Attachment(kb_id="k", target="everywhere").applies("", "")
