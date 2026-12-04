@@ -87,6 +87,8 @@ class FakeChat:
         self.extract: list[dict] = []
         self.judge: list[dict] = []
         self.summary: list[dict] = []
+        self.merge: list[dict] = []
+        self.review: list[dict] = []
         self.requests: list[dict] = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
@@ -95,6 +97,10 @@ class FakeChat:
         system = body["messages"][0]["content"]
         if "compare a new memory" in system:
             reply = self.judge.pop(0) if self.judge else {"case": "new"}
+        elif "merge near-duplicate" in system:
+            reply = self.merge.pop(0) if self.merge else {"hint": ""}
+        elif "review a prompt" in system:
+            reply = self.review.pop(0) if self.review else {"new_text": ""}
         elif "task was just approved" in system:
             reply = self.summary.pop(0) if self.summary else {"hint": ""}
         elif "memory curator" in system:

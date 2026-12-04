@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { MemorySuggestions } from './MemorySuggestions'
 import { Card, Seg, inputStyle } from '../../components/primitives'
 import { PromptLayers } from '../../components/PromptLayers'
 import {
@@ -79,6 +80,7 @@ export function PromptsCard() {
 
   return (
     <>
+      <MemorySuggestions onAccepted={() => fetchPrompts().then(changed).catch(() => {})} />
       <Card style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <div style={title}>Your instructions</div>
         <div style={hint}>

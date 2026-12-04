@@ -13,7 +13,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from agent_knots.memory import conflicts as mconflicts
-from agent_knots.memory import curator, llm, models, search, service
+from agent_knots.memory import curator, llm, models, search, service, upkeep
 from agent_knots.memory import settings as msettings
 from agent_knots.memory.store import IN_USE, KINDS, STATES, Memory, SourceIn
 
@@ -68,6 +68,10 @@ class CuratorTestIn(BaseModel):
 
 class SettleIn(BaseModel):
     outcome: str
+
+
+class AcceptIn(BaseModel):
+    text: str | None = None
 
 
 class MergeIn(BaseModel):
@@ -256,6 +260,63 @@ def create_router() -> APIRouter:
     @router.post("/api/memory/curator/test")
     async def curator_test(body: CuratorTestIn):
         return asdict(await asyncio.to_thread(llm.probe, body.provider))
+
+    # ── upkeep: tidy, prompt review, map, export ─────────────────────────
+
+    @router.post("/api/memory/tidy/run")
+    async def tidy_run():
+        out = await asyncio.to_thread(upkeep.tidy)
+        return out or {"detail": "Nothing needed tidying."}
+
+    @router.post("/api/memory/review/run")
+    async def review_run():
+        if llm.provider_for(msettings.load().curator.provider) is None:
+            raise HTTPException(status_code=400, detail="No chat model is set up. Add one in Settings → Models.")
+        out = await asyncio.to_thread(upkeep.review)
+        return out or {"detail": "Nothing to suggest."}
+
+    @router.get("/api/memory/suggestions")
+    async def list_suggestions():
+        store = _store()
+        out = []
+        for s in upkeep.suggestions("open"):
+            mems = store.get_many(s.get("memory_ids", []))
+            out.append({**s, "memories": [m.to_dict() for m in mems.values()]})
+        return {"suggestions": out}
+
+    @router.post("/api/memory/suggestions/{suggestion_id}/accept")
+    async def accept_suggestion(suggestion_id: str, body: AcceptIn):
+        try:
+            return await asyncio.to_thread(upkeep.accept, suggestion_id, body.text)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail="No open suggestion with that id") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @router.post("/api/memory/suggestions/{suggestion_id}/dismiss")
+    async def dismiss_suggestion(suggestion_id: str):
+        try:
+            return upkeep.dismiss(suggestion_id)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail="No open suggestion with that id") from exc
+
+    @router.get("/api/memory/map")
+    async def memory_map():
+        return await asyncio.to_thread(upkeep.memory_map)
+
+    @router.get("/api/memory/export")
+    async def export_memories():
+        from fastapi.responses import JSONResponse
+        data = await asyncio.to_thread(upkeep.export)
+        return JSONResponse(data, headers={
+            "Content-Disposition": 'attachment; filename="agent-knots-memories.json"'})
+
+    @router.post("/api/memory/import")
+    async def import_memories(body: dict[str, Any]):
+        try:
+            return await asyncio.to_thread(upkeep.import_, body)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     # ── review: unapproved, conflicts, activity ──────────────────────────
 

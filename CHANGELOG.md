@@ -45,6 +45,23 @@ All notable changes to agent-knots are documented here.
   API: `/api/memory/curator` (`/run`, `/stop`, `/test`),
   `/api/memory/conflicts`, `/api/memory/activity`, `/api/memory/approve-all`,
   `/api/memory/{id}/merge`.
+- **Memory keeps itself tidy, and suggests prompt changes.** Hints are
+  picked by maximal marginal relevance, so they're varied rather than
+  five wordings of one thing. A nightly tidy (3 AM by default) merges
+  near-duplicates through the curator model (a merge that touched an
+  approved memory comes out unapproved), archives memories hinted 20+
+  times and never opened, weak ones unused for 90 days and faded
+  exceptions, narrows a memory used only in one workspace to it, and
+  fills in missing embeddings; each run is in Activity with Undo. A
+  weekly prompt review (Mondays 9 AM) turns settled preferences and
+  lessons into suggested edits to your instructions or a workspace's,
+  shown in Settings → Prompts with a diff, Accept, Edit first and
+  Dismiss; accepting goes through the prompt catalogue ("suggested by
+  memory review") and archives the memories it covers. The Memory page
+  gains a Map (memories placed by meaning, likely duplicates joined) and
+  Export / Import (JSON). API: `/api/memory/tidy/run`,
+  `/api/memory/review/run`, `/api/memory/suggestions`, `/api/memory/map`,
+  `/api/memory/export`, `/api/memory/import`.
 - **Settings → Prompts: see and change what agents are told.** Every
   agent's system prompt is now built from named layers (`prompts.py`):
   the built-in text for the lead or the agent's mode, your own

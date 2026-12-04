@@ -376,6 +376,8 @@ def status(settings: MemorySettings | None = None) -> dict[str, Any]:
         "last_pass": last,
         "next_pass": (last or since or time.time()) + every if settings.curator.enabled else None,
         "model": p.model if p else "",
+        "last_tidy": st.get("last_tidy"),
+        "last_review": st.get("last_review"),
         "progress": progress.to_dict(),
     }
 
@@ -572,12 +574,14 @@ def due(settings: MemorySettings, now: float | None = None) -> bool:
 
 async def curator_loop() -> None:
     """Started by the server: checks once a minute whether a scheduled
-    pass is due."""
+    pass, the nightly tidy or the weekly prompt review is due."""
     while True:
         try:
             settings = load_settings()
             if due(settings):
                 await asyncio.to_thread(run_pass, backfill=False, settings=settings)
+            from agent_knots.memory.upkeep import run_due
+            await run_due()
         except asyncio.CancelledError:
             raise
         except Exception:

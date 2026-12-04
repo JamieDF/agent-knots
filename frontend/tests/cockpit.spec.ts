@@ -2629,6 +2629,15 @@ test.describe('memory', () => {
     await expect(page.getByText('A contradiction that isn\'t clearly an exception')).toBeVisible()
     await page.getByRole('tab', { name: /Activity/ }).click()
     await expect(page.getByText('Is memory helping? Last 30 days')).toBeVisible()
+    await page.getByRole('tab', { name: 'Map' }).click()
+    await expect(page.getByText(/Each dot is a memory|The map needs at least two memories/)).toBeVisible()
+  })
+
+  test('export downloads every memory as JSON', async ({ page }) => {
+    const res = await page.request.get(`${BASE}/api/memory/export`)
+    expect(res.status()).toBe(200)
+    const data = await res.json()
+    expect(Array.isArray(data.memories)).toBe(true)
   })
 
   test('settings → memory shows the model endpoints', async ({ page }) => {

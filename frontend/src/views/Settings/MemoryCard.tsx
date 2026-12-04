@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Card, Toggle, inputStyle } from '../../components/primitives'
 import {
-  fetchCuratorStatus, fetchMemorySettings, fetchSettings, reembedMemories, saveMemorySettings, testCuratorModel,
+  fetchCuratorStatus, fetchMemorySettings, fetchSettings, reembedMemories, runMemoryTidy, runPromptReview, saveMemorySettings, testCuratorModel,
   testMemoryEndpoint, type CuratorStatus, type MemoryEndpointIn, type MemorySettings, type ProviderInfo,
 } from '../../lib/api'
 import { timeAgo } from '../../lib/format'
@@ -120,6 +120,23 @@ function CuratorModel({ s, onSave }: { s: MemorySettings; onSave: (c: MemorySett
   )
 }
 
+const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+const hourLabel = (h: number) => new Date(2026, 0, 1, h).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+
+/** A Run now button with its result beside it. */
+function RunNow({ label, run }: { label: string; run: () => Promise<{ detail: string }> }) {
+  const [msg, setMsg] = useState('')
+  return (
+    <>
+      <button className="btn-secondary btn-small" onClick={async () => {
+        setMsg('Running…')
+        try { setMsg((await run()).detail) } catch (e) { setMsg(e instanceof Error ? e.message : 'Failed') }
+      }}>{label}</button>
+      {msg && <span role="status" style={{ ...hint, flexBasis: '100%' }}>{msg}</span>}
+    </>
+  )
+}
+
 const APPROVAL_SOURCES: [keyof MemorySettings['approval'], string, string][] = [
   ['curator', 'Curator', 'What it finds reading sessions.'],
   ['remember', 'Agents’ remember', 'What agents save on purpose.'],
@@ -184,6 +201,32 @@ export function MemoryCard() {
             {[1, 2, 4, 8, 12, 24].map(h => <option key={h} value={h}>Every {h} hour{h === 1 ? '' : 's'}</option>)}
           </select>
           <Toggle checked={s.curator.enabled} onChange={v => save({ curator: { ...s.curator, enabled: v } })} label="Read sessions automatically" />
+        </Setting>
+      </Card>
+
+      <Card large>
+        <div style={title}>Upkeep</div>
+        <Setting name="Nightly tidy"
+          help={`Merges near-duplicates, archives memories nobody opens, narrows scopes and fills in missing embeddings.${status?.last_tidy ? ` Last run ${timeAgo(status.last_tidy)}.` : ''}`}>
+          <select aria-label="Tidy hour" value={s.upkeep.tidy_hour} disabled={!s.upkeep.tidy_enabled}
+            onChange={e => save({ upkeep: { ...s.upkeep, tidy_hour: Number(e.target.value) } })} style={select}>
+            {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
+          </select>
+          <Toggle checked={s.upkeep.tidy_enabled} onChange={v => save({ upkeep: { ...s.upkeep, tidy_enabled: v } })} label="Nightly tidy" />
+          <RunNow label="Tidy now" run={runMemoryTidy} />
+        </Setting>
+        <Setting name="Weekly prompt review"
+          help={`Suggests prompt changes from settled memories, for you to accept in Settings → Prompts.${status?.last_review ? ` Last run ${timeAgo(status.last_review)}.` : ''}`}>
+          <select aria-label="Review day" value={s.upkeep.review_weekday} disabled={!s.upkeep.review_enabled}
+            onChange={e => save({ upkeep: { ...s.upkeep, review_weekday: Number(e.target.value) } })} style={select}>
+            {DAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}
+          </select>
+          <select aria-label="Review hour" value={s.upkeep.review_hour} disabled={!s.upkeep.review_enabled}
+            onChange={e => save({ upkeep: { ...s.upkeep, review_hour: Number(e.target.value) } })} style={select}>
+            {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
+          </select>
+          <Toggle checked={s.upkeep.review_enabled} onChange={v => save({ upkeep: { ...s.upkeep, review_enabled: v } })} label="Weekly prompt review" />
+          <RunNow label="Review now" run={runPromptReview} />
         </Setting>
       </Card>
 

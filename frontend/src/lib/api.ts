@@ -875,6 +875,7 @@ export async function reembedMemories(): Promise<{ embedded: number }> {
 
 export interface CuratorStatus {
   unread: number; unread_scheduled: number; last_pass: number | null; next_pass: number | null; model: string
+  last_tidy: number | null; last_review: number | null
   progress: { running: boolean; kind: string; total: number; done: number; current: string; error: string; started_at: number }
 }
 
@@ -926,6 +927,48 @@ export async function fetchMemoryActivity(): Promise<{
   per_memory: { memory: Memory; hinted: number; opened: number }[]
 }> {
   return apiFetch('/api/memory/activity')
+}
+
+export async function runMemoryTidy(): Promise<{ detail: string }> {
+  return apiFetch('/api/memory/tidy/run', jsonInit('POST'))
+}
+
+export async function runPromptReview(): Promise<{ detail: string }> {
+  return apiFetch('/api/memory/review/run', jsonInit('POST'))
+}
+
+export interface PromptSuggestion {
+  id: string; target: string; label: string; before: string; after: string
+  memory_ids: string[]; reason: string; created_at: number; memories: Memory[]
+}
+
+export async function fetchPromptSuggestions(): Promise<{ suggestions: PromptSuggestion[] }> {
+  return apiFetch('/api/memory/suggestions')
+}
+
+/** text: your edited version, if you changed it first. */
+export async function acceptPromptSuggestion(id: string, text?: string): Promise<void> {
+  await apiFetch(`/api/memory/suggestions/${encodeURIComponent(id)}/accept`, jsonInit('POST', { text: text ?? null }))
+}
+
+export async function dismissPromptSuggestion(id: string): Promise<void> {
+  await apiFetch(`/api/memory/suggestions/${encodeURIComponent(id)}/dismiss`, jsonInit('POST'))
+}
+
+export interface MemoryMap {
+  points: { id: string; x: number; y: number; kind: MemoryKind; scope: string; state: MemoryState; hint: string }[]
+  likely_duplicates: [string, string][]
+  without_vectors: number
+}
+
+export async function fetchMemoryMap(): Promise<MemoryMap> {
+  return apiFetch('/api/memory/map')
+}
+
+export const MEMORY_EXPORT_URL = '/api/memory/export'
+
+export async function importMemories(data: unknown): Promise<{ added: number; skipped: number }> {
+  return apiFetch('/api/memory/import', jsonInit('POST', data))
 }
 
 export async function undoMemoryActivity(id: number): Promise<void> {

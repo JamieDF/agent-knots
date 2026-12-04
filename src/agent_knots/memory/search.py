@@ -5,9 +5,10 @@
    A plain in-memory scan; fine for tens of thousands of memories.
 3. Merge the two lists with reciprocal rank fusion.
 4. Rerank the top 20 with the reranker, when one is set.
-5. Weight by confidence, pinning and same-workspace scope, keep only
-   results whose relevance clears the cut-off, and thin out near-copies
-   so the hints are varied.
+5. Weight by confidence, pinning and same-workspace scope, and keep only
+   results whose relevance clears the cut-off.
+6. Pick hints by maximal marginal relevance, dropping near-copies, so
+   they're varied rather than five wordings of one thing.
 
 Relevance is the reranker's score when there is one, otherwise the
 cosine similarity (with a small bonus for a keyword hit), otherwise a
@@ -32,6 +33,9 @@ RRF_K = 60
 CANDIDATES = 30
 RERANK_TOP = 20
 NEAR_COPY = 0.95
+# How much a hint's own score counts against its overlap with hints already
+# picked (maximal marginal relevance). 1.0 = score only.
+MMR_LAMBDA = 0.8
 
 
 @dataclass
@@ -155,19 +159,38 @@ def search(
                         similarity=sims.get(mid), rerank=rerank_scores.get(mid)))
     hits.sort(key=lambda h: h.score, reverse=True)
 
-    kept: list[Hit] = []
+    above = []
     for h in hits:
-        if h.relevance < cutoff:
-            result.below_cutoff.append(h)
+        (above if h.relevance >= cutoff else result.below_cutoff).append(h)
+    if not (diversify and qvec is not None):
+        result.hits = above[:limit]
+        return result
+
+    # 6. vary: maximal marginal relevance. Each next hint is the best
+    # balance of its own score and how different it is from those already
+    # picked, so five hints aren't five wordings of one thing. Near-copies
+    # are dropped outright.
+    def vec(h: Hit):
+        return vectors[h.memory.id][0] if h.memory.id in vectors else None
+
+    kept: list[Hit] = []
+    pool = list(above)
+    while pool and len(kept) < limit:
+        best, best_val = None, -1e9
+        for h in pool:
+            v = vec(h)
+            overlap = max((models.dot(v, kv) for k in kept if (kv := vec(k)) is not None),
+                          default=0.0) if v is not None else 0.0
+            val = MMR_LAMBDA * h.score - (1 - MMR_LAMBDA) * overlap
+            if val > best_val:
+                best, best_val = h, val
+        assert best is not None
+        pool.remove(best)
+        v = vec(best)
+        if v is not None and any((kv := vec(k)) is not None and models.dot(v, kv) >= NEAR_COPY
+                                 for k in kept):
             continue
-        if diversify and qvec is not None and h.memory.id in vectors:
-            v = vectors[h.memory.id][0]
-            if any(k.memory.id in vectors and models.dot(v, vectors[k.memory.id][0]) >= NEAR_COPY
-                   for k in kept):
-                continue
-        kept.append(h)
-        if len(kept) >= limit:
-            break
+        kept.append(best)
     result.hits = kept
     return result
 
