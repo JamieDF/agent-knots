@@ -28,6 +28,7 @@ KEY_PROMPT_LIBRARY = "prompt_library"
 KEY_MEMORY = "memory"
 KEY_MEMORY_STATE = "memory_state"
 KEY_KNOWLEDGE = "knowledge"
+KEY_RUNS = "runs"
 
 
 def get_blob(key: str, *, path: Path | None = None) -> Any | None:

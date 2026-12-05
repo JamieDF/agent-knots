@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 DDL = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -53,6 +53,43 @@ CREATE TABLE IF NOT EXISTS usage (
 );
 
 CREATE INDEX IF NOT EXISTS idx_usage_timestamp ON usage(timestamp);
+
+-- One row per model call (metrics.py): who made it, how big it was, how
+-- long it took. cost_usd is 0 unless the model has a price set.
+CREATE TABLE IF NOT EXISTS model_calls (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts             REAL NOT NULL,
+    session_id     TEXT NOT NULL DEFAULT '',
+    task_id        TEXT NOT NULL DEFAULT '',
+    role           TEXT NOT NULL DEFAULT '',
+    model          TEXT NOT NULL DEFAULT '',
+    kind           TEXT NOT NULL DEFAULT 'turn',
+    input_tokens   INTEGER NOT NULL DEFAULT 0,
+    output_tokens  INTEGER NOT NULL DEFAULT 0,
+    cached_tokens  INTEGER NOT NULL DEFAULT 0,
+    ms             INTEGER NOT NULL DEFAULT 0,
+    ok             INTEGER NOT NULL DEFAULT 1,
+    cost_usd       REAL NOT NULL DEFAULT 0.0
+);
+
+CREATE INDEX IF NOT EXISTS idx_model_calls_ts ON model_calls(ts);
+CREATE INDEX IF NOT EXISTS idx_model_calls_session ON model_calls(session_id);
+
+-- One row per tool call: how long it ran and how much it returned.
+CREATE TABLE IF NOT EXISTS tool_calls (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts             REAL NOT NULL,
+    session_id     TEXT NOT NULL DEFAULT '',
+    role           TEXT NOT NULL DEFAULT '',
+    tool           TEXT NOT NULL DEFAULT '',
+    ms             INTEGER NOT NULL DEFAULT 0,
+    output_chars   INTEGER NOT NULL DEFAULT 0,
+    cut            INTEGER NOT NULL DEFAULT 0,
+    ok             INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE INDEX IF NOT EXISTS idx_tool_calls_ts ON tool_calls(ts);
+CREATE INDEX IF NOT EXISTS idx_tool_calls_session ON tool_calls(session_id);
 
 CREATE TABLE IF NOT EXISTS config (
     key   TEXT PRIMARY KEY,

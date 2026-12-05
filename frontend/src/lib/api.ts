@@ -1130,3 +1130,43 @@ export async function saveKnowledgeSettings(values: Partial<Omit<KnowledgeSettin
 export async function testKnowledgeSummaries(provider = ''): Promise<{ ok: boolean; ms: number; detail: string }> {
   return apiFetch('/api/knowledge/settings/test-summary', jsonInit('POST', { provider }))
 }
+
+// ── runs: tool output, command timeout, compaction, models, metrics ─────
+
+export interface ModelInfo { context_tokens: number; input_price: number; output_price: number; cached_price: number }
+export interface RunSettings {
+  tool_output_chars: number
+  command_timeout_s: number; command_timeout_max_s: number
+  compaction: boolean; compact_at_percent: number; keep_recent_messages: number; compaction_provider: string
+  default_context_tokens: number
+  models: Record<string, ModelInfo>
+}
+export interface RunModel extends ModelInfo {
+  model: string; label: string; providers: string[]
+  reported_tokens: number; effective_tokens: number; source: 'set' | 'reported' | 'default'
+}
+export interface MetricsGroup {
+  key: string; calls: number; failed: number; sessions: number
+  input_tokens: number; output_tokens: number; cached_tokens: number; max_input_tokens: number
+  model_ms: number; compactions: number; cost_usd: number
+  tool_calls: number; tool_ms: number; tool_output_chars: number; tool_cuts: number
+}
+export interface MetricsSummary {
+  since: number; group: string; groups: MetricsGroup[]; total: Partial<MetricsGroup>
+  tools: { tool: string; calls: number; ms: number; output_chars: number; cuts: number }[]
+}
+
+export async function fetchRunSettings(): Promise<RunSettings> {
+  return apiFetch('/api/runs/settings')
+}
+export async function saveRunSettings(values: Partial<Omit<RunSettings, 'models'>> & { models?: Record<string, Partial<ModelInfo> | null> }): Promise<RunSettings> {
+  return apiFetch('/api/runs/settings', jsonInit('PUT', { values }))
+}
+export async function fetchRunModels(): Promise<{ models: RunModel[]; default_context_tokens: number }> {
+  return apiFetch('/api/runs/models')
+}
+export async function fetchMetrics(days: number, group: 'role' | 'model' | 'session' = 'role', sessionId = ''): Promise<MetricsSummary> {
+  const q = new URLSearchParams({ days: String(days), group })
+  if (sessionId) q.set('session_id', sessionId)
+  return apiFetch(`/api/metrics?${q}`)
+}

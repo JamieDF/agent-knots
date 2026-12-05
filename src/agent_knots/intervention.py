@@ -48,6 +48,8 @@ ALWAYS_ALLOWED_WITH_ALLOWLIST = frozenset({
     # Read-only views of the shared tree, so a reviewer whose role was
     # saved before these existed can still read the code it reviews.
     "read_file", "list_dir", "git_log", "git_diff",
+    # Reading back a tool output that was cut (tool_output.py).
+    "read_output",
 })
 
 

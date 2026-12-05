@@ -173,6 +173,57 @@ def format_question(child: Any, question: str, options: list[str] | None) -> str
 # ── tools ────────────────────────────────────────────────────────────────
 
 
+# ── briefs ───────────────────────────────────────────────────────────────
+
+# The user's own words are passed on up to this length.
+_USER_REQUEST_LIMIT = 3000
+
+
+def latest_user_message(parent: Any) -> str:
+    """The last thing the user said to the parent (not a subagent report),
+    so a worker sees the request in the user's own words."""
+    for event in reversed(getattr(parent, "_history", []) or []):
+        if getattr(event, "type", None) != EventType.USER:
+            continue
+        if (getattr(event, "data", None) or {}).get("source"):
+            continue  # a subagent result or question, not the user
+        text = (getattr(event, "message", "") or "").strip()
+        if text:
+            return text
+    return ""
+
+
+def compose_brief(instructions: str, *, findings: str = "", rules: str = "",
+                  verify: str = "", user_request: str = "") -> str:
+    """The brief a worker starts from, and its task's description.
+
+    Leads that pass on only a goal leave workers to rediscover what the
+    lead already read, and to break rules they were never told (the
+    HarnessTax study saw rules passed on in only 24% of hand-offs, and
+    the workers that weren't told broke them). So the brief has room for
+    each, and always carries the user's latest request word for word.
+    The acceptance criteria come with the task context separately."""
+    parts = [f"## Goal\n{instructions.strip()}"]
+    if findings.strip():
+        parts.append(f"## What the lead already found\n{findings.strip()}")
+    if rules.strip():
+        parts.append(f"## Rules for this work\n{rules.strip()}")
+    if verify.strip():
+        parts.append(f"## How to check it\n{verify.strip()}")
+    if user_request:
+        quoted = user_request[:_USER_REQUEST_LIMIT]
+        if len(user_request) > _USER_REQUEST_LIMIT:
+            quoted += " [...]"
+        quoted = "\n".join(f"> {line}" for line in quoted.splitlines())
+        parts.append(f"## The user's request to the lead, word for word\n{quoted}")
+    parts.append(
+        "Keep going until every acceptance criterion is met and you have checked it "
+        "(run the tests or the build). Don't stop at a plan or a partial change. If "
+        "something blocks you, say what with ask_user."
+    )
+    return "\n\n".join(parts)
+
+
 def make_subagent_tools(session_manager: Any, parent_id: str) -> list[Any]:
     """The five supervision tools for one parent session.
 
@@ -212,17 +263,30 @@ def make_subagent_tools(session_manager: Any, parent_id: str) -> list[Any]:
         title: str,
         instructions: str,
         acceptance_criteria: list[str] | None = None,
+        findings: str = "",
+        rules: str = "",
+        verify: str = "",
         wait: bool = False,
         wait_minutes: float = 10.0,
         workspace: str = "",
         provider: str = "",
     ) -> dict:
-        """Start a subagent.
+        """Start a subagent. It doesn't see your conversation: the brief
+        you give here is all it knows besides the repo and the standing
+        instructions every agent gets.
 
         Args:
             title: Short name for the work, used for its task and branch.
-            instructions: Everything it needs to know. It doesn't see your conversation.
+            instructions: The goal: what to change and why.
             acceptance_criteria: Verifiable conditions for "done".
+            findings: What you already know that it would otherwise have to
+                find again: relevant file paths, function names, line numbers,
+                how things fit together, what you ruled out. Be specific.
+            rules: Every constraint the user gave for this work in your
+                conversation (what not to touch, style, scope, libraries),
+                restated in full.
+            verify: How to check the work: the exact test or build commands,
+                and what passing looks like.
             wait: Block until it finishes its first turn and return its result.
             wait_minutes: Upper bound on waiting when wait is true.
             workspace: Which workspace (id) the work belongs to. Only for a
@@ -257,10 +321,14 @@ def make_subagent_tools(session_manager: Any, parent_id: str) -> list[Any]:
                 return {"error": f"no workspace {workspace!r} (see list_workspaces)"}
             project_id = workspace
 
+        brief = compose_brief(
+            instructions, findings=findings, rules=rules, verify=verify,
+            user_request=latest_user_message(parent),
+        )
         task = task_store().create(Task(
             id=new_task_id(),
             title=title,
-            description=instructions,
+            description=brief,
             acceptance_criteria=list(acceptance_criteria or []),
             status=TaskStatus.IN_PROGRESS,
             project=project_id or "",
@@ -273,7 +341,7 @@ def make_subagent_tools(session_manager: Any, parent_id: str) -> list[Any]:
             child = _run(session_manager.start(
                 mode="agent",
                 task_id=task.id,
-                task_description=instructions,
+                task_description=brief,
                 project_id=project_id,
                 # A workspace resolves to its repo (and a worktree per
                 # task); without one, share the parent's folder.

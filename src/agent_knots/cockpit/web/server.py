@@ -35,6 +35,7 @@ from agent_knots.cockpit.web.routes import (
     playground,
     prompts,
     review,
+    runs,
     tasks,
     tools,
     wastebin,
@@ -189,6 +190,7 @@ def create_app(
     app.include_router(review.create_router(session_manager))
     app.include_router(fs.create_router())
     app.include_router(models.create_router())
+    app.include_router(runs.create_router())
     app.include_router(wastebin.create_router(session_manager))
 
     @app.get("/api/health")

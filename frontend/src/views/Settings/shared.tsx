@@ -1,4 +1,5 @@
-import { Dialog } from '../../components/primitives'
+import { useEffect, useState } from 'react'
+import { Dialog, inputStyle } from '../../components/primitives'
 
 // The delete-"✕" and small accent-text ("+ Add X", "Lock") button
 // styles were copy-pasted 6x/5x across this file's section cards —
@@ -48,4 +49,32 @@ export function FormDialog({
       </div>
     </Dialog>
   )
+}
+
+const settingRow: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 16px', padding: '10px 0', borderTop: 'var(--bw) solid var(--line)' }
+export const settingHint: React.CSSProperties = { fontSize: 12.5, color: 'var(--mut)' }
+export const cardTitle: React.CSSProperties = { fontWeight: 600, fontSize: 16, color: 'var(--ink)', fontFamily: 'var(--font-head)' }
+
+/** One labelled setting: name and help on the left, controls on the right. */
+export function Setting({ name, help, children }: { name: string; help?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div style={settingRow}>
+      <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+        <div style={{ fontWeight: 600, fontSize: 13.5, color: 'var(--ink)' }}>{name}</div>
+        {help && <div style={settingHint}>{help}</div>}
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>{children}</div>
+    </div>
+  )
+}
+
+/** A number that saves when you leave the field. */
+export function NumField({ label, value, step = 1, width = 100, placeholder, onSave }: {
+  label: string; value: number | ''; step?: number; width?: number; placeholder?: string; onSave: (v: number) => void
+}) {
+  const [v, setV] = useState(String(value))
+  useEffect(() => setV(String(value)), [value])
+  return <input type="number" aria-label={label} step={step} value={v} placeholder={placeholder}
+    style={{ ...inputStyle, width, minHeight: 40 }} onChange={e => setV(e.target.value)}
+    onBlur={() => { const n = v.trim() === '' ? 0 : Number(v); if (!Number.isNaN(n) && n !== value) onSave(n) }} />
 }

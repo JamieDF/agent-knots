@@ -1,0 +1,400 @@
+"""Leaner runs (HarnessTax): output cap, command timeout, tool trimming,
+briefs, late compaction and metrics."""
+
+from __future__ import annotations
+
+import json
+import time
+from typing import Any
+
+import pytest
+from strands import Agent, tool
+from strands.models.model import Model
+
+from agent_knots import metrics, runs, tool_output
+from agent_knots.events import EventType
+from agent_knots.sandbox_tools import cap_streams, make_sandboxed_shell, resolve_timeout
+from agent_knots.session.context import (
+    SUMMARY_PROMPT,
+    LateCompaction,
+    _shorten_tool_results,
+    trim_tools,
+)
+from agent_knots.session.subagents import compose_brief, latest_user_message
+
+# ── settings ─────────────────────────────────────────────────────────────
+
+
+def test_run_settings_defaults_and_clamps():
+    s = runs.from_dict({
+        "tool_output_chars": 5, "command_timeout_s": 99999, "command_timeout_max_s": 600,
+        "compact_at_percent": 20, "keep_recent_messages": 1,
+        "models": {"openai/qwen": {"context_tokens": 16384, "input_price": "0.5"}, "": {}},
+    })
+    assert s.tool_output_chars == 1000
+    assert s.command_timeout_s == 600  # never over the maximum
+    assert s.compact_at_percent == 50
+    assert s.keep_recent_messages == 4
+    assert list(s.models) == ["qwen"]  # stored without the openai/ prefix
+    assert s.model("openai/qwen").context_tokens == 16384
+    assert s.model("qwen").input_price == 0.5
+    assert runs.from_dict({"tool_output_chars": 0}).tool_output_chars == 0  # 0 = never cut
+
+
+def test_context_tokens_precedence(monkeypatch):
+    monkeypatch.setattr(runs, "reported_context", lambda *a, **k: 163840)
+    s = runs.from_dict({"default_context_tokens": 32768, "models": {"a": {"context_tokens": 8192}}})
+    assert runs.context_tokens("a", "http://x/v1", settings=s) == (8192, "set")
+    assert runs.context_tokens("b", "http://x/v1", settings=s) == (163840, "reported")
+    monkeypatch.setattr(runs, "reported_context", lambda *a, **k: 0)
+    assert runs.context_tokens("b", "http://x/v1", settings=s) == (32768, "default")
+
+
+def test_reported_context_reads_llama_cpp_models(monkeypatch):
+    body = {"data": [{"id": "other"}, {"id": "Qwen-Flash.gguf", "context_length": 163840}]}
+
+    class R:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, n):
+            return json.dumps(body).encode()
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout: R())
+    runs._reported.clear()
+    assert runs.reported_context("http://box/v1", "k", "Qwen-Flash.gguf") == 163840
+    assert runs.reported_context("http://box/v1", "k", "missing") == 0
+    assert runs.reported_context(None, "k", "Qwen-Flash.gguf") == 0
+
+
+def test_cost_only_with_a_price():
+    s = runs.from_dict({"models": {"paid": {"input_price": 1.0, "output_price": 2.0, "cached_price": 0.1}}})
+    assert runs.cost_usd("local", 1000, 1000, settings=s) == 0.0
+    # 500 uncached at $1/M, 500 cached at $0.1/M, 1000 out at $2/M
+    assert runs.cost_usd("paid", 1000, 1000, 500, settings=s) == pytest.approx(0.00255)
+
+
+# ── tool output cap ──────────────────────────────────────────────────────
+
+
+def _lines(n: int) -> str:
+    return "\n".join(f"line {i:05d} " + "x" * 40 for i in range(1, n + 1))
+
+
+def test_cap_keeps_start_and_end_and_saves_the_whole():
+    text = _lines(2000)
+    capped, ref = tool_output.cap(text, 8000, "s1", "shell")
+    assert ref and len(capped) < 8600
+    assert capped.startswith("line 00001")
+    assert capped.rstrip().endswith("line 02000 " + "x" * 40)
+    assert f'read_output(ref="{ref}")' in capped
+    assert tool_output.path_for("s1", ref).read_text() == text
+    assert tool_output.cap("short", 8000, "s1", "shell") == ("short", None)
+    assert tool_output.cap(text, 0, "s1", "shell") == (text, None)  # cap off
+
+
+def test_read_output_pages_and_greps():
+    text = _lines(500)
+    _, ref = tool_output.cap(text, 2000, "s2", "shell")
+    read = tool_output.make_read_output_tool("s2", lambda: 2000)
+    page = read(ref=ref, start_line=10, max_lines=5)
+    assert page["lines"].splitlines()[0].startswith("10: line 00010")
+    assert page["next_line"] == 15 and page["total_lines"] == 500
+    hits = read(ref=ref, grep=r"line 0012[0-9]")
+    assert hits["matches"] == 10 and "120: line 00120" in hits["lines"]
+    assert "error" in read(ref="../../etc/passwd")
+    assert "error" in tool_output.make_read_output_tool("other", lambda: 2000)(ref=ref)  # per session
+
+
+def test_cap_result_lays_json_out_as_lines():
+    payload = {"path": "a.py", "content": _lines(400)}
+    result = {"toolUseId": "t", "status": "success",
+              "content": [{"text": json.dumps(payload)}]}
+    capped, ref = tool_output.cap_result(result, 4000, "s3", "read_file")
+    assert ref
+    text = capped["content"][0]["text"]
+    assert text.startswith("path: a.py\ncontent:\nline 00001")
+    assert "\\n" not in text  # newlines are real, not escaped
+    assert tool_output.path_for("s3", ref).read_text().count("\n") >= 400
+
+
+def test_cap_streams_splits_budget_and_keeps_tails():
+    result = {"stdout": _lines(1000), "stderr": "E" * 50 + "\nTraceback: boom", "exit_code": 1}
+    capped = cap_streams(result, 4000, "s4")
+    assert len(capped["stdout"]) + len(capped["stderr"]) < 4600
+    assert capped["stderr"] == result["stderr"]  # small stderr kept whole
+    assert capped["stdout"].rstrip().endswith("x" * 40)
+    assert capped["exit_code"] == 1 and capped["full_output_ref"]
+    assert cap_streams({"stdout": "ok", "stderr": ""}, 4000, "s4") == {"stdout": "ok", "stderr": ""}
+
+
+# ── command timeout ─────────────────────────────────────────────────────
+
+
+def test_resolve_timeout():
+    rs = runs.from_dict({"command_timeout_s": 120, "command_timeout_max_s": 1800})
+    assert resolve_timeout(0, rs) == (120, "")
+    assert resolve_timeout(600, rs) == (600, "")
+    t, note = resolve_timeout(99999, rs)
+    assert t == 1800 and "maximum" in note
+
+
+def test_shell_uses_default_timeout_and_allows_longer(tmp_path):
+    runs.save(runs.from_dict({"command_timeout_s": 5, "command_timeout_max_s": 60}))
+    shell = make_sandboxed_shell(str(tmp_path), session_id="s5")
+    runs.save(runs.from_dict({"command_timeout_s": 5, "command_timeout_max_s": 60}))
+    started = time.monotonic()
+    timed_out = shell(command="sleep 7")
+    assert "timed out (5s)" in timed_out["error"] and "timeout_seconds" in timed_out["error"]
+    assert time.monotonic() - started < 7
+    ok = shell(command="sleep 6; echo done", timeout_seconds=10)
+    assert ok["exit_code"] == 0 and "done" in ok["stdout"]
+
+
+def test_shell_caps_long_output(tmp_path):
+    runs.save(runs.from_dict({"tool_output_chars": 2000}))
+    shell = make_sandboxed_shell(str(tmp_path), session_id="s6")
+    out = shell(command="seq 1 20000")
+    assert len(out["stdout"]) < 2600
+    assert out["stdout"].startswith("1\n2\n") and out["stdout"].rstrip().endswith("20000")
+    assert tool_output.path_for("s6", out["full_output_ref"]).read_text().count("\n") >= 20000
+
+
+# ── tool lists ───────────────────────────────────────────────────────────
+
+
+class _T:
+    def __init__(self, name):
+        self.tool_name = name
+
+
+def _names(tools):
+    return [t.tool_name for t in tools]
+
+
+def test_trim_tools_by_allowlist_and_for_workers():
+    tools = [_T(n) for n in ("shell", "editor", "read_file", "read_task", "create_task",
+                             "list_tasks", "calculator", "spawn_agent", "read_output", "search_kb")]
+    lead = trim_tools(tools, allowed={"read_file", "spawn_agent", "create_task"}, is_child=False)
+    assert set(_names(lead)) == {"read_file", "spawn_agent", "create_task", "read_task",
+                                 "read_output", "search_kb"}
+    worker = trim_tools(tools, allowed=None, is_child=True)
+    assert "create_task" not in _names(worker) and "list_tasks" not in _names(worker)
+    assert {"shell", "editor", "read_task", "read_output"} <= set(_names(worker))
+    assert trim_tools(tools, allowed=None, is_child=False) == tools
+
+
+def test_lead_is_not_sent_shell_or_editor():
+    from agent_knots.session.lead import LEAD_ALLOWED_TOOLS
+
+    tools = [_T(n) for n in ("shell", "editor", "read_file", "update_task_status", "propose_plan")]
+    assert _names(trim_tools(tools, allowed=LEAD_ALLOWED_TOOLS, is_child=False)) == [
+        "read_file", "update_task_status", "propose_plan"]
+
+
+# ── briefs ───────────────────────────────────────────────────────────────
+
+
+def test_compose_brief_has_every_part_and_the_users_words():
+    brief = compose_brief(
+        "Add retries to the fetcher.", findings="fetch() is in src/net.py:40",
+        rules="Don't add dependencies.", verify="uv run pytest tests/test_net.py",
+        user_request="Add retries\nbut no new deps please",
+    )
+    for part in ("## Goal\nAdd retries", "## What the lead already found\nfetch() is in src/net.py:40",
+                 "## Rules for this work\nDon't add dependencies.",
+                 "## How to check it\nuv run pytest", "> Add retries\n> but no new deps please",
+                 "Keep going until every acceptance criterion is met"):
+        assert part in brief
+    bare = compose_brief("Just this.")
+    assert "## Rules" not in bare and "word for word" not in bare
+
+
+def test_latest_user_message_skips_subagent_reports():
+    from agent_knots.events import Event
+
+    class P:
+        _history = [
+            Event(type=EventType.USER, session_id="p", message="fix the login bug, keep the API"),
+            Event(type=EventType.USER, session_id="p", message="[subagent result] done",
+                  data={"source": "subagent"}),
+            Event(type=EventType.MESSAGE, session_id="p", message="on it"),
+        ]
+
+    assert latest_user_message(P()) == "fix the login bug, keep the API"
+
+
+# ── compaction ───────────────────────────────────────────────────────────
+
+
+class ScriptedModel(Model):
+    """A model that calls big_tool `calls` times, then finishes. Reports
+    input tokens as the conversation's size, like a real server, and
+    answers summary requests with a fixed summary."""
+
+    def __init__(self, calls: int, context: int):
+        self.calls = calls
+        self.config = {"model_id": "scripted", "context_window_limit": context}
+        self.summaries = 0
+        self.seen: list[list[dict]] = []
+
+    def update_config(self, **kw):
+        self.config.update(kw)
+
+    def get_config(self):
+        return self.config
+
+    async def structured_output(self, *a, **k):
+        raise NotImplementedError
+        yield  # pragma: no cover
+
+    async def stream(self, messages, tool_specs=None, system_prompt=None, **kw):
+        size = sum(len(json.dumps(m)) for m in messages) // 4 + 200
+        if system_prompt == SUMMARY_PROMPT:
+            self.summaries += 1
+            text = "## Task\nRead the files.\n## Done so far\n- read files 1..n\n## Open\n- finish"
+            yield {"messageStart": {"role": "assistant"}}
+            yield {"contentBlockDelta": {"delta": {"text": text}}}
+            yield {"contentBlockStop": {}}
+            yield {"messageStop": {"stopReason": "end_turn"}}
+            yield {"metadata": {"usage": {"inputTokens": size, "outputTokens": 30, "totalTokens": size + 30},
+                                "metrics": {"latencyMs": 1}}}
+            return
+        self.seen.append(messages)
+        # Counted here, not from the messages: compaction removes old ones.
+        done = len(self.seen) - 1
+        yield {"messageStart": {"role": "assistant"}}
+        if done < self.calls:
+            yield {"contentBlockStart": {"start": {"toolUse": {"toolUseId": f"t{done}", "name": "big_tool"}}}}
+            yield {"contentBlockDelta": {"delta": {"toolUse": {"input": json.dumps({"n": done})}}}}
+            yield {"contentBlockStop": {}}
+            yield {"messageStop": {"stopReason": "tool_use"}}
+        else:
+            yield {"contentBlockDelta": {"delta": {"text": "All done."}}}
+            yield {"contentBlockStop": {}}
+            yield {"messageStop": {"stopReason": "end_turn"}}
+        yield {"metadata": {"usage": {"inputTokens": size, "outputTokens": 20, "totalTokens": size + 20},
+                            "metrics": {"latencyMs": 1}}}
+
+
+@tool
+def big_tool(n: int) -> str:
+    """Return a large output.
+
+    Args:
+        n: Which call this is.
+    """
+    return f"result {n}: " + ("data " * 400)
+
+
+class _Session:
+    id = "cs"
+    task_id = ""
+    role = ""
+    model = "scripted"
+    mode = "agent"
+    parent_id = "p"
+    advisory = False
+
+    def __init__(self):
+        self.events = []
+
+    def _broadcast(self, e):
+        self.events.append(e)
+
+
+def _run(calls: int, context: int, at_percent: int | None, keep: int = 6):
+    model = ScriptedModel(calls, context)
+    session = _Session()
+    cm = LateCompaction(session, at_percent=at_percent, keep_recent=keep)
+    agent = Agent(model=model, tools=[big_tool], conversation_manager=cm, callback_handler=None)
+    result = agent("BRIEF: read every file, and never touch the tests.")
+    return agent, model, session, cm, result
+
+
+def test_no_compaction_while_the_conversation_fits():
+    agent, model, session, cm, result = _run(calls=10, context=200_000, at_percent=80)
+    assert cm.compactions == 0 and model.summaries == 0
+    assert "All done." in str(result)
+    assert len(agent.messages) == 1 + 10 * 2 + 1  # nothing dropped (no 40-message window)
+
+
+def test_late_compaction_keeps_the_brief_and_recent_turns():
+    # Each tool result is ~550 tokens; at 80% of 8K it compacts.
+    agent, model, session, cm, result = _run(calls=24, context=8_000, at_percent=80)
+    assert "All done." in str(result)
+    assert cm.compactions >= 1 and model.summaries == cm.compactions
+    first = agent.messages[0]
+    assert "BRIEF: read every file" in first["content"][0]["text"]  # pinned, word for word
+    assert any("## Done so far" in (b.get("text") or "") for m in agent.messages for b in m["content"])
+    # Every call the model saw fit in its context, and tool pairs stayed intact.
+    for msgs in model.seen:
+        assert sum(len(json.dumps(m)) for m in msgs) // 4 < 8_000
+        uses = {b["toolUse"]["toolUseId"] for m in msgs for b in m["content"] if "toolUse" in b}
+        results = {b["toolResult"]["toolUseId"] for m in msgs for b in m["content"] if "toolResult" in b}
+        assert results <= uses
+    compacted = [e for e in session.events if e.type == EventType.COMPACTED]
+    assert len(compacted) == cm.compactions
+    assert compacted[0].data["summary"].startswith("## Task")
+
+
+def test_compaction_off_still_recovers_from_overflow():
+    agent, model, session, cm, result = _run(calls=6, context=200_000, at_percent=None)
+    assert cm.compactions == 0
+    from strands.types.exceptions import ContextWindowOverflowException
+
+    cm.reduce_context(agent, ContextWindowOverflowException("overflow"))
+    assert cm.compactions == 1
+    assert session.events[-1].data["reactive"] is True
+
+
+def test_summariser_sees_short_tool_results():
+    long = {"role": "user", "content": [{"toolResult": {"toolUseId": "a", "status": "success",
+                                                         "content": [{"text": "y" * 10000}]}}]}
+    short = _shorten_tool_results([long])[0]["content"][0]["toolResult"]["content"][0]["text"]
+    assert len(short) < 1700 and "characters cut" in short
+
+
+# ── metrics ──────────────────────────────────────────────────────────────
+
+
+def test_metrics_summary_by_role():
+    now = time.time()
+    metrics.record_model_call(metrics.ModelCall(session_id="a", role="lead", model="m",
+                                                input_tokens=1000, output_tokens=100, ms=500), ts=now)
+    metrics.record_model_call(metrics.ModelCall(session_id="b", role="worker", model="m",
+                                                input_tokens=3000, output_tokens=300, cached_tokens=2000,
+                                                ms=900, cost_usd=0.01), ts=now)
+    metrics.record_model_call(metrics.ModelCall(session_id="b", role="worker", model="m",
+                                                kind="compaction", output_tokens=50, ms=300), ts=now)
+    metrics.record_tool_call(metrics.ToolCall(session_id="b", role="worker", tool="shell",
+                                              ms=1200, output_chars=9000, cut=True), ts=now)
+    s = metrics.summary(now - 60)
+    by = {g["key"]: g for g in s["groups"]}
+    assert by["worker"]["calls"] == 2 and by["worker"]["compactions"] == 1
+    assert by["worker"]["cached_tokens"] == 2000 and by["worker"]["tool_cuts"] == 1
+    assert by["lead"]["model_ms"] == 500
+    assert s["total"]["input_tokens"] == 4000 and s["total"]["cost_usd"] == pytest.approx(0.01)
+    assert s["tools"][0]["tool"] == "shell"
+    one = metrics.summary(now - 60, "model", session_id="a")
+    assert [g["key"] for g in one["groups"]] == ["m"] and one["total"]["calls"] == 1
+
+
+def test_role_label():
+    class S:
+        role = ""
+        advisory = False
+        parent_id = None
+        mode = "assistant"
+
+    s: Any = S()
+    assert metrics.role_label(s) == "assistant"
+    s.parent_id = "x"
+    assert metrics.role_label(s) == "worker"
+    s.advisory = True
+    assert metrics.role_label(s) == "reviewer"
+    s.role = "lead"
+    assert metrics.role_label(s) == "lead"
