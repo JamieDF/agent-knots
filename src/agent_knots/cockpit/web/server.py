@@ -27,6 +27,7 @@ from agent_knots.cockpit.web.htmltemplates import LOGIN_HTML, SPA_SHELL_HTML
 from agent_knots.cockpit.web.routes import (
     agents,
     fs,
+    knowledge,
     lead,
     mcp,
     memory,
@@ -71,10 +72,13 @@ def create_app(
         # Memory's curator: reads idle sessions on its schedule.
         from agent_knots.memory.curator import curator_loop
         curator = asyncio.create_task(curator_loop())
+        # Knowledge bases: re-checks folder, repo and web sources on schedule.
+        from agent_knots.knowledge.ingest import refresh_loop
+        knowledge_refresh = asyncio.create_task(refresh_loop())
         try:
             yield
         finally:
-            for job in (sweeper, curator):
+            for job in (sweeper, curator, knowledge_refresh):
                 job.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await job
@@ -177,6 +181,7 @@ def create_app(
     app.include_router(settings_routes.create_router())
     app.include_router(prompts.create_router(session_manager))
     app.include_router(memory.create_router())
+    app.include_router(knowledge.create_router())
     app.include_router(vault_routes.create_router(vault))
     app.include_router(mcp.create_router())
     app.include_router(tools.create_router())

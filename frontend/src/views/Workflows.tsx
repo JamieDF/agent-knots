@@ -4,6 +4,7 @@ import ConfirmDialog from '../components/ConfirmDialog'
 import DeskLayout from '../components/DeskLayout'
 import { Card, Dialog, Spinner, Toggle, inputStyle } from '../components/primitives'
 import { ProviderChip } from '../components/ProviderChip'
+import { KbPicker } from './Knowledge/KbPicker'
 import {
   assignWorkflow, createWorkflow, deleteWorkflow, fetchSettings, fetchTasks, fetchWorkflow, fetchWorkflows, fetchWorkspaces, saveWorkflow,
   type ProviderInfo, type RoleInfo, type StageInfo, type WorkflowInfo, type Workspace,
@@ -400,6 +401,9 @@ function RoleCard({ r, providers, setRole }: { r: RoleInfo; providers: ProviderI
           )}
           <Labeled label="Prompt">
             <textarea aria-label={`${r.name} prompt`} value={r.prompt} rows={5} onChange={e => setRole(r.key, { prompt: e.target.value })} style={{ ...inputStyle, resize: 'vertical' }} />
+          </Labeled>
+          <Labeled label="Knowledge bases">
+            <KbPicker target={{ kind: 'role', role: r.key }} />
           </Labeled>
         </div>
       )}

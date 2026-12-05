@@ -1605,7 +1605,10 @@ class TestRoleTriggers:
                 break
         assert reviewer_sessions
         reviewer = reviewer_sessions[0]
-        assert reviewer.allowed_tools == {"read_task", "mark_criterion_met", "log_progress"}
+        assert reviewer.allowed_tools == {
+            "read_task", "mark_criterion_met", "log_progress",
+            "read_file", "list_dir", "git_log", "git_diff",
+        }
         assert reviewer.role == "reviewer"
 
         # The writer must still be the assignee — the advisory session

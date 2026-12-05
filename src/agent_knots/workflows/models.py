@@ -92,7 +92,8 @@ DEFAULT_ROLES: list[Role] = [
         prompt="You are a code reviewer. Verify each acceptance criterion is "
                "actually met before marking it, then log your findings. Do not "
                "make changes unless asked.",
-        tools=["read_task", "mark_criterion_met", "log_progress"],
+        tools=["read_task", "mark_criterion_met", "log_progress",
+               "read_file", "list_dir", "git_log", "git_diff"],
         advisory=True,
     ),
 ]

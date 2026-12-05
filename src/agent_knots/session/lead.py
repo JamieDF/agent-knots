@@ -33,7 +33,7 @@ LEAD_ROLE = "lead"
 # Everything a lead may call. No shell, no editor: it can't change files.
 LEAD_ALLOWED_TOOLS = frozenset({
     # looking around
-    "read_file", "list_dir", "git_log", "list_workspaces", "think", "calculator",
+    "read_file", "list_dir", "git_log", "git_diff", "list_workspaces", "think", "calculator",
     # tasks
     "create_task", "read_task", "list_tasks", "update_task", "update_task_status",
     "log_progress", "add_step", "mark_criterion_met",
@@ -44,6 +44,7 @@ LEAD_ALLOWED_TOOLS = frozenset({
 
 _MAX_LINES = 400
 _MAX_ENTRIES = 200
+_MAX_DIFF = 60_000
 
 
 def lead_prompt(project_id: str | None) -> str:
@@ -73,6 +74,13 @@ def _confined(root: str | None, path: str) -> Path | None:
 
 def make_lead_tools(working_dir: str | None) -> list[Any]:
     """Read-only tools confined to the lead's folder, plus list_workspaces."""
+    return [*make_repo_read_tools(working_dir), list_workspaces]
+
+
+def make_repo_read_tools(working_dir: str | None) -> list[Any]:
+    """read_file, list_dir, git_log and git_diff, confined to working_dir.
+    For the lead, and for advisory sessions such as a reviewer, which share
+    a writer's working tree and must not change it."""
 
     @_tool_dec(description="Read a file in the workspace (read-only). Returns numbered lines.")
     def read_file(path: str, start_line: int = 1, max_lines: int = 200) -> dict:
@@ -140,9 +148,13 @@ def make_lead_tools(working_dir: str | None) -> list[Any]:
         """
         if not working_dir:
             return {"error": "no workspace folder"}
+        if branch.startswith("-"):
+            # A model-supplied "--output=/some/file" would otherwise be read
+            # as an option: git log --output writes anywhere.
+            return {"error": "invalid branch name"}
         args = ["git", "log", "--oneline", "-n", str(min(max(count, 1), 50))]
         if branch:
-            args.append(branch)
+            args += ["--end-of-options", branch]
         try:
             out = subprocess.run(args, cwd=working_dir, capture_output=True, text=True, timeout=10)
         except (OSError, subprocess.SubprocessError) as exc:
@@ -151,23 +163,71 @@ def make_lead_tools(working_dir: str | None) -> list[Any]:
             return {"error": out.stderr.strip() or "not a git repository"}
         return {"commits": out.stdout.splitlines()}
 
-    @_tool_dec(description="List the user's workspaces.")
-    def list_workspaces() -> dict:
-        """List workspaces.
+    @_tool_dec(description=(
+        "The changes on this branch (read-only): what it changed since it left the base "
+        "branch, uncommitted edits included. Use it to review work."
+    ))
+    def git_diff(base: str = "", path: str = "", stat_only: bool = False) -> dict:
+        """Show the branch's changes.
+
+        Args:
+            base: Branch to compare with. Default: main, or master if there's no main.
+            path: Only changes under this path.
+            stat_only: Just the list of changed files and line counts.
 
         Returns:
-            Each workspace's id, name and whether it has a git repository.
+            The diff (cut off past about 60,000 characters), and the base used.
         """
-        from agent_knots.storage import project_store
+        if not working_dir:
+            return {"error": "no workspace folder"}
 
-        out = []
-        for p in project_store().list():
-            if getattr(p, "archived", False):
-                continue
-            out.append({"id": p.id, "name": p.name, "has_repo": bool(p.repository)})
-        return {"workspaces": out}
+        def git(*args: str) -> subprocess.CompletedProcess:
+            return subprocess.run(["git", *args], cwd=working_dir, capture_output=True,
+                                  text=True, timeout=20)
 
-    return [read_file, list_dir, git_log, list_workspaces]
+        if base.startswith("-"):
+            return {"error": "invalid branch name"}
+        try:
+            if not base:
+                base = next((b for b in ("main", "master")
+                             if git("rev-parse", "--verify", "--quiet", b).returncode == 0), "")
+                if not base:
+                    return {"error": "no main or master branch; pass base"}
+            mb = git("merge-base", "--end-of-options", base, "HEAD")
+            if mb.returncode != 0:
+                return {"error": mb.stderr.strip() or f"unknown base {base!r}"}
+            args = ["diff", "--stat" if stat_only else "--patch", mb.stdout.strip()]
+            if path:
+                if _confined(working_dir, path) is None:
+                    return {"error": "path is outside the workspace"}
+                args += ["--", path]
+            out = git(*args)
+        except (OSError, subprocess.SubprocessError) as exc:
+            return {"error": str(exc)}
+        if out.returncode != 0:
+            return {"error": out.stderr.strip() or "git diff failed"}
+        text = out.stdout
+        cut = len(text) > _MAX_DIFF
+        return {"base": base, "diff": text[:_MAX_DIFF] or "(no changes)", "truncated": cut}
+
+    return [read_file, list_dir, git_log, git_diff]
+
+
+@_tool_dec(description="List the user's workspaces.")
+def list_workspaces() -> dict:
+    """List workspaces.
+
+    Returns:
+        Each workspace's id, name and whether it has a git repository.
+    """
+    from agent_knots.storage import project_store
+
+    out = []
+    for p in project_store().list():
+        if getattr(p, "archived", False):
+            continue
+        out.append({"id": p.id, "name": p.name, "has_repo": bool(p.repository)})
+    return {"workspaces": out}
 
 
 # ── get or start ─────────────────────────────────────────────────────────

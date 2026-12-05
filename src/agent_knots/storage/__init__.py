@@ -8,6 +8,7 @@ from agent_knots.config import db_path
 from agent_knots.storage.db import close_connection
 
 if TYPE_CHECKING:
+    from agent_knots.knowledge.store import KnowledgeStore
     from agent_knots.memory.store import MemoryStore
     from agent_knots.project.store import ProjectStore
     from agent_knots.session.persist import SessionRecorder
@@ -19,6 +20,7 @@ _project_store: ProjectStore | None = None
 _wastebin_store: WastebinStore | None = None
 _session_recorder: SessionRecorder | None = None
 _memory_store: MemoryStore | None = None
+_knowledge_store: KnowledgeStore | None = None
 
 
 def task_store() -> TaskStore:
@@ -71,9 +73,20 @@ def memory_store() -> MemoryStore:
     return _memory_store
 
 
+def knowledge_store() -> KnowledgeStore:
+    """Return the shared KnowledgeStore."""
+    global _knowledge_store
+    from agent_knots.knowledge.store import KnowledgeStore
+
+    if _knowledge_store is None:
+        _knowledge_store = KnowledgeStore(db_path())
+    return _knowledge_store
+
+
 def reset_stores() -> None:
     """Clear cached store instances and close the DB connection (tests only)."""
     global _task_store, _project_store, _wastebin_store, _session_recorder, _memory_store
+    global _knowledge_store
     if _session_recorder is not None:
         _session_recorder.close()
         _session_recorder = None
@@ -81,4 +94,5 @@ def reset_stores() -> None:
     _project_store = None
     _wastebin_store = None
     _memory_store = None
+    _knowledge_store = None
     close_connection()

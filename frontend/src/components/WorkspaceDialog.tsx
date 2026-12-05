@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Dialog, Field, inputStyle } from './primitives'
 import FolderPicker from './FolderPicker'
+import { KbPicker } from '../views/Knowledge/KbPicker'
 import { createWorkspace, updateWorkspace, fetchGitInfo, fetchSettings, type Workspace, type ProviderInfo } from '../lib/api'
 
 interface Props {
@@ -232,6 +233,11 @@ function WorkspaceDialog({ workspace, onClose, onSaved }: Props) {
           <input type="checkbox" checked={readRepo} onChange={e => setReadRepo(e.target.checked)} />
           <span>Read the repo's <code style={{ fontFamily: 'var(--font-mono)' }}>AGENTS.md</code> (or <code style={{ fontFamily: 'var(--font-mono)' }}>CLAUDE.md</code>), up to 8 KB</span>
         </label>
+        {workspace && (
+          <Field label="Knowledge bases" hint="Agents here get hints from these and can search them. Saved as you switch.">
+            <KbPicker target={{ kind: 'workspace', workspace: workspace.id }} />
+          </Field>
+        )}
         {error && (
           <div style={{ fontSize: 12, color: 'var(--err)', border: 'var(--bw) solid var(--err)', padding: '8px 10px', borderRadius: 'var(--r-sm)', wordBreak: 'break-word' }}>
             {error}

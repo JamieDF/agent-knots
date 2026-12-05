@@ -5,6 +5,26 @@ All notable changes to agent-knots are documented here.
 ## [Unreleased]
 
 ### Added
+- **Knowledge bases: your docs, for agents.** A knowledge base is a set of
+  documents you bring in: a folder on this machine, a path in a
+  workspace's repo (read from the default branch), web pages (crawled to a
+  depth under a prefix, respecting robots.txt, with ETags so unchanged
+  pages aren't re-read) or uploaded files (Markdown, text, HTML, PDF and
+  code). Documents are split by heading into ~400-token chunks, embedded
+  with memory's embedding endpoint, and each gets a one-line summary from
+  the chat model for tool previews. Sources are re-checked every 6 hours,
+  skipping unchanged files. A knowledge base reaches agents only where you
+  attach it: everywhere, a workspace, a workflow role, a role in one
+  workspace, or the lead, in "hints and search" or "search only" mode.
+  Sessions get a "Related docs" prompt layer after Related memories, and
+  doc hints with each message, plus `list_kb`, `search_kb`, `read_kb` and
+  `add_to_kb`. Agents can add reference notes but never change your
+  documents; notes wait in Knowledge → Unapproved by default (per
+  knowledge base: off, hold, or use straight away). The Knowledge page has
+  a search tester showing what an agent would get, document and chunk
+  views, sources and activity; workspaces and workflow roles get a
+  Knowledge bases picker, and Settings → Knowledge holds the hint,
+  chunking, refresh and summary settings.
 - **Memory: agents remember what's worth knowing.** A built-in store
   (SQLite, `memories` plus versions, sources and uses) that agents write
   with `remember` and read with `search_memory` and `recall_memory`.

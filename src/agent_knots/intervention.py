@@ -36,7 +36,19 @@ from strands.interventions.actions import Deny, Proceed
 # allowlist itself contains — an advisory agent must always be able to
 # read the task it's observing and report findings on it, even if
 # whoever configured its Role.tools forgot to list these explicitly.
-ALWAYS_ALLOWED_WITH_ALLOWLIST = frozenset({"read_task", "log_progress"})
+# The same goes for memory and knowledge bases: the allowlist exists so an
+# advisory agent can't write to the working tree it shares, and these
+# tools never touch it. Without them a reviewer or lead is shown memory
+# and doc hints it can't open. What it saves follows the same approval
+# settings as any other agent's.
+ALWAYS_ALLOWED_WITH_ALLOWLIST = frozenset({
+    "read_task", "log_progress",
+    "search_memory", "recall_memory", "memory_about", "remember",
+    "list_kb", "search_kb", "read_kb", "add_to_kb",
+    # Read-only views of the shared tree, so a reviewer whose role was
+    # saved before these existed can still read the code it reviews.
+    "read_file", "list_dir", "git_log", "git_diff",
+})
 
 
 class ModeInterventionHandler(InterventionHandler):
