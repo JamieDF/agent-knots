@@ -45,6 +45,9 @@ ALWAYS_ALLOWED_WITH_ALLOWLIST = frozenset({
     "read_task", "log_progress",
     "search_memory", "recall_memory", "memory_about", "remember",
     "list_kb", "search_kb", "read_kb", "add_to_kb",
+    # Read-only views of the shared tree, so a reviewer whose role was
+    # saved before these existed can still read the code it reviews.
+    "read_file", "list_dir", "git_log", "git_diff",
 })
 
 

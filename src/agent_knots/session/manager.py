@@ -499,6 +499,12 @@ class SessionManager:
             from agent_knots.session.features import make_propose_plan_tool
 
             all_tools.append(make_propose_plan_tool(self, session_id))
+        elif advisory:
+            # A reviewer shares the writer's tree read-only: it can't use
+            # the editor or shell, so give it read-only ways to see the work.
+            from agent_knots.session.lead import make_repo_read_tools
+
+            all_tools.extend(make_repo_read_tools(resolved_working_dir))
         model_instance = self._build_model_instance(provider)
 
         # background_pids is created here (before the Session below exists)

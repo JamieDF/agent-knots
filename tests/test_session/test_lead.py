@@ -210,6 +210,29 @@ class TestLeadTools:
         assert tools["list_dir"]()["entries"] == ["README.md"]
         assert tools["git_log"]()["commits"][0].endswith("first commit")
 
+    def test_git_diff_shows_branch_and_uncommitted_changes(self, home, workspaces):
+        import subprocess
+
+        repo_a, _ = workspaces
+
+        def git(*a):
+            subprocess.run(["git", *a], cwd=repo_a, check=True, capture_output=True)
+
+        base = subprocess.run(["git", "branch", "--show-current"], cwd=repo_a,
+                              capture_output=True, text=True).stdout.strip()
+        git("checkout", "-q", "-b", "feature")
+        (repo_a / "new.py").write_text("x = 1\n")
+        git("add", "new.py")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "add new")
+        (repo_a / "README.md").write_text("changed\n")
+        diff = self._tools(repo_a)["git_diff"]
+        out = diff(base=base)
+        assert "new.py" in out["diff"] and "+changed" in out["diff"]
+        assert "new.py" not in diff(base=base, path="README.md")["diff"]
+        assert "README.md" in diff(base=base, stat_only=True)["diff"]
+        assert "error" in diff(base="nope")
+        assert "error" in diff(base=base, path="../x")
+
     def test_list_workspaces(self, home, workspaces):
         out = self._tools(workspaces[0])["list_workspaces"]()
         assert {w["id"] for w in out["workspaces"]} == {"ws-a", "ws-b"}

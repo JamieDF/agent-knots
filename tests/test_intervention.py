@@ -97,7 +97,8 @@ class TestToolAllowlist:
         handler = ModeInterventionHandler(
             get_mode=lambda: "agent", get_allowed_tools=lambda: {"read_file"},
         )
-        for name in ("search_memory", "recall_memory", "list_kb", "search_kb", "read_kb"):
+        for name in ("search_memory", "recall_memory", "list_kb", "search_kb", "read_kb",
+                     "read_file", "git_diff"):
             assert isinstance(handler.before_tool_call(_tool_event(name)), Proceed), name
         assert isinstance(handler.before_tool_call(_tool_event("editor_tool")), Deny)
 
