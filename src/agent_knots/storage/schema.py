@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 DDL = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -264,4 +264,130 @@ CREATE TABLE IF NOT EXISTS edges (
 CREATE INDEX IF NOT EXISTS idx_edges_src ON edges(src);
 CREATE INDEX IF NOT EXISTS idx_edges_dst ON edges(dst);
 CREATE INDEX IF NOT EXISTS idx_edges_memory ON edges(memory_id);
+-- Knowledge bases (knowledge/store.py): read-only collections of documents
+-- the user brings in (folders, repo paths, web pages, uploads), plus notes
+-- agents add for approval. A document is split into chunks, which are
+-- what search ranks and hints point at.
+CREATE TABLE IF NOT EXISTS knowledge_bases (
+    id                TEXT PRIMARY KEY,
+    seq               INTEGER NOT NULL,
+    name              TEXT NOT NULL,
+    description       TEXT NOT NULL DEFAULT '',
+    enabled           INTEGER NOT NULL DEFAULT 1,
+    -- Agent additions: 'off', 'hold' (until approved) or 'use'.
+    agent_additions   TEXT NOT NULL DEFAULT 'hold',
+    created_at        REAL NOT NULL,
+    updated_at        REAL NOT NULL,
+    indexed_at        REAL,
+    next_doc          INTEGER NOT NULL DEFAULT 1,
+    next_chunk        INTEGER NOT NULL DEFAULT 1
+);
+
+-- Where a knowledge base's documents come from. kind: folder, repo_path,
+-- url, upload or agent (the built-in Agent notes). state holds what the
+-- last check saw (a commit, ETags), for refresh.
+CREATE TABLE IF NOT EXISTS kb_sources (
+    id            TEXT PRIMARY KEY,
+    kb_id         TEXT NOT NULL,
+    kind          TEXT NOT NULL,
+    location      TEXT NOT NULL DEFAULT '',
+    options       TEXT NOT NULL DEFAULT '{}',
+    state         TEXT NOT NULL DEFAULT '{}',
+    created_at    REAL NOT NULL,
+    checked_at    REAL,
+    error         TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_kb_sources_kb ON kb_sources(kb_id);
+
+-- One row per file, page or agent note. state: active, held (an agent's,
+-- waiting for approval) or rejected. about: the document an agent note
+-- extends or corrects.
+CREATE TABLE IF NOT EXISTS kb_documents (
+    id            TEXT PRIMARY KEY,
+    kb_id         TEXT NOT NULL,
+    source_id     TEXT NOT NULL,
+    path          TEXT NOT NULL,
+    title         TEXT NOT NULL DEFAULT '',
+    summary       TEXT NOT NULL DEFAULT '',
+    content_hash  TEXT NOT NULL DEFAULT '',
+    -- The source's cheap change marker (mtime and size, a git blob, an
+    -- ETag): when it matches, the document isn't read again.
+    version       TEXT NOT NULL DEFAULT '',
+    modified_at   REAL,
+    indexed_at    REAL NOT NULL,
+    state         TEXT NOT NULL DEFAULT 'active',
+    author        TEXT NOT NULL DEFAULT '',
+    session_id    TEXT NOT NULL DEFAULT '',
+    task_id       TEXT NOT NULL DEFAULT '',
+    project_id    TEXT NOT NULL DEFAULT '',
+    about         TEXT NOT NULL DEFAULT '',
+    reason        TEXT NOT NULL DEFAULT '',
+    body          TEXT,
+    chunks        INTEGER NOT NULL DEFAULT 0,
+    hinted        INTEGER NOT NULL DEFAULT 0,
+    opened        INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_kb_documents_kb ON kb_documents(kb_id, state);
+CREATE INDEX IF NOT EXISTS idx_kb_documents_source ON kb_documents(source_id);
+
+CREATE TABLE IF NOT EXISTS kb_chunks (
+    id            TEXT PRIMARY KEY,
+    kb_id         TEXT NOT NULL,
+    document_id   TEXT NOT NULL,
+    position      INTEGER NOT NULL,
+    heading       TEXT NOT NULL DEFAULT '',
+    text          TEXT NOT NULL,
+    tokens        INTEGER NOT NULL DEFAULT 0,
+    embedding     BLOB,
+    embed_model   TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_kb_chunks_doc ON kb_chunks(document_id, position);
+CREATE INDEX IF NOT EXISTS idx_kb_chunks_kb ON kb_chunks(kb_id);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS kb_fts USING fts5(
+    chunk_id UNINDEXED, heading, text, tokenize='porter unicode61'
+);
+
+-- Where a knowledge base applies. target: 'everywhere', 'workspace',
+-- 'role', 'workspace_role' or 'lead'; workspace and role fill in as the
+-- target needs. mode: 'hints' (hints and search) or 'search' (search only).
+CREATE TABLE IF NOT EXISTS kb_attachments (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    kb_id         TEXT NOT NULL,
+    target        TEXT NOT NULL,
+    workspace     TEXT NOT NULL DEFAULT '',
+    role          TEXT NOT NULL DEFAULT '',
+    mode          TEXT NOT NULL DEFAULT 'hints'
+);
+
+CREATE INDEX IF NOT EXISTS idx_kb_attachments_kb ON kb_attachments(kb_id);
+
+-- Each time a chunk was hinted to a session, found by search_kb, or opened.
+CREATE TABLE IF NOT EXISTS kb_uses (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    chunk_id      TEXT NOT NULL,
+    document_id   TEXT NOT NULL,
+    kb_id         TEXT NOT NULL,
+    session_id    TEXT NOT NULL,
+    ts            REAL NOT NULL,
+    how           TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_kb_uses_kb ON kb_uses(kb_id, ts);
+CREATE INDEX IF NOT EXISTS idx_kb_uses_doc ON kb_uses(document_id);
+
+-- What indexing, refreshes and reviews did, per knowledge base.
+CREATE TABLE IF NOT EXISTS kb_activity (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    kb_id         TEXT NOT NULL,
+    ts            REAL NOT NULL,
+    kind          TEXT NOT NULL,
+    title         TEXT NOT NULL,
+    detail        TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_kb_activity_kb ON kb_activity(kb_id, id);
 """

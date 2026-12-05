@@ -461,15 +461,22 @@ class SessionManager:
 
         # Built here, after the branch step, so the repo's AGENTS.md is
         # read from the worktree the agent will actually work in.
-        from agent_knots.prompts import PromptContext, build_prompt
-
         # Memories matching the task (or the session's own prompt) become
         # its start hints. Off the event loop: it may call the embedder.
+        # Knowledge base hints the same way, from the knowledge bases
+        # attached to this workspace and role.
+        from agent_knots.knowledge import hints as kb_hints
+        from agent_knots.prompts import PromptContext, build_prompt
+
+        kb_role = role
+        kb_hints.register(session_id, project_id, kb_role)
         if not resume_id:
             from agent_knots.memory.hints import prepare_start
 
-            hint_query = task_context or task_description or system_prompt
+            hint_query = _hint_query(task_id) or task_description or system_prompt
             await asyncio.to_thread(prepare_start, session_id, hint_query, project_id)
+            await asyncio.to_thread(kb_hints.prepare_start, session_id, hint_query, project_id,
+                                    kb_role)
 
         full_prompt = build_prompt(PromptContext(
             role=role, session_id=session_id, mode=mode, project_id=project_id,
@@ -483,6 +490,7 @@ class SessionManager:
         # separate sandboxed-swap step.
         all_tools = self._build_tools(
             tools, resolved_working_dir, session_id, project_id, is_child=bool(parent_id),
+            role=kb_role,
         )
         if role == "lead":
             from agent_knots.session.lead import make_lead_tools
@@ -491,6 +499,12 @@ class SessionManager:
             from agent_knots.session.features import make_propose_plan_tool
 
             all_tools.append(make_propose_plan_tool(self, session_id))
+        elif advisory:
+            # A reviewer shares the writer's tree read-only: it can't use
+            # the editor or shell, so give it read-only ways to see the work.
+            from agent_knots.session.lead import make_repo_read_tools
+
+            all_tools.extend(make_repo_read_tools(resolved_working_dir))
         model_instance = self._build_model_instance(provider)
 
         # background_pids is created here (before the Session below exists)
@@ -600,9 +614,11 @@ class SessionManager:
         if session is None:
             return
         await session.cancel()
+        from agent_knots.knowledge.hints import forget as kb_forget
         from agent_knots.memory.hints import forget
 
         forget(session_id)
+        kb_forget(session_id)
 
         # Background=true commands (dev servers, watchers) are meant to
         # outlive any single turn, but not the session itself — clean
@@ -894,6 +910,7 @@ class SessionManager:
         """message plus a note of memories that match it and this session
         hasn't seen. Gives up quietly after a few seconds: memory must
         never hold up a turn."""
+        from agent_knots.knowledge import hints as kb_hints
         from agent_knots.memory.hints import for_message, message_note
 
         try:
@@ -901,11 +918,34 @@ class SessionManager:
                 asyncio.to_thread(for_message, session.id, message, session.project_id), 5,
             )
         except Exception:
-            return message
-        if not hits:
-            return message
-        self.memory_event(session.id, "hints", [h.memory for h in hits])
-        return f"{message}\n\n{message_note(hits)}"
+            hits = []
+        try:
+            docs = await asyncio.wait_for(
+                asyncio.to_thread(kb_hints.for_message, session.id, message), 5,
+            )
+        except Exception:
+            docs = []
+        notes = []
+        if hits:
+            self.memory_event(session.id, "hints", [h.memory for h in hits])
+            notes.append(message_note(hits))
+        if docs:
+            self.knowledge_event(session.id, docs)
+            notes.append(kb_hints.message_note(docs))
+        return "\n\n".join([message, *notes])
+
+    def knowledge_event(self, session_id: str, hits: list[Any]) -> None:
+        """Show the doc hints given with a message in the transcript."""
+        session = self._sessions.get(session_id)
+        if session is None or not hits:
+            return
+        items = [{"id": h.chunk.id, "heading": h.chunk.heading or h.document.title,
+                  "kb": h.kb_name, "kb_id": h.chunk.kb_id} for h in hits]
+        session._broadcast(Event(
+            type=EventType.MEMORY, session_id=session_id,
+            message=f"{len(items)} doc hint{'s' if len(items) != 1 else ''} for this message",
+            data={"kind": "kb_hints", "outcome": "", "docs": items},
+        ))
 
     def memory_event(
         self, session_id: str, kind: str, memories: list[Any], *, outcome: str = "",
@@ -1804,7 +1844,7 @@ class SessionManager:
 
     def _build_tools(
         self, tools: list[Any] | None, resolved_working_dir: str | None, session_id: str,
-        project_id: str | None = None, *, is_child: bool = False,
+        project_id: str | None = None, *, is_child: bool = False, role: str = "",
     ) -> list[Any]:
         """Default tools + enabled custom tools from the registry, plus
         the subagent tools (spawn_agent and friends) for top-level
@@ -1843,6 +1883,12 @@ class SessionManager:
 
         if load_memory_settings().enabled:
             all_tools.extend(make_memory_tools(self, session_id, project_id))
+
+        from agent_knots.knowledge.settings import load as load_knowledge_settings
+        from agent_knots.knowledge.tools import make_knowledge_tools
+
+        if load_knowledge_settings().enabled:
+            all_tools.extend(make_knowledge_tools(self, session_id, project_id, role))
         return all_tools
 
     @staticmethod
@@ -2071,6 +2117,22 @@ def _parse_tool_input(raw: str) -> dict:
         return _json.loads(raw) if raw and raw != '{}' else {}
     except (_json.JSONDecodeError, TypeError):
         return {}
+
+
+def _hint_query(task_id: str | None) -> str:
+    """What a task is about, for picking start hints: its title,
+    description and criteria. Not the full task prompt: its status lines,
+    review-gate notes and progress log drown the subject, and the
+    reranker then scores every memory and doc near zero."""
+    if not task_id:
+        return ""
+    from agent_knots.storage import task_store
+
+    task = task_store().get(task_id)
+    if task is None:
+        return ""
+    parts = [task.title, task.description, *task.acceptance_criteria]
+    return "\n".join(p.strip() for p in parts if p and p.strip())
 
 
 def _build_task_prompt(task: Any) -> str:

@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { fetchModelHealth, fetchReviewTasks, type AgentInfo, type ModelHealth } from '../lib/api'
+import { KB_REVIEWED, fetchKnowledgeBases, fetchModelHealth, fetchReviewTasks, type AgentInfo, type ModelHealth } from '../lib/api'
 import { useClickOutside } from '../lib/useClickOutside'
 import { useWorkspaceScope } from '../lib/workspaceContext'
 import { useTheme } from '../theme/ThemeContext'
 import WorkspaceSwitcher from './WorkspaceSwitcher'
 
-type NavId = 'chat' | 'agents' | 'tasks' | 'review' | 'workflows' | 'memory' | 'settings'
+type NavId = 'chat' | 'agents' | 'tasks' | 'review' | 'workflows' | 'memory' | 'knowledge' | 'settings'
 
 const NAV: { id: NavId; to: string; label: string; icon: string; end?: boolean }[] = [
   { id: 'chat', to: '/', label: 'Chat', icon: '⌂', end: true },
@@ -15,6 +15,7 @@ const NAV: { id: NavId; to: string; label: string; icon: string; end?: boolean }
   { id: 'review', to: '/review', label: 'Review', icon: '✓' },
   { id: 'workflows', to: '/workflows', label: 'Workflows', icon: '⇄' },
   { id: 'memory', to: '/memory', label: 'Memory', icon: '✦' },
+  { id: 'knowledge', to: '/knowledge', label: 'Knowledge', icon: '❖' },
   { id: 'settings', to: '/settings', label: 'Settings', icon: '⚙' },
 ]
 // The phone's bottom bar has room for four, plus More for the rest.
@@ -61,7 +62,7 @@ function Shell({ agents, children }: { agents: AgentInfo[]; children: ReactNode 
 }
 
 /** Agents: running or waiting on you. Review: tasks waiting for review.
- * Both follow the workspace scope. */
+ * Both follow the workspace scope. Knowledge: agent notes waiting for you. */
 function useNavCounts(agents: AgentInfo[], workspace: string): Partial<Record<NavId, number>> {
   const [review, setReview] = useState<{ project: string }[]>([])
   useEffect(() => {
@@ -71,8 +72,18 @@ function useNavCounts(agents: AgentInfo[], workspace: string): Partial<Record<Na
     const t = setInterval(poll, 10000)
     return () => { live = false; clearInterval(t) }
   }, [])
+  const [knowledge, setKnowledge] = useState(0)
+  useEffect(() => {
+    let live = true
+    const poll = () => fetchKnowledgeBases().then(d => { if (live) setKnowledge(d.unapproved) }).catch(() => {})
+    poll()
+    const t = setInterval(poll, 60000)
+    window.addEventListener(KB_REVIEWED, poll)
+    return () => { live = false; clearInterval(t); window.removeEventListener(KB_REVIEWED, poll) }
+  }, [])
   const inScope = (project: string | null) => !workspace || project === workspace
   return {
+    knowledge,
     agents: agents.filter(a => inScope(a.project_id) && (a.running || a.pending_question)).length,
     review: review.filter(t => inScope(t.project)).length,
   }

@@ -1,0 +1,334 @@
+"""Where documents come from: a folder on this machine, a path in a
+workspace's repo, web pages, uploaded files, or agents' notes.
+
+Each source lists its documents as Items: a path (stable within the
+source), a version that changes when the document does (so unchanged ones
+are skipped without reading them), and a way to read the bytes.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import hashlib
+import os
+import subprocess
+import time
+import urllib.robotparser
+from collections import deque
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urldefrag, urljoin, urlparse
+
+import httpx
+
+from agent_knots.knowledge.extract import SUPPORTED, html_links, kind_for
+from agent_knots.knowledge.store import Source
+
+# Never worth indexing. Build output folders (build, dist, target...) are
+# not listed: a notes folder can have a real "build" section, and in a
+# code checkout the folder's own .gitignore already leaves them out.
+DEFAULT_IGNORE = [
+    ".git",
+    "node_modules",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".next",
+    ".cache",
+    ".idea",
+    ".vscode",
+    "*.lock",
+    "package-lock.json",
+    "*.min.js",
+    "*.min.css",
+    "*.map",
+    ".DS_Store",
+]
+USER_AGENT = "agent-knots knowledge indexer"
+# Tests swap in an httpx.MockTransport; None means real network.
+_transport: httpx.BaseTransport | None = None
+TIMEOUT = 20.0
+
+
+class SourceError(RuntimeError):
+    """The source can't be read at all (missing folder, unknown workspace)."""
+
+
+@dataclass
+class Item:
+    path: str
+    version: str
+    read: Callable[[], tuple[bytes, str]]  # (bytes, content type)
+    modified: float | None = None
+
+
+def uploads_dir(kb_id: str) -> Path:
+    from agent_knots.config import home_dir
+
+    d = home_dir() / "knowledge" / "uploads" / kb_id
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _ignored(rel: str, patterns: list[str]) -> bool:
+    parts = rel.split("/")
+    for pat in patterns:
+        pat = pat.strip().rstrip("/")
+        if not pat or pat.startswith("#"):
+            continue
+        if "/" in pat:
+            if fnmatch.fnmatch(rel, pat.lstrip("/")) or fnmatch.fnmatch(
+                rel, pat.lstrip("/") + "/*"
+            ):
+                return True
+        elif any(fnmatch.fnmatch(p, pat) for p in parts):
+            return True
+    return False
+
+
+def ignore_patterns(src: Source, root: Path | None = None) -> list[str]:
+    pats = list(DEFAULT_IGNORE)
+    extra = src.options.get("ignore") or []
+    if isinstance(extra, str):
+        extra = extra.splitlines()
+    pats += [str(p) for p in extra]
+    if root is not None:
+        for name in (".gitignore", ".kbignore"):
+            f = root / name
+            if f.is_file():
+                try:
+                    lines = f.read_text(errors="replace").splitlines()
+                except OSError:
+                    continue
+                # Negations ("!keep.md") aren't supported: skip them rather
+                # than read them as "ignore a file called !keep.md".
+                pats += [ln for ln in lines if not ln.strip().startswith("!")]
+    return pats
+
+
+def list_items(src: Source, max_bytes: int, max_pages: int = 200) -> tuple[list[Item], dict]:
+    """The source's documents now, and the state to remember for next time."""
+    if src.kind == "folder":
+        return _folder(Path(os.path.expanduser(src.location)), src, max_bytes), {}
+    if src.kind == "upload":
+        return _folder(uploads_dir(src.kb_id), src, max_bytes, ignore=False), {}
+    if src.kind == "repo_path":
+        return _repo(src, max_bytes)
+    if src.kind == "url":
+        return _crawl(src, max_bytes, max_pages)
+    return [], {}
+
+
+# ── folders and uploads ────────────────────────────────────────────────
+
+
+def _folder(root: Path, src: Source, max_bytes: int, ignore: bool = True) -> list[Item]:
+    if not root.is_dir():
+        raise SourceError(f"Folder not found: {root}")
+    pats = ignore_patterns(src, root) if ignore else []
+    items: list[Item] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        rel_dir = os.path.relpath(dirpath, root)
+        rel_dir = "" if rel_dir == "." else rel_dir.replace(os.sep, "/")
+        dirnames[:] = sorted(
+            d for d in dirnames if not _ignored(f"{rel_dir}/{d}".lstrip("/"), pats)
+        )
+        for name in sorted(filenames):
+            rel = f"{rel_dir}/{name}".lstrip("/")
+            if pats and _ignored(rel, pats):
+                continue
+            if not kind_for(name):
+                continue
+            full = Path(dirpath) / name
+            try:
+                st = full.stat()
+            except OSError:
+                continue
+            if st.st_size > max_bytes or st.st_size == 0:
+                continue
+            items.append(
+                Item(
+                    path=rel,
+                    version=f"{st.st_mtime_ns}:{st.st_size}",
+                    modified=st.st_mtime,
+                    read=lambda f=full: (f.read_bytes(), ""),
+                )
+            )
+    return items
+
+
+# ── a path in a workspace repo ─────────────────────────────────────────
+
+
+def _git(repo: str, *args: str, binary: bool = False) -> bytes | str:
+    out = subprocess.run(["git", "-C", repo, *args], capture_output=True, timeout=60, check=False)
+    if out.returncode != 0:
+        raise SourceError(out.stderr.decode(errors="replace").strip()[:300] or "git failed")
+    return out.stdout if binary else out.stdout.decode(errors="replace")
+
+
+def _repo(src: Source, max_bytes: int) -> tuple[list[Item], dict]:
+    """Files under a path of a workspace's repo, as committed on its
+    default branch (not whatever is checked out or half-edited)."""
+    from agent_knots.storage import project_store
+
+    ws = str(src.options.get("workspace") or "")
+    project = project_store().get(ws) if ws else None
+    if project is None:
+        raise SourceError("The workspace for this source no longer exists")
+    repo = project.repository
+    if not repo or not Path(repo).exists():
+        raise SourceError(f"The workspace's repository isn't on this machine: {repo}")
+    branch = str(src.options.get("branch") or project.default_branch or "HEAD")
+    sub = src.location.strip().strip("/")
+    commit = str(_git(repo, "rev-parse", branch)).strip()
+    listing = str(_git(repo, "ls-tree", "-r", "-l", commit, "--", sub or "."))
+    pats = ignore_patterns(src)
+    items: list[Item] = []
+    for line in listing.splitlines():
+        meta, _, path = line.partition("\t")
+        fields = meta.split()
+        if len(fields) < 4 or fields[1] != "blob":
+            continue
+        sha, size = fields[2], fields[3]
+        if _ignored(path, pats) or not kind_for(path):
+            continue
+        if size.isdigit() and (int(size) > max_bytes or int(size) == 0):
+            continue
+        items.append(
+            Item(
+                path=path,
+                version=sha,
+                read=lambda s=sha: (_git(repo, "cat-file", "blob", s, binary=True), ""),
+            )
+        )
+    return items, {"commit": commit, "branch": branch}
+
+
+# ── web pages ──────────────────────────────────────────────────────────
+
+
+def _norm(url: str) -> str:
+    url, _ = urldefrag(url)
+    return url
+
+
+def _client() -> httpx.Client:
+    return httpx.Client(
+        timeout=TIMEOUT,
+        follow_redirects=True,
+        transport=_transport,
+        headers={"User-Agent": USER_AGENT},
+    )
+
+
+def _robots(client: httpx.Client, start: str) -> urllib.robotparser.RobotFileParser | None:
+    u = urlparse(start)
+    rp = urllib.robotparser.RobotFileParser()
+    try:
+        r = client.get(f"{u.scheme}://{u.netloc}/robots.txt")
+    except httpx.HTTPError:
+        return None
+    if r.status_code != 200:
+        return None
+    rp.parse(r.text.splitlines())
+    return rp
+
+
+def _crawl(src: Source, max_bytes: int, max_pages: int) -> tuple[list[Item], dict]:
+    """Pages from a start URL, following links under a prefix to a depth.
+    Each page is fetched once here (to find links), so its bytes are kept
+    for indexing; ETags and Last-Modified skip unchanged pages next time."""
+    start = _norm(src.location.strip())
+    if not start.startswith(("http://", "https://")):
+        raise SourceError("A web source needs an http:// or https:// address")
+    depth = int(src.options.get("depth", 1) or 0)
+    prefix = str(src.options.get("prefix") or start.rsplit("/", 1)[0] + "/")
+    limit = min(max_pages, int(src.options.get("max_pages") or max_pages))
+    old_pages = src.state.get("pages", {}) if isinstance(src.state.get("pages"), dict) else {}
+    pages: dict[str, dict[str, str]] = {}
+    items: list[Item] = []
+    seen = {start}
+    queue: deque[tuple[str, int]] = deque([(start, 0)])
+    with _client() as client:
+        robots = _robots(client, start)
+        while queue and len(items) < limit:
+            url, d = queue.popleft()
+            if robots is not None and not robots.can_fetch(USER_AGENT, url):
+                continue
+            prev = old_pages.get(url, {})
+            headers = {}
+            if prev.get("etag"):
+                headers["If-None-Match"] = prev["etag"]
+            if prev.get("modified"):
+                headers["If-Modified-Since"] = prev["modified"]
+            try:
+                r = client.get(url, headers=headers)
+            except httpx.HTTPError:
+                continue
+            if r.status_code == 304:
+                # Unchanged: keep its old version so it's skipped, but we
+                # can't follow its links without the body. Its known
+                # children were remembered last time.
+                pages[url] = prev
+                items.append(Item(path=url, version=prev.get("version", ""), read=_gone))
+                for child in prev.get("links", "").split("\n"):
+                    if child and child not in seen and d < depth:
+                        seen.add(child)
+                        queue.append((child, d + 1))
+                continue
+            if r.status_code != 200:
+                continue
+            ctype = r.headers.get("content-type", "")
+            final = _norm(str(r.url))
+            if not kind_for(final, ctype) or len(r.content) > max_bytes:
+                continue
+            body = r.content
+            version = r.headers.get("etag") or hashlib.sha256(body).hexdigest()[:16]
+            links: list[str] = []
+            if kind_for(final, ctype) == "html" and d < depth:
+                for href in html_links(r.text):
+                    child = _norm(urljoin(final, href))
+                    if child.startswith(prefix) and child not in seen and _web_ok(child):
+                        seen.add(child)
+                        links.append(child)
+                        queue.append((child, d + 1))
+            pages[url] = {
+                "etag": r.headers.get("etag", ""),
+                "modified": r.headers.get("last-modified", ""),
+                "version": version,
+                "links": "\n".join(links[:500]),
+            }
+            items.append(
+                Item(
+                    path=url,
+                    version=version,
+                    read=lambda b=body, c=ctype: (b, c),
+                    modified=time.time(),
+                )
+            )
+    return items, {"pages": pages}
+
+
+def _gone() -> tuple[bytes, str]:
+    raise SourceError("unchanged")
+
+
+def _web_ok(url: str) -> bool:
+    path = urlparse(url).path.lower()
+    ext = os.path.splitext(path)[1]
+    return not ext or ext in SUPPORTED or ext in (".php", ".asp", ".aspx", ".jsp")
+
+
+def iter_upload_names(kb_id: str) -> Iterator[str]:
+    d = uploads_dir(kb_id)
+    for p in sorted(d.iterdir()):
+        if p.is_file():
+            yield p.name
+
+
+def safe_upload_name(name: str) -> str:
+    base = os.path.basename(name.replace("\\", "/")).strip() or "upload"
+    base = "".join(c if c.isalnum() or c in "-_. " else "_" for c in base)[:120]
+    return base.lstrip(".") or "upload"
