@@ -214,6 +214,7 @@ class TestRepoAndWeb:
             )
 
         monkeypatch.setattr(sources, "_transport", httpx.MockTransport(handler))
+        monkeypatch.setattr(sources, "_addresses", lambda host: ["93.184.216.34"])
         st = knowledge_store()
         kb = st.create_kb("Site")
         st.add_source(kb.id, "url", "https://docs.test/docs/", {"depth": 1})
@@ -224,6 +225,54 @@ class TestRepoAndWeb:
         # Second crawl: 304s keep both pages without re-indexing.
         counts = ingest.index_kb(kb.id)
         assert counts["unchanged"] == 2 and counts["removed"] == 0
+
+
+class TestCrawlerSafety:
+    def _site(self, monkeypatch, addrs, pages):
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/robots.txt":
+                return httpx.Response(404)
+            if request.url.path == "/jump":
+                return httpx.Response(302, headers={"location": "http://inside.test/secret"})
+            body = pages.get(f"{request.url.host}{request.url.path}")
+            if body is None:
+                return httpx.Response(404)
+            return httpx.Response(200, text=body, headers={"content-type": "text/html"})
+
+        monkeypatch.setattr(sources, "_transport", httpx.MockTransport(handler))
+        monkeypatch.setattr(sources, "_addresses", lambda host: [addrs[host]])
+
+    def test_private_addresses_refused_unless_allowed(self, home, with_embeddings, monkeypatch):
+        self._site(
+            monkeypatch,
+            {"inside.test": "169.254.169.254", "lan.test": "192.168.1.5", "pub.test": "8.8.8.8"},
+            {
+                "lan.test/wiki/": "<h1>Wiki</h1><p>Internal.</p>",
+                "inside.test/secret": "<h1>Secret</h1><p>Keys.</p>",
+            },
+        )
+        st = knowledge_store()
+        kb = st.create_kb("Web")
+        refused = st.add_source(kb.id, "url", "http://lan.test/wiki/")
+        ingest.index_kb(kb.id)
+        assert "private or local" in st.get_source(refused.id).error
+        assert st.documents(kb.id)[0] == []
+        st.delete_source(refused.id)
+        st.add_source(kb.id, "url", "http://lan.test/wiki/", {"allow_private": True})
+        ingest.index_kb(kb.id)
+        assert [d.title for d in st.documents(kb.id)[0]] == ["Wiki"]
+
+    def test_redirect_to_private_address_not_followed(self, home, with_embeddings, monkeypatch):
+        self._site(
+            monkeypatch,
+            {"inside.test": "127.0.0.1", "pub.test": "8.8.8.8"},
+            {"inside.test/secret": "<h1>Secret</h1><p>Keys.</p>"},
+        )
+        st = knowledge_store()
+        kb = st.create_kb("Web")
+        st.add_source(kb.id, "url", "http://pub.test/jump")
+        ingest.index_kb(kb.id)
+        assert st.documents(kb.id)[0] == []
 
 
 class TestSearch:

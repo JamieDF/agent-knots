@@ -300,3 +300,22 @@ class TestHintQuery:
         q = _hint_query("T-hq-1")
         assert q == "Add VAT calculation\nVAT on each line.\nTests pass"
         assert _hint_query(None) == "" and _hint_query("T-missing") == ""
+
+
+class TestNoteLimits:
+    @pytest.mark.asyncio
+    async def test_user_notes_are_capped(self, client, with_embeddings, docs):
+        from agent_knots.knowledge.tools import add_note
+
+        s = ksettings.load()
+        s.max_file_mb = 0.1  # the lowest allowed: about 100 KB
+        ksettings.save(s)
+        st, kb = _indexed(docs)
+        assert not add_note(kb.id, "Big", "x" * 200_000, by_user=True).ok
+        r = add_note(kb.id, "Small", "short", by_user=True)
+        assert r.ok and r.document is not None
+        local = r.document.id.split("/", 1)[1]
+        res = await client.put(
+            f"/api/knowledge/{kb.id}/documents/{local}", json={"text": "y" * 200_000}
+        )
+        assert res.status_code == 400 and "too long" in res.json()["detail"]

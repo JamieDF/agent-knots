@@ -51,6 +51,12 @@ def where_from(store: KnowledgeStore, doc: Document) -> str:
     return f"{src.location.rstrip('/')}/{doc.path}"
 
 
+def note_limit_bytes(settings: Any) -> int:
+    """The most a note the user writes or edits may hold: the same limit as
+    one indexed file."""
+    return int(settings.max_file_mb * 1024 * 1024)
+
+
 def read_text(ref: str, around: int = 1, *, include_held: bool = False) -> tuple[str, list[str]]:
     """A chunk with its neighbours, as read_kb shows it, and the chunk ids
     shown. around: how many chunks either side (0 to 3)."""
@@ -136,6 +142,10 @@ def add_note(
     text = text.strip()
     if not title or not text:
         return NoteResult(False, "A note needs a title and some text.")
+    if by_user and len(text.encode()) > note_limit_bytes(settings):
+        return NoteResult(
+            False, f"That's too long: notes are limited to {settings.max_file_mb} MB."
+        )
     if not by_user and extract.tokens(text) > settings.max_addition_tokens:
         return NoteResult(
             False,

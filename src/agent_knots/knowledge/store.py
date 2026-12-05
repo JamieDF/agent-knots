@@ -724,11 +724,13 @@ class KnowledgeStore:
         self._vectors[kb_id] = out
         return out
 
-    def missing_embeddings(self, model: str, limit: int = 32) -> list[Chunk]:
-        rows = self._conn.execute(
-            "SELECT * FROM kb_chunks WHERE embedding IS NULL OR embed_model != ? LIMIT ?",
-            (model, limit),
-        ).fetchall()
+    def missing_embeddings(self, model: str, limit: int = 32, kb_id: str = "") -> list[Chunk]:
+        sql = "SELECT * FROM kb_chunks WHERE (embedding IS NULL OR embed_model != ?)"
+        args: list[Any] = [model]
+        if kb_id:
+            sql += " AND kb_id = ?"
+            args.append(kb_id)
+        rows = self._conn.execute(sql + " LIMIT ?", (*args, limit)).fetchall()
         return [self._chunk(r) for r in rows]
 
     def set_embeddings(self, items: list[tuple[str, list[float]]], model: str) -> None:

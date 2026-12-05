@@ -263,9 +263,7 @@ def embed_missing(store: KnowledgeStore, *, kb_id: str = "", limit: int = 2000) 
     model = ep.model or ep.url
     done = 0
     while done < limit:
-        todo = store.missing_embeddings(model, EMBED_BATCH)
-        if kb_id:
-            todo = [c for c in todo if c.kb_id == kb_id] or todo
+        todo = store.missing_embeddings(model, EMBED_BATCH, kb_id)
         if not todo:
             break
         docs = store.get_documents(list({c.document_id for c in todo}))

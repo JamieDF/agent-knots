@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import ipaddress
 import os
+import socket
 import subprocess
 import time
 import urllib.robotparser
@@ -214,21 +216,77 @@ def _norm(url: str) -> str:
     return url
 
 
+MAX_REDIRECTS = 5
+
+
 def _client() -> httpx.Client:
+    # Redirects are followed by _get, so each hop's host is checked.
     return httpx.Client(
         timeout=TIMEOUT,
-        follow_redirects=True,
+        follow_redirects=False,
         transport=_transport,
         headers={"User-Agent": USER_AGENT},
     )
 
 
-def _robots(client: httpx.Client, start: str) -> urllib.robotparser.RobotFileParser | None:
+def _addresses(host: str) -> list[str]:
+    """The host's IP addresses. Tests swap this out."""
+    return [str(info[4][0]) for info in socket.getaddrinfo(host, None)]
+
+
+def check_host(url: str, allow_private: bool) -> None:
+    """Refuse a URL whose host is this machine, a link-local address (cloud
+    metadata) or a private network, unless the source allows private
+    addresses: a crawled page becomes text agents read, so a source must
+    not be able to pull internal pages in by accident or by redirect."""
+    host = urlparse(url).hostname or ""
+    if not host:
+        raise SourceError(f"No host in {url}")
+    if allow_private:
+        return
+    try:
+        addrs = _addresses(host)
+    except OSError:
+        # Not resolvable here: behind a proxy only the proxy can resolve it,
+        # and otherwise the request fails on its own. Nothing local to refuse.
+        addrs = []
+    for a in addrs:
+        ip = ipaddress.ip_address(a.split("%", 1)[0])
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_reserved
+            or ip.is_multicast
+            or ip.is_unspecified
+        ):
+            raise SourceError(
+                f"{host} is a private or local address ({a}). Turn on "
+                '"allow private addresses" for this source to index an internal site.'
+            )
+
+
+def _get(
+    client: httpx.Client, url: str, allow_private: bool, headers: dict[str, str] | None = None
+) -> httpx.Response:
+    for _ in range(MAX_REDIRECTS + 1):
+        check_host(url, allow_private)
+        r = client.get(url, headers=headers or {})
+        # Not r.is_redirect: httpx counts a 304 Not Modified as one.
+        if r.status_code not in (301, 302, 303, 307, 308) or "location" not in r.headers:
+            return r
+        url = urljoin(str(r.url), r.headers.get("location", ""))
+    raise httpx.TooManyRedirects("too many redirects", request=r.request)
+
+
+def _robots(
+    client: httpx.Client, start: str, allow_private: bool
+) -> urllib.robotparser.RobotFileParser | None:
     u = urlparse(start)
     rp = urllib.robotparser.RobotFileParser()
     try:
-        r = client.get(f"{u.scheme}://{u.netloc}/robots.txt")
-    except httpx.HTTPError:
+        r = _get(client, f"{u.scheme}://{u.netloc}/robots.txt", allow_private)
+    except httpx.HTTPError, SourceError:
         return None
     if r.status_code != 200:
         return None
@@ -246,13 +304,15 @@ def _crawl(src: Source, max_bytes: int, max_pages: int) -> tuple[list[Item], dic
     depth = int(src.options.get("depth", 1) or 0)
     prefix = str(src.options.get("prefix") or start.rsplit("/", 1)[0] + "/")
     limit = min(max_pages, int(src.options.get("max_pages") or max_pages))
+    allow_private = bool(src.options.get("allow_private"))
+    check_host(start, allow_private)  # a refused start URL fails the source
     old_pages = src.state.get("pages", {}) if isinstance(src.state.get("pages"), dict) else {}
     pages: dict[str, dict[str, str]] = {}
     items: list[Item] = []
     seen = {start}
     queue: deque[tuple[str, int]] = deque([(start, 0)])
     with _client() as client:
-        robots = _robots(client, start)
+        robots = _robots(client, start, allow_private)
         while queue and len(items) < limit:
             url, d = queue.popleft()
             if robots is not None and not robots.can_fetch(USER_AGENT, url):
@@ -264,8 +324,8 @@ def _crawl(src: Source, max_bytes: int, max_pages: int) -> tuple[list[Item], dic
             if prev.get("modified"):
                 headers["If-Modified-Since"] = prev["modified"]
             try:
-                r = client.get(url, headers=headers)
-            except httpx.HTTPError:
+                r = _get(client, url, allow_private, headers)
+            except httpx.HTTPError, SourceError:
                 continue
             if r.status_code == 304:
                 # Unchanged: keep its old version so it's skipped, but we

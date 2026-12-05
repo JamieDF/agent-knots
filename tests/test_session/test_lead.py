@@ -233,6 +233,17 @@ class TestLeadTools:
         assert "error" in diff(base="nope")
         assert "error" in diff(base=base, path="../x")
 
+    def test_git_tools_refuse_options_as_branch_names(self, home, workspaces, tmp_path):
+        """git log --output=<file> writes anywhere: a branch name must never
+        be read as an option."""
+        repo_a, _ = workspaces
+        target = tmp_path / "written"
+        tools = self._tools(repo_a)
+        assert "error" in tools["git_log"](branch=f"--output={target}")
+        assert "error" in tools["git_diff"](base=f"--output={target}")
+        assert not target.exists()
+        assert "error" in tools["git_log"](branch="no-such-branch")
+
     def test_list_workspaces(self, home, workspaces):
         out = self._tools(workspaces[0])["list_workspaces"]()
         assert {w["id"] for w in out["workspaces"]} == {"ws-a", "ws-b"}

@@ -397,6 +397,12 @@ def create_router() -> APIRouter:
             raise HTTPException(status_code=400, detail="Only notes can be edited here")
         title = body.title if body.title is not None else doc.title
         text = body.text if body.text is not None else (store.document_body(doc.id) or "")
+        limits = ksettings.load()
+        if len(text.encode()) > tools.note_limit_bytes(limits):
+            raise HTTPException(
+                status_code=400,
+                detail=f"That's too long: notes are limited to {limits.max_file_mb} MB.",
+            )
 
         def save() -> Any:
             import hashlib

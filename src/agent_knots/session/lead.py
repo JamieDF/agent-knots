@@ -148,9 +148,13 @@ def make_repo_read_tools(working_dir: str | None) -> list[Any]:
         """
         if not working_dir:
             return {"error": "no workspace folder"}
+        if branch.startswith("-"):
+            # A model-supplied "--output=/some/file" would otherwise be read
+            # as an option: git log --output writes anywhere.
+            return {"error": "invalid branch name"}
         args = ["git", "log", "--oneline", "-n", str(min(max(count, 1), 50))]
         if branch:
-            args.append(branch)
+            args += ["--end-of-options", branch]
         try:
             out = subprocess.run(args, cwd=working_dir, capture_output=True, text=True, timeout=10)
         except (OSError, subprocess.SubprocessError) as exc:
@@ -181,13 +185,15 @@ def make_repo_read_tools(working_dir: str | None) -> list[Any]:
             return subprocess.run(["git", *args], cwd=working_dir, capture_output=True,
                                   text=True, timeout=20)
 
+        if base.startswith("-"):
+            return {"error": "invalid branch name"}
         try:
             if not base:
                 base = next((b for b in ("main", "master")
                              if git("rev-parse", "--verify", "--quiet", b).returncode == 0), "")
                 if not base:
                     return {"error": "no main or master branch; pass base"}
-            mb = git("merge-base", base, "HEAD")
+            mb = git("merge-base", "--end-of-options", base, "HEAD")
             if mb.returncode != 0:
                 return {"error": mb.stderr.strip() or f"unknown base {base!r}"}
             args = ["diff", "--stat" if stat_only else "--patch", mb.stdout.strip()]

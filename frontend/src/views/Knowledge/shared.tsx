@@ -40,7 +40,7 @@ export function sourceText(s: Pick<KbSource, 'kind' | 'location' | 'options'>, t
     const name = t?.workspaces.find(w => w.id === ws)?.name ?? ws
     return `${name} repo: ${s.location || '(whole repo)'}`
   }
-  if (s.kind === 'url') return `${s.location} (depth ${String(s.options.depth ?? 1)})`
+  if (s.kind === 'url') return `${s.location} (depth ${String(s.options.depth ?? 1)}${s.options.allow_private ? ', private addresses allowed' : ''})`
   if (s.kind === 'upload') return 'Uploaded files'
   return s.location
 }
@@ -120,6 +120,7 @@ export function SourceForm({ onAdd, targets, busy }: { onAdd: (s: SourceDraft) =
   const [location, setLocation] = useState('')
   const [workspace, setWorkspace] = useState('')
   const [depth, setDepth] = useState(1)
+  const [allowPrivate, setAllowPrivate] = useState(false)
   const [ignore, setIgnore] = useState('')
   const [picking, setPicking] = useState(false)
   const ok = kind === 'repo_path' ? !!workspace : !!location.trim()
@@ -127,6 +128,7 @@ export function SourceForm({ onAdd, targets, busy }: { onAdd: (s: SourceDraft) =
     const options: Record<string, unknown> = {}
     if (kind === 'repo_path') options.workspace = workspace
     if (kind === 'url') options.depth = depth
+    if (kind === 'url' && allowPrivate) options.allow_private = true
     if (ignore.trim()) options.ignore = ignore.split(/[\n,]/).map(s => s.trim()).filter(Boolean)
     onAdd({ kind, location: location.trim(), options })
     setLocation(''); setIgnore('')
@@ -157,14 +159,20 @@ export function SourceForm({ onAdd, targets, busy }: { onAdd: (s: SourceDraft) =
           </label>
         )}
       </div>
+      {kind === 'url' && (
+        <label style={{ ...hint, display: 'flex', alignItems: 'center', gap: 6 }}>
+          <input type="checkbox" checked={allowPrivate} onChange={e => setAllowPrivate(e.target.checked)} />
+          Allow private addresses (an internal wiki on your network or this machine)
+        </label>
+      )}
       {kind !== 'url' && (
         <input aria-label="Ignore" placeholder="Also ignore (optional): drafts/, *.log" value={ignore} onChange={e => setIgnore(e.target.value)}
           style={{ ...inputStyle, minHeight: 40 }} />
       )}
       <div style={hint}>
-        {kind === 'folder' && 'Markdown, text, HTML, PDF and code files. node_modules, build output and lockfiles are skipped, as is anything in a .kbignore file.'}
+        {kind === 'folder' && 'Markdown, text, HTML, PDF and code files. node_modules and lockfiles are skipped, as is anything in the folder\'s .gitignore or .kbignore.'}
         {kind === 'repo_path' && 'Read from the default branch as committed, and refreshed when it gets new commits. Leave the path empty for the whole repo.'}
-        {kind === 'url' && 'Follows links under the start address only, up to the page limit in Settings. Respects robots.txt.'}
+        {kind === 'url' && 'Follows links under the start address only, up to the page limit in Settings. Respects robots.txt. Local and private network addresses are refused unless you allow them.'}
       </div>
       <div><button className="btn-secondary btn-small" disabled={!ok || busy} onClick={add}>Add source</button></div>
       <FolderPicker open={picking} initialPath={location || undefined} onClose={() => setPicking(false)} onSelect={p => { setLocation(p); setPicking(false) }} />
