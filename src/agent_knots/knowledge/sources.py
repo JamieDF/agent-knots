@@ -238,7 +238,12 @@ def check_host(url: str, allow_private: bool) -> None:
     """Refuse a URL whose host is this machine, a link-local address (cloud
     metadata) or a private network, unless the source allows private
     addresses: a crawled page becomes text agents read, so a source must
-    not be able to pull internal pages in by accident or by redirect."""
+    not be able to pull internal pages in by accident or by redirect.
+
+    Known, accepted gap: httpx resolves the host again to connect, so a
+    DNS-rebinding name (public when checked, private when fetched) could
+    still get through. Closing it means pinning the checked IP into the
+    transport, which isn't worth it for a cockpit that runs locally."""
     host = urlparse(url).hostname or ""
     if not host:
         raise SourceError(f"No host in {url}")
