@@ -57,6 +57,11 @@ class TestExtract:
         doc = extract.extract("x.pdf", buf.getvalue())
         assert doc is not None and doc.sections == []
 
+    def test_pdf_placeholder_titles(self):
+        for t in ("", "untitled", "Untitled Document", "Microsoft Word - plan.docx", "x.pdf"):
+            assert extract._placeholder_title(t), t
+        assert not extract._placeholder_title("On-call handbook")
+
     def test_unsupported_and_binary(self):
         assert extract.extract("a.png", b"\x89PNG") is None
         assert extract.extract("a.txt", b"ab\x00cd") is None
@@ -103,6 +108,21 @@ class TestIndexing:
         assert ingest.index_kb(kb.id)["removed"] == 1
         assert st.counts(kb.id)["documents"] == 2
         assert any("Indexed" in a["title"] for a in st.activity(kb.id))
+
+    def test_build_folder_kept_gitignore_followed(self, home, with_embeddings, docs):
+        """A notes folder's own build/ section is indexed; the folder's
+        .gitignore is followed, minus negations."""
+        (docs / "build").mkdir()
+        (docs / "build" / "release.md").write_text("# Release\n\nReleases go out on Tuesdays.")
+        (docs / "out").mkdir()
+        (docs / "out" / "gen.md").write_text("# Generated\n\nIgnore me.")
+        (docs / ".gitignore").write_text("out/\n!keep.md\n")
+        (docs / "keep.md").write_text("# Keep\n\nKept.")
+        st, kb = _kb_with_folder(docs)
+        ingest.index_kb(kb.id)
+        paths = {d.path for d in st.documents(kb.id)[0]}
+        assert "build/release.md" in paths and "keep.md" in paths
+        assert "out/gen.md" not in paths and "node_modules/junk.md" not in paths
 
     def test_touch_same_content(self, home, with_embeddings, docs):
         st, kb = _kb_with_folder(docs)
@@ -216,6 +236,27 @@ class TestSearch:
         assert "Rolling back" in r.hits[0].chunk.heading
         # Unknown or unattached ids find nothing.
         assert search(st, "roll back", ["nope"]).hits == []
+
+    def test_long_request_passes_on_similarity(self, home, with_embeddings, docs, monkeypatch):
+        """With a reranker, a chunk the cross-encoder scores near zero
+        still passes when its similarity clears the plain cut-off."""
+        from agent_knots.memory import models
+        from agent_knots.memory import settings as msettings
+
+        ms = msettings.load()
+        ms.reranker = msettings.Endpoint(api="tei", url="http://models.test:8091", model="r")
+        msettings.save(ms)
+        st, kb = _kb_with_folder(docs)
+        ingest.index_kb(kb.id)
+        monkeypatch.setattr(models, "rerank", lambda ep, q, texts, cap=0: [0.0] * len(texts))
+        r = search(st, "roll back a release", [kb.id], limit=3)
+        assert r.mode == "hybrid+rerank"
+        assert r.hits and r.hits[0].document.path == "runbooks/deploy.md"
+        # Nothing similar enough: nothing passes.
+        s = ksettings.load()
+        s.hints.cutoff = 0.99
+        ksettings.save(s)
+        assert search(st, "roll back a release", [kb.id], limit=3).hits == []
 
     def test_keyword_only_without_embeddings(self, home, docs):
         st, kb = _kb_with_folder(docs)

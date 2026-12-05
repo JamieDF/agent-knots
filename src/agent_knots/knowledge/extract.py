@@ -353,7 +353,22 @@ def _pdf(path: str, data: bytes) -> Extracted | None:
                 sections.append(Section(f"Page {i}", t))
     except Exception:
         return None
+    if _placeholder_title(title):
+        # Many PDF writers stamp "untitled" or the source file name into
+        # the metadata. The first short line of the text is a better name.
+        first = next((ln.strip() for s in sections for ln in s.text.splitlines() if ln.strip()), "")
+        title = first if 0 < len(first) <= 80 else ""
     return Extracted(title or _stem(path), sections)
+
+
+def _placeholder_title(title: str) -> bool:
+    t = title.strip().lower()
+    return (
+        not t
+        or t in ("untitled", "untitled document", "document", "title", "none")
+        or t.startswith("microsoft word - ")
+        or bool(re.search(r"\.(docx?|pdf|odt|pages|rtf|txt)$", t))
+    )
 
 
 # ── code ───────────────────────────────────────────────────────────────

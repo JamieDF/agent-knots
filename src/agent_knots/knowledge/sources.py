@@ -25,20 +25,19 @@ import httpx
 from agent_knots.knowledge.extract import SUPPORTED, html_links, kind_for
 from agent_knots.knowledge.store import Source
 
+# Never worth indexing. Build output folders (build, dist, target...) are
+# not listed: a notes folder can have a real "build" section, and in a
+# code checkout the folder's own .gitignore already leaves them out.
 DEFAULT_IGNORE = [
     ".git",
     "node_modules",
     ".venv",
     "venv",
     "__pycache__",
-    "dist",
-    "build",
     ".next",
-    "target",
     ".cache",
     ".idea",
     ".vscode",
-    "coverage",
     "*.lock",
     "package-lock.json",
     "*.min.js",
@@ -95,12 +94,16 @@ def ignore_patterns(src: Source, root: Path | None = None) -> list[str]:
         extra = extra.splitlines()
     pats += [str(p) for p in extra]
     if root is not None:
-        kbignore = root / ".kbignore"
-        if kbignore.is_file():
-            try:
-                pats += kbignore.read_text(errors="replace").splitlines()
-            except OSError:
-                pass
+        for name in (".gitignore", ".kbignore"):
+            f = root / name
+            if f.is_file():
+                try:
+                    lines = f.read_text(errors="replace").splitlines()
+                except OSError:
+                    continue
+                # Negations ("!keep.md") aren't supported: skip them rather
+                # than read them as "ignore a file called !keep.md".
+                pats += [ln for ln in lines if not ln.strip().startswith("!")]
     return pats
 
 

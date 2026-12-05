@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { fetchKnowledgeBases, fetchModelHealth, fetchReviewTasks, type AgentInfo, type ModelHealth } from '../lib/api'
+import { KB_REVIEWED, fetchKnowledgeBases, fetchModelHealth, fetchReviewTasks, type AgentInfo, type ModelHealth } from '../lib/api'
 import { useClickOutside } from '../lib/useClickOutside'
 import { useWorkspaceScope } from '../lib/workspaceContext'
 import { useTheme } from '../theme/ThemeContext'
@@ -78,7 +78,8 @@ function useNavCounts(agents: AgentInfo[], workspace: string): Partial<Record<Na
     const poll = () => fetchKnowledgeBases().then(d => { if (live) setKnowledge(d.unapproved) }).catch(() => {})
     poll()
     const t = setInterval(poll, 60000)
-    return () => { live = false; clearInterval(t) }
+    window.addEventListener(KB_REVIEWED, poll)
+    return () => { live = false; clearInterval(t); window.removeEventListener(KB_REVIEWED, poll) }
   }, [])
   const inScope = (project: string | null) => !workspace || project === workspace
   return {

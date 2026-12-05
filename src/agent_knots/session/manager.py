@@ -473,7 +473,7 @@ class SessionManager:
         if not resume_id:
             from agent_knots.memory.hints import prepare_start
 
-            hint_query = task_context or task_description or system_prompt
+            hint_query = _hint_query(task_id) or task_description or system_prompt
             await asyncio.to_thread(prepare_start, session_id, hint_query, project_id)
             await asyncio.to_thread(kb_hints.prepare_start, session_id, hint_query, project_id,
                                     kb_role)
@@ -2111,6 +2111,22 @@ def _parse_tool_input(raw: str) -> dict:
         return _json.loads(raw) if raw and raw != '{}' else {}
     except (_json.JSONDecodeError, TypeError):
         return {}
+
+
+def _hint_query(task_id: str | None) -> str:
+    """What a task is about, for picking start hints: its title,
+    description and criteria. Not the full task prompt: its status lines,
+    review-gate notes and progress log drown the subject, and the
+    reranker then scores every memory and doc near zero."""
+    if not task_id:
+        return ""
+    from agent_knots.storage import task_store
+
+    task = task_store().get(task_id)
+    if task is None:
+        return ""
+    parts = [task.title, task.description, *task.acceptance_criteria]
+    return "\n".join(p.strip() for p in parts if p and p.strip())
 
 
 def _build_task_prompt(task: Any) -> str:

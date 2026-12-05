@@ -59,7 +59,12 @@ def read_text(ref: str, around: int = 1, *, include_held: bool = False) -> tuple
     chunk = store.get_chunk(rid)
     doc = store.get_document(chunk.document_id if chunk else rid)
     if doc is None:
-        return f"No knowledge base chunk {ref!r}.", []
+        return (
+            f"No knowledge base chunk {ref!r}. Ids look like kb:<kb>#<n> or kb:<kb>/d<n>, "
+            "exactly as search_kb or a hint shows them. A document re-indexed since then "
+            "gets new chunk ids: search again with search_kb.",
+            [],
+        )
     if doc.state != "active" and not include_held:
         return f"{ref} isn't available: it's waiting for approval or was rejected.", []
     if chunk is None:

@@ -178,14 +178,24 @@ def search(
             )
         )
     hits.sort(key=lambda h: h.relevance, reverse=True)
+    # With a reranker, a chunk passes on either score. The cross-encoder
+    # is sharp on short questions but scores a long, many-part request
+    # (a task, a chat message with two asks) near zero even for the doc
+    # it is about, while plain similarity still ranks that doc well.
+    either = cutoff is None and bool(rr)
     if cutoff is None:
         cutoff = settings.hints.rerank_cutoff if rr else settings.hints.cutoff
     result.cutoff = cutoff
 
+    def passes(h: KbHit) -> bool:
+        if h.relevance >= cutoff:
+            return True
+        return either and h.similarity is not None and h.similarity >= settings.hints.cutoff
+
     # 6. at most PER_DOC chunks a document, no near-copies
     per_doc: dict[str, int] = {}
     for h in hits:
-        if h.relevance < cutoff:
+        if not passes(h):
             result.below_cutoff.append(h)
             continue
         if len(result.hits) >= limit:

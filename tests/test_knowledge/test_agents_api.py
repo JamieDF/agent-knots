@@ -281,3 +281,22 @@ class TestAPI:
         assert out["hints"]["cutoff"] == 0.65
         t = (await client.post("/api/knowledge/settings/test-summary", json={})).json()
         assert t["ok"]
+
+
+class TestHintQuery:
+    def test_task_subject_not_whole_prompt(self, home):
+        from agent_knots.session.manager import _hint_query
+        from agent_knots.storage import task_store
+        from agent_knots.task.models import Task
+
+        task_store().create(
+            Task(
+                id="T-hq-1",
+                title="Add VAT calculation",
+                description="VAT on each line.",
+                acceptance_criteria=["Tests pass"],
+            )
+        )
+        q = _hint_query("T-hq-1")
+        assert q == "Add VAT calculation\nVAT on each line.\nTests pass"
+        assert _hint_query(None) == "" and _hint_query("T-missing") == ""

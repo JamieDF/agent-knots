@@ -1101,8 +1101,12 @@ export async function addKbNote(id: string, note: { title: string; text: string;
 export async function editKbNote(docId: string, change: { title?: string; text?: string }): Promise<KbDocument> {
   return apiFetch(kbUrl(docId.split('/')[0], `/documents/${encodeURIComponent(kbLocal(docId))}`), jsonInit('PUT', change))
 }
+/** Fired after a note is approved or rejected, so the nav count updates now. */
+export const KB_REVIEWED = 'agent-knots:kb-reviewed'
 export async function reviewKbNote(docId: string, action: 'approve' | 'reject', reason = ''): Promise<KbDocument> {
-  return apiFetch(kbUrl(docId.split('/')[0], `/documents/${encodeURIComponent(kbLocal(docId))}/${action}`), jsonInit('POST', { reason }))
+  const doc: KbDocument = await apiFetch(kbUrl(docId.split('/')[0], `/documents/${encodeURIComponent(kbLocal(docId))}/${action}`), jsonInit('POST', { reason }))
+  window.dispatchEvent(new Event(KB_REVIEWED))
+  return doc
 }
 export async function fetchKbUnapproved(): Promise<{ documents: KbDocument[]; total: number }> {
   return apiFetch('/api/knowledge/unapproved')

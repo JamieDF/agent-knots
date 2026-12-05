@@ -7,7 +7,7 @@ import { deleteKbDocument, fetchKbChunk, fetchKbDocument, type KbChunk, type KbD
 import { timeAgo } from '../../lib/format'
 import { authorText, hint, mono, rowStyle } from './shared'
 
-type Doc = KbDocument & { where: string; chunks: KbChunk[]; notes: KbDocument[]; text: string }
+type Doc = Omit<KbDocument, 'chunks'> & { where: string; chunks: KbChunk[]; notes: KbDocument[]; text: string }
 const kbOf = (id: string) => id.split(/[/#]/)[0]
 const chunkLink = (c: KbChunk) => `/knowledge/${encodeURIComponent(c.kb_id)}/chunk/${c.id.split('#')[1]}`
 const docLink = (id: string) => `/knowledge/${encodeURIComponent(kbOf(id))}/doc/${encodeURIComponent(id.split('/').slice(1).join('/'))}`
@@ -49,7 +49,7 @@ export function DocView({ id }: { id: string }) {
         <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--mut)', marginBottom: 4 }}>Summary (shown in tool previews)</div>
         <div style={{ fontSize: 14, color: 'var(--ink)' }}>{doc.summary || <span style={hint}>Not summarised yet.</span>}</div>
         <div style={{ ...hint, display: 'flex', flexWrap: 'wrap', gap: '2px 12px', marginTop: 10 }}>
-          <span>{doc.chunks} chunks</span>
+          <span>{doc.chunks.length} chunks</span>
           <span>indexed {timeAgo(doc.indexed_at)}</span>
           <span>hinted {doc.hinted} · opened {doc.opened}</span>
           {doc.source_kind === 'agent' && <span>note by {authorText(doc.author)}</span>}

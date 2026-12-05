@@ -91,6 +91,16 @@ class TestToolAllowlist:
         assert isinstance(handler.before_tool_call(_tool_event("read_task")), Proceed)
         assert isinstance(handler.before_tool_call(_tool_event("log_progress")), Proceed)
 
+    def test_memory_and_knowledge_tools_always_allowed(self):
+        """A reviewer or lead gets memory and doc hints: it must be able
+        to open them. None of these tools touch the working tree."""
+        handler = ModeInterventionHandler(
+            get_mode=lambda: "agent", get_allowed_tools=lambda: {"read_file"},
+        )
+        for name in ("search_memory", "recall_memory", "list_kb", "search_kb", "read_kb"):
+            assert isinstance(handler.before_tool_call(_tool_event(name)), Proceed), name
+        assert isinstance(handler.before_tool_call(_tool_event("editor_tool")), Deny)
+
     def test_allowlist_wins_over_agent_mode(self):
         handler = ModeInterventionHandler(
             get_mode=lambda: "agent", get_allowed_tools=lambda: set(),
