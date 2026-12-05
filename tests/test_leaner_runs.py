@@ -51,21 +51,23 @@ def test_context_tokens_precedence(monkeypatch):
 
 
 def test_reported_context_reads_llama_cpp_models(monkeypatch):
-    body = {"data": [{"id": "other"}, {"id": "Qwen-Flash.gguf", "context_length": 163840}]}
+    body = {"data": [{"id": "other"}, {"id": "Qwen-Flash.gguf", "context_length": 163840},
+                     {"id": "vllm-model", "max_model_len": 32768}]}
+    seen = []
 
     class R:
-        def __enter__(self):
-            return self
+        def json(self):
+            return body
 
-        def __exit__(self, *a):
-            return False
+    def get(url, headers, timeout):
+        seen.append((url, headers))
+        return R()
 
-        def read(self, n):
-            return json.dumps(body).encode()
-
-    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout: R())
+    monkeypatch.setattr(runs.httpx, "get", get)
     runs._reported.clear()
-    assert runs.reported_context("http://box/v1", "k", "Qwen-Flash.gguf") == 163840
+    assert runs.reported_context("http://box/v1/", "k", "Qwen-Flash.gguf") == 163840
+    assert seen[0] == ("http://box/v1/models", {"Authorization": "Bearer k"})
+    assert runs.reported_context("http://box/v1", "k", "vllm-model") == 32768
     assert runs.reported_context("http://box/v1", "k", "missing") == 0
     assert runs.reported_context(None, "k", "Qwen-Flash.gguf") == 0
 
@@ -235,8 +237,9 @@ class ScriptedModel(Model):
     input tokens as the conversation's size, like a real server, and
     answers summary requests with a fixed summary."""
 
-    def __init__(self, calls: int, context: int):
+    def __init__(self, calls: int, context: int, base: int = 200):
         self.calls = calls
+        self.base = base
         self.config = {"model_id": "scripted", "context_window_limit": context}
         self.summaries = 0
         self.seen: list[list[dict]] = []
@@ -252,7 +255,7 @@ class ScriptedModel(Model):
         yield  # pragma: no cover
 
     async def stream(self, messages, tool_specs=None, system_prompt=None, **kw):
-        size = sum(len(json.dumps(m)) for m in messages) // 4 + 200
+        size = sum(len(json.dumps(m)) for m in messages) // 4 + self.base
         if system_prompt == SUMMARY_PROMPT:
             self.summaries += 1
             text = "## Task\nRead the files.\n## Done so far\n- read files 1..n\n## Open\n- finish"
@@ -306,8 +309,8 @@ class _Session:
         self.events.append(e)
 
 
-def _run(calls: int, context: int, at_percent: int | None, keep: int = 6):
-    model = ScriptedModel(calls, context)
+def _run(calls: int, context: int, at_percent: int | None, keep: int = 6, base: int = 200):
+    model = ScriptedModel(calls, context, base)
     session = _Session()
     cm = LateCompaction(session, at_percent=at_percent, keep_recent=keep)
     agent = Agent(model=model, tools=[big_tool], conversation_manager=cm, callback_handler=None)
@@ -336,9 +339,20 @@ def test_late_compaction_keeps_the_brief_and_recent_turns():
         uses = {b["toolUse"]["toolUseId"] for m in msgs for b in m["content"] if "toolUse" in b}
         results = {b["toolResult"]["toolUseId"] for m in msgs for b in m["content"] if "toolResult" in b}
         assert results <= uses
-    compacted = [e for e in session.events if e.type == EventType.COMPACTED]
+    compacted = [e for e in session.events if e.type == EventType.COMPACTED and "summary" in (e.data or {})]
     assert len(compacted) == cm.compactions
     assert compacted[0].data["summary"].startswith("## Task")
+
+
+def test_no_compaction_on_every_call_when_the_context_is_tight():
+    # The fixed prompt takes 6K of a 10K context: compacting can't free
+    # much, and must not run before every call.
+    agent, model, session, cm, result = _run(calls=20, context=10_000, at_percent=80, base=6000)
+    assert "All done." in str(result)
+    assert 1 <= cm.compactions <= 7  # 17 without the guard
+    assert all(sum(len(json.dumps(m)) for m in msgs) // 4 + 6000 < 10_000 for msgs in model.seen)
+    notices = [e for e in session.events if e.type == EventType.COMPACTED and (e.data or {}).get("kind") == "notice"]
+    assert len(notices) == 1 and "Settings → Models" in notices[0].message
 
 
 def test_compaction_off_still_recovers_from_overflow():
@@ -398,3 +412,19 @@ def test_role_label():
     assert metrics.role_label(s) == "reviewer"
     s.role = "lead"
     assert metrics.role_label(s) == "lead"
+
+
+def test_worktree_agents_are_told_where_they_work(tmp_path):
+    from agent_knots.project.models import Project
+    from agent_knots.session.manager import _working_dir_note
+    from agent_knots.storage import project_store
+
+    repo, wt = tmp_path / "repo", tmp_path / "wt"
+    repo.mkdir()
+    wt.mkdir()
+    project_store().create(Project(id="w", name="w", repository=str(repo)))
+    note = _working_dir_note(str(wt), "w", "knots/x", advisory=False)
+    assert f"Your working directory is {wt} on branch knots/x" in note
+    assert f"{repo} is the user's own checkout" in note
+    assert _working_dir_note(str(repo), "w", "", advisory=False) == ""  # working in the repo itself
+    assert _working_dir_note(str(wt), None, "", advisory=False) == ""

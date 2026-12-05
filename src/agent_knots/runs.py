@@ -23,12 +23,12 @@ the model on /v1/models, then ``default_context_tokens``.
 
 from __future__ import annotations
 
-import json
 import threading
 import time
-import urllib.request
 from dataclasses import asdict, dataclass, field
 from typing import Any
+
+import httpx
 
 from agent_knots.storage.blobs import KEY_RUNS, get_blob, set_blob
 
@@ -154,11 +154,10 @@ def reported_context(base_url: str | None, api_key: str, model_id: str, timeout:
             return hit[0]
     tokens = 0
     try:
-        req = urllib.request.Request(key[0] + "/models")
-        if api_key:
-            req.add_header("Authorization", f"Bearer {api_key}")
-        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 (user's own endpoint)
-            data = json.loads(r.read(1 << 20))
+        # httpx, as the model health check uses: some servers' front ends
+        # refuse urllib's default user agent (a 403 from Cloudflare).
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        data = httpx.get(key[0] + "/models", headers=headers, timeout=timeout).json()
         rows = data.get("data") if isinstance(data, dict) else None
         for row in rows or []:
             if not isinstance(row, dict) or bare_model(str(row.get("id", ""))) != key[1]:

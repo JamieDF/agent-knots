@@ -141,6 +141,15 @@ def _shorten_tool_results(messages: list[Message]) -> list[Message]:
     return out
 
 
+def _chars(messages: list[Message]) -> int:
+    import json
+
+    try:
+        return len(json.dumps(messages, default=str))
+    except (TypeError, ValueError):
+        return 0
+
+
 def _message_text(m: Message) -> str:
     return "\n".join(
         b["text"] for b in m.get("content", []) if isinstance(b, dict) and isinstance(b.get("text"), str)
@@ -167,6 +176,61 @@ class LateCompaction(SummarizingConversationManager):
         self._session = session
         self._summary_model = summary_model
         self.compactions = 0
+        # After a compaction, no proactive one until the conversation is
+        # back above this many tokens (see _on_before_model_call_threshold).
+        self._floor = 0
+        self._warned_small = False
+
+    def _on_before_model_call_threshold(self, event: Any) -> None:
+        """Strands' threshold check, plus a guard against compacting on
+        every call. Without it, a context that the fixed prompt, the tool
+        definitions and the newest messages nearly fill on their own is
+        compacted again before each call, each time summarising only the
+        two or three messages that arrived since (seen on a real run).
+        So after compacting, wait until the conversation has grown by a
+        tenth of the context before compacting again."""
+        projected = event.projected_input_tokens
+        if self._compression_threshold is None or projected is None:
+            return
+        if projected < self._floor:
+            return
+        limit = event.agent.model.context_window_limit or 200_000
+        before = _chars(event.agent.messages)
+        super()._on_before_model_call_threshold(event)
+        after = _chars(event.agent.messages)
+        if after >= before:
+            if projected >= self._compression_threshold * limit:
+                # It tried and there was nothing to summarise yet (only the
+                # pinned brief and the kept messages): don't retry every call.
+                self._floor = projected + limit // 10
+            return
+        after_tokens = max(0, projected - (before - after) // 4)
+        self._floor = after_tokens + limit // 10
+        still_full = after_tokens >= (self._compression_threshold - 0.1) * limit
+        if still_full:
+            # Compacting can't get well under the threshold: from here on,
+            # only compact close to the limit.
+            self._floor = max(self._floor, int(limit * 0.92))
+        if still_full and not self._warned_small:
+            self._warned_small = True
+            self._notice(
+                f"Still {round(100 * after_tokens / limit)}% full after compacting: the prompt, "
+                f"tool definitions and newest messages take most of this model's "
+                f"{limit:,}-token context. A bigger context size (Settings → Models) or "
+                f"fewer kept messages (Settings → Runs) would help."
+            )
+
+    def _notice(self, text: str) -> None:
+        from agent_knots.events import Event, EventType
+
+        s = self._session
+        if s is None:
+            return
+        try:
+            s._broadcast(Event(type=EventType.COMPACTED, session_id=s.id, message=text,
+                               data={"kind": "notice"}))
+        except Exception:
+            pass
 
     def _generate_summary_with_model(self, messages: list[Message], agent: Any) -> Message:
         from strands._async import run_async

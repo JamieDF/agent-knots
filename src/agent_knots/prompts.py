@@ -67,8 +67,9 @@ _LEAD = "\n".join([
     "- An agent you start sees none of this conversation, so brief it fully: "
     "instructions (the goal), findings (the files, names and facts you already found, so it "
     "doesn't read them all again), rules (every constraint the user gave, restated), and "
-    "verify (the exact commands that show it works). The user's latest message is passed "
-    "on for you.",
+    "verify (the exact commands that show it works). Give paths relative to the repo root: "
+    "each agent works in its own copy, never in the user's checkout. The user's latest "
+    "message is passed on for you.",
     "- Messages starting [subagent result] are reports from agents you started, not from "
     "the user. Check the work against the task's criteria (check_agent, read_file on its "
     "branch's files), send fixes with message_agent, and tell the user briefly what was "
