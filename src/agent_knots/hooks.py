@@ -86,9 +86,12 @@ def register_session_hooks(agent, session: Session) -> None:
         size = _result_chars(result)
         cut = "full_output_ref" in str(result.get("content", ""))[:200_000]
         limit = runs.load().tool_output_chars
-        # JSON quoting adds a little to a result the tool already cut,
-        # so only results clearly over the cap are cut here.
-        if limit and size > limit * 1.25 and name != "read_output":
+        # A result its tool already cut (the shell's, with full_output_ref)
+        # is never cut again: a second cut would save the already-cut text
+        # under a second ref, whose line numbers don't match the real
+        # output (PR 26 review). Otherwise JSON quoting adds a little, so
+        # only results clearly over the cap are cut here.
+        if limit and not cut and size > limit * 1.25 and name != "read_output":
             capped, ref = tool_output.cap_result(result, limit, session.id, name)
             if ref:
                 event.result = capped

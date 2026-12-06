@@ -428,3 +428,66 @@ def test_worktree_agents_are_told_where_they_work(tmp_path):
     assert f"{repo} is the user's own checkout" in note
     assert _working_dir_note(str(repo), "w", "", advisory=False) == ""  # working in the repo itself
     assert _working_dir_note(str(wt), None, "", advisory=False) == ""
+
+
+def _capture_hooks():
+    from agent_knots.hooks import register_session_hooks
+
+    hooks = {}
+
+    class A:
+        def add_hook(self, fn, ev):
+            hooks.setdefault(ev.__name__, []).append(fn)
+
+    class S(_Session):
+        tokens_used = 0
+        cost_usd = 0.0
+
+    register_session_hooks(A(), S())
+    return hooks
+
+
+class _Ev:
+    def __init__(self, name, result):
+        self.tool_use = {"name": name, "toolUseId": "u1"}
+        self.selected_tool = None
+        self.result = result
+
+
+def test_hook_does_not_cut_a_result_the_shell_already_cut(tmp_path):
+    runs.save(runs.from_dict({"tool_output_chars": 2000}))
+    shell = make_sandboxed_shell(str(tmp_path), session_id="cs")
+    out = shell(command="yes x | head -n 5000")  # short lines: quoting adds most
+    result = {"toolUseId": "u1", "status": "success", "content": [{"text": json.dumps(out)}]}
+    assert len(result["content"][0]["text"]) > 2500  # over 1.25x the cap after JSON quoting
+    ev = _Ev("shell_tool", result)
+    for fn in _capture_hooks()["AfterToolCallEvent"]:
+        fn(ev)
+    assert ev.result is result  # untouched: only the shell's own ref exists
+    assert len(list((tool_output._session_dir("cs")).iterdir())) == 1
+
+
+def test_hook_cuts_other_long_results():
+    runs.save(runs.from_dict({"tool_output_chars": 2000}))
+    result = {"toolUseId": "u1", "status": "success", "content": [{"text": _lines(500)}]}
+    ev = _Ev("read_file", result)
+    for fn in _capture_hooks()["AfterToolCallEvent"]:
+        fn(ev)
+    assert ev.result is not result and "read_output(ref=" in ev.result["content"][0]["text"]
+
+
+def test_calculator_and_think_definitions_are_short():
+    import strands_tools.calculator as original
+
+    from agent_knots.tools.defaults import calculator, think
+
+    assert len(json.dumps(calculator.tool_spec)) < len(json.dumps(original.calculator.tool_spec)) / 2
+    assert len(json.dumps(think.tool_spec)) < 2000
+    assert calculator.tool_spec["inputSchema"] == {  # same parameters, shorter words
+        **original.calculator.tool_spec["inputSchema"],
+        "json": {**original.calculator.tool_spec["inputSchema"]["json"],
+                 "properties": calculator.tool_spec["inputSchema"]["json"]["properties"]},
+    }
+    assert set(calculator.tool_spec["inputSchema"]["json"]["properties"]) == set(
+        original.calculator.tool_spec["inputSchema"]["json"]["properties"])
+    assert calculator(expression="6*7")["content"][0]["text"] == "Result: 42"

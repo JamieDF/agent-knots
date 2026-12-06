@@ -62,7 +62,7 @@ export function RunsCard() {
           <NumField label="Recent messages kept" value={s.keep_recent_messages} width={80} onSave={v => save({ keep_recent_messages: v })} />
           <span style={settingHint}>messages</span>
         </Setting>
-        <Setting name="Summary written by" help="A smaller model can write summaries, but its context must hold what it summarises.">
+        <Setting name="Summary written by" help="A smaller model can write summaries, but its context must hold what it summarises, and a weak one may drop task detail the agent needs. Pick one that follows instructions well.">
           <select aria-label="Summary model" style={{ ...inputStyle, width: 'auto', minHeight: 40, maxWidth: '100%' }} value={s.compaction_provider} onChange={e => save({ compaction_provider: e.target.value })}>
             <option value="">The session's own model</option>
             {providers.map(p => <option key={p.name} value={p.name}>{p.name}{p.model ? ` · ${p.model}` : ''}</option>)}
