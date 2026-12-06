@@ -496,9 +496,11 @@ class SessionManager:
             role=kb_role,
         )
         if role == "lead":
-            from agent_knots.session.lead import make_lead_tools
+            from agent_knots.session.lead import child_worktree, make_lead_tools
 
-            all_tools.extend(make_lead_tools(resolved_working_dir))
+            all_tools.extend(make_lead_tools(
+                resolved_working_dir, lambda agent: child_worktree(self, session_id, agent),
+            ))
             from agent_knots.session.features import make_propose_plan_tool
 
             all_tools.append(make_propose_plan_tool(self, session_id))

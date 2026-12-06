@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_knots.project.models import Project
-from agent_knots.storage.db import get_connection
+from agent_knots.storage.db import get_connection, serialised
 
 
 def project_to_dict(project: Project) -> dict[str, Any]:
@@ -62,6 +62,7 @@ def project_from_dict(data: dict[str, Any]) -> Project:
     )
 
 
+@serialised
 class ProjectStore:
     """SQLite-backed CRUD store for projects."""
 

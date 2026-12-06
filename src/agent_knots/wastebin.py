@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import threading
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -40,6 +39,7 @@ from agent_knots.gitutil import (
     remove_worktree_force,
 )
 from agent_knots.storage.db import get_connection
+from agent_knots.storage.db import lock as db_lock
 
 
 @dataclass
@@ -94,7 +94,7 @@ def _entry_from_dict(d: dict[str, Any]) -> WastebinEntry:
 class WastebinStore:
     """SQLite-backed metadata store; history stays in per-session JSON files."""
 
-    _write_lock = threading.RLock()
+    _write_lock = db_lock  # the shared connection's lock
 
     def __init__(self, db_path: Path, history_dir: Path | None = None) -> None:
         self._db_path = Path(db_path)

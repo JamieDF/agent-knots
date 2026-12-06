@@ -12,15 +12,15 @@ failure to write never breaks a run.
 
 from __future__ import annotations
 
-import threading
 import time
 from dataclasses import dataclass
 from typing import Any
 
 from agent_knots.config import db_path
 from agent_knots.storage.db import get_connection
+from agent_knots.storage.db import lock as db_lock
 
-_write_lock = threading.RLock()
+_write_lock = db_lock  # the shared connection's lock
 
 # How long rows are kept. Pruned on write, at most once an hour.
 KEEP_DAYS = 90

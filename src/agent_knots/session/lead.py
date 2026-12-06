@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -72,29 +73,84 @@ def _confined(root: str | None, path: str) -> Path | None:
     return target
 
 
-def make_lead_tools(working_dir: str | None) -> list[Any]:
-    """Read-only tools confined to the lead's folder, plus list_workspaces."""
-    return [*make_repo_read_tools(working_dir), list_workspaces]
+def make_lead_tools(
+    working_dir: str | None,
+    worktree_of: Callable[[str], str | dict] | None = None,
+) -> list[Any]:
+    """Read-only tools confined to the lead's folder, plus list_workspaces.
+    With worktree_of (agent id or name -> its folder, or {"error": ...}),
+    the tools also take an `agent` argument that reads that agent's own
+    working copy instead, uncommitted changes included."""
+    return [*make_repo_read_tools(working_dir, worktree_of), list_workspaces]
 
 
-def make_repo_read_tools(working_dir: str | None) -> list[Any]:
+def child_worktree(session_manager: Any, lead_id: str, agent: str) -> str | dict:
+    """The working copy of one of the lead's agents, found by id or name:
+    a running one, else one that has ended but whose folder is still there."""
+    agent = agent.strip()
+    wd = ""
+    for s in session_manager.active:
+        if s.parent_id == lead_id and agent in (s.id, s.name):
+            wd = s.working_dir or ""
+            break
+    else:
+        try:
+            import json
+
+            from agent_knots.config import db_path
+            from agent_knots.storage.db import get_connection
+
+            rows = get_connection(db_path()).execute(
+                "SELECT id, data FROM sessions WHERE parent_id = ?", (lead_id,),
+            ).fetchall()
+        except Exception:
+            rows = []
+        for sid, raw in rows:
+            try:
+                meta = json.loads(raw)
+            except ValueError:
+                continue
+            if agent in (sid, meta.get("name")):
+                wd = meta.get("working_dir") or ""
+                break
+        else:
+            return {"error": f"no agent {agent!r} of yours"}
+    if not wd or not Path(wd).is_dir():
+        return {"error": f"agent {agent!r} has no working copy (it may have been cleaned up)"}
+    return wd
+
+
+def _untracked(git: Callable[..., Any], path: str, stat_only: bool) -> str:
+    """New files nobody has added yet, which git diff leaves out: without
+    them a worker's new files stay invisible until it commits."""
+    out = git("ls-files", "--others", "--exclude-standard", "-z", "--", *([path] if path else []))
+    names = [n for n in out.stdout.split("\0") if n]
+    if stat_only:
+        return "".join(f" {n} (new, not added yet)\n" for n in names)
+    return "".join(git("diff", "--no-index", "--patch", "--", "/dev/null", n).stdout for n in names)
+
+
+def make_repo_read_tools(
+    working_dir: str | None,
+    worktree_of: Callable[[str], str | dict] | None = None,
+) -> list[Any]:
     """read_file, list_dir, git_log and git_diff, confined to working_dir.
     For the lead, and for advisory sessions such as a reviewer, which share
-    a writer's working tree and must not change it."""
+    a writer's working tree and must not change it. With worktree_of (the
+    lead's), each also takes `agent`: see make_lead_tools."""
 
-    @_tool_dec(description="Read a file in the workspace (read-only). Returns numbered lines.")
-    def read_file(path: str, start_line: int = 1, max_lines: int = 200) -> dict:
-        """Read part of a file.
+    def root(agent: str) -> str | dict | None:
+        if not agent:
+            return working_dir
+        if worktree_of is None:
+            return {"error": "agent isn't available here"}
+        return worktree_of(agent)
 
-        Args:
-            path: Path relative to the workspace root.
-            start_line: First line to return (1-based).
-            max_lines: How many lines (at most 400).
-
-        Returns:
-            The lines, with line numbers, and the file's total line count.
-        """
-        target = _confined(working_dir, path)
+    def do_read_file(agent: str, path: str, start_line: int, max_lines: int) -> dict:
+        wd = root(agent)
+        if isinstance(wd, dict):
+            return wd
+        target = _confined(wd, path)
         if target is None:
             return {"error": "path is outside the workspace"}
         if not target.is_file():
@@ -113,17 +169,11 @@ def make_repo_read_tools(working_dir: str | None) -> list[Any]:
             "content": "\n".join(f"{start + i:>5}  {line}" for i, line in enumerate(chunk)),
         }
 
-    @_tool_dec(description="List a directory in the workspace (read-only).")
-    def list_dir(path: str = ".") -> dict:
-        """List a directory.
-
-        Args:
-            path: Directory relative to the workspace root.
-
-        Returns:
-            Entries, directories marked with a trailing slash.
-        """
-        target = _confined(working_dir, path)
+    def do_list_dir(agent: str, path: str) -> dict:
+        wd = root(agent)
+        if isinstance(wd, dict):
+            return wd
+        target = _confined(wd, path)
         if target is None:
             return {"error": "path is outside the workspace"}
         if not target.is_dir():
@@ -135,18 +185,11 @@ def make_repo_read_tools(working_dir: str | None) -> list[Any]:
         return {"path": path, "entries": entries[:_MAX_ENTRIES],
                 "truncated": len(entries) > _MAX_ENTRIES}
 
-    @_tool_dec(description="Recent commits in the workspace's git repo (read-only).")
-    def git_log(count: int = 15, branch: str = "") -> dict:
-        """Show recent commits.
-
-        Args:
-            count: How many commits (at most 50).
-            branch: A branch to show instead of the current one, e.g. an agent's branch.
-
-        Returns:
-            One line per commit.
-        """
-        if not working_dir:
+    def do_git_log(agent: str, count: int, branch: str) -> dict:
+        wd = root(agent)
+        if isinstance(wd, dict):
+            return wd
+        if not wd:
             return {"error": "no workspace folder"}
         if branch.startswith("-"):
             # A model-supplied "--output=/some/file" would otherwise be read
@@ -156,33 +199,22 @@ def make_repo_read_tools(working_dir: str | None) -> list[Any]:
         if branch:
             args += ["--end-of-options", branch]
         try:
-            out = subprocess.run(args, cwd=working_dir, capture_output=True, text=True, timeout=10)
+            out = subprocess.run(args, cwd=wd, capture_output=True, text=True, timeout=10)
         except (OSError, subprocess.SubprocessError) as exc:
             return {"error": str(exc)}
         if out.returncode != 0:
             return {"error": out.stderr.strip() or "not a git repository"}
         return {"commits": out.stdout.splitlines()}
 
-    @_tool_dec(description=(
-        "The changes on this branch (read-only): what it changed since it left the base "
-        "branch, uncommitted edits included. Use it to review work."
-    ))
-    def git_diff(base: str = "", path: str = "", stat_only: bool = False) -> dict:
-        """Show the branch's changes.
-
-        Args:
-            base: Branch to compare with. Default: main, or master if there's no main.
-            path: Only changes under this path.
-            stat_only: Just the list of changed files and line counts.
-
-        Returns:
-            The diff (cut off past about 60,000 characters), and the base used.
-        """
-        if not working_dir:
+    def do_git_diff(agent: str, base: str, path: str, stat_only: bool) -> dict:
+        wd = root(agent)
+        if isinstance(wd, dict):
+            return wd
+        if not wd:
             return {"error": "no workspace folder"}
 
         def git(*args: str) -> subprocess.CompletedProcess:
-            return subprocess.run(["git", *args], cwd=working_dir, capture_output=True,
+            return subprocess.run(["git", *args], cwd=wd, capture_output=True,
                                   text=True, timeout=20)
 
         if base.startswith("-"):
@@ -198,19 +230,156 @@ def make_repo_read_tools(working_dir: str | None) -> list[Any]:
                 return {"error": mb.stderr.strip() or f"unknown base {base!r}"}
             args = ["diff", "--stat" if stat_only else "--patch", mb.stdout.strip()]
             if path:
-                if _confined(working_dir, path) is None:
+                if _confined(wd, path) is None:
                     return {"error": "path is outside the workspace"}
                 args += ["--", path]
             out = git(*args)
+            text = out.stdout
+            if out.returncode == 0:
+                text += _untracked(git, path, stat_only)
         except (OSError, subprocess.SubprocessError) as exc:
             return {"error": str(exc)}
         if out.returncode != 0:
             return {"error": out.stderr.strip() or "git diff failed"}
-        text = out.stdout
         cut = len(text) > _MAX_DIFF
         return {"base": base, "diff": text[:_MAX_DIFF] or "(no changes)", "truncated": cut}
 
-    return [read_file, list_dir, git_log, git_diff]
+    read_desc = "Read a file in the workspace (read-only). Returns numbered lines."
+    list_desc = "List a directory in the workspace (read-only)."
+    log_desc = "Recent commits in the workspace's git repo (read-only)."
+    diff_desc = (
+        "The changes on this branch (read-only): what it changed since it left the base "
+        "branch, uncommitted edits included. Use it to review work."
+    )
+
+    def plain() -> list[Any]:
+        @_tool_dec(description=read_desc)
+        def read_file(path: str, start_line: int = 1, max_lines: int = 200) -> dict:
+            """Read part of a file.
+
+            Args:
+                path: Path relative to the workspace root.
+                start_line: First line to return (1-based).
+                max_lines: How many lines (at most 400).
+
+            Returns:
+                The lines, with line numbers, and the file's total line count.
+            """
+            return do_read_file("", path, start_line, max_lines)
+
+        @_tool_dec(description=list_desc)
+        def list_dir(path: str = ".") -> dict:
+            """List a directory.
+
+            Args:
+                path: Directory relative to the workspace root.
+
+            Returns:
+                Entries, directories marked with a trailing slash.
+            """
+            return do_list_dir("", path)
+
+        @_tool_dec(description=log_desc)
+        def git_log(count: int = 15, branch: str = "") -> dict:
+            """Show recent commits.
+
+            Args:
+                count: How many commits (at most 50).
+                branch: A branch to show instead of the current one, e.g. an agent's branch.
+
+            Returns:
+                One line per commit.
+            """
+            return do_git_log("", count, branch)
+
+        @_tool_dec(description=diff_desc)
+        def git_diff(base: str = "", path: str = "", stat_only: bool = False) -> dict:
+            """Show the branch's changes.
+
+            Args:
+                base: Branch to compare with. Default: main, or master if there's no main.
+                path: Only changes under this path.
+                stat_only: Just the list of changed files and line counts.
+
+            Returns:
+                The diff (cut off past about 60,000 characters), and the base used.
+            """
+            return do_git_diff("", base, path, stat_only)
+
+        return [read_file, list_dir, git_log, git_diff]
+
+    def with_agent() -> list[Any]:
+        @_tool_dec(description=read_desc + " Pass agent to read one of your agents' working copy.")
+        def read_file(
+            path: str, start_line: int = 1, max_lines: int = 200, agent: str = "",
+        ) -> dict:
+            """Read part of a file.
+
+            Args:
+                path: Path relative to the workspace root.
+                start_line: First line to return (1-based).
+                max_lines: How many lines (at most 400).
+                agent: One of your agents (id or name): look at its own working copy, its
+                    uncommitted edits included, instead of the workspace folder.
+
+            Returns:
+                The lines, with line numbers, and the file's total line count.
+            """
+            return do_read_file(agent, path, start_line, max_lines)
+
+        @_tool_dec(description=list_desc + " Pass agent to list one of your agents' working copy.")
+        def list_dir(path: str = ".", agent: str = "") -> dict:
+            """List a directory.
+
+            Args:
+                path: Directory relative to the workspace root.
+                agent: One of your agents (id or name): look at its own working copy, its
+                    uncommitted edits included, instead of the workspace folder.
+
+            Returns:
+                Entries, directories marked with a trailing slash.
+            """
+            return do_list_dir(agent, path)
+
+        @_tool_dec(description=log_desc)
+        def git_log(count: int = 15, branch: str = "", agent: str = "") -> dict:
+            """Show recent commits.
+
+            Args:
+                count: How many commits (at most 50).
+                branch: A branch to show instead of the current one, e.g. an agent's branch.
+                agent: One of your agents (id or name): look at its own working copy, its
+                    uncommitted edits included, instead of the workspace folder.
+
+            Returns:
+                One line per commit.
+            """
+            return do_git_log(agent, count, branch)
+
+        @_tool_dec(description=diff_desc + (
+            " The workspace folder only has committed work: pass agent to see what one of "
+            "your agents has changed but not committed yet."
+        ))
+        def git_diff(
+            base: str = "", path: str = "", stat_only: bool = False, agent: str = "",
+        ) -> dict:
+            """Show the branch's changes.
+
+            Args:
+                base: Branch to compare with. Default: main, or master if there's no main.
+                path: Only changes under this path.
+                stat_only: Just the list of changed files and line counts.
+                agent: One of your agents (id or name): look at its own working copy, its
+                    uncommitted edits included, instead of the workspace folder.
+
+            Returns:
+                The diff (cut off past about 60,000 characters), and the base used.
+            """
+            return do_git_diff(agent, base, path, stat_only)
+
+        return [read_file, list_dir, git_log, git_diff]
+
+    return plain() if worktree_of is None else with_agent()
 
 
 @_tool_dec(description="List the user's workspaces.")

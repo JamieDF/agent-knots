@@ -249,6 +249,66 @@ class TestLeadTools:
         assert {w["id"] for w in out["workspaces"]} == {"ws-a", "ws-b"}
 
 
+class TestLeadSeesWorkerCopies:
+    """The workspace folder only holds committed work: the lead's read tools
+    take `agent` to look at one of its agents' own working copy."""
+
+    def _tools(self, wd, worktree_of):
+        from agent_knots.session.lead import make_lead_tools
+
+        return {t.tool_name: _fn(t) for t in make_lead_tools(str(wd), worktree_of)}
+
+    def test_agent_reads_that_agents_copy_uncommitted_edits_included(
+        self, home, workspaces, tmp_path,
+    ):
+        repo_a, _ = workspaces
+        worker = tmp_path / "worker-copy"
+        subprocess.run(["git", "worktree", "add", "-q", "-b", "agent/w", str(worker)],
+                       cwd=repo_a, check=True)
+        (worker / "README.md").write_text("line one\nworker edit\n")
+        (worker / "brand_new.py").write_text("y = 2\n")
+
+        def worktree_of(agent):
+            return str(worker) if agent == "w" else {"error": f"no agent {agent!r} of yours"}
+
+        tools = self._tools(repo_a, worktree_of)
+        assert "worker edit" not in tools["read_file"](path="README.md")["content"]
+        assert "worker edit" in tools["read_file"](path="README.md", agent="w")["content"]
+        assert "brand_new.py" in tools["list_dir"](agent="w")["entries"]
+        assert tools["git_diff"](base="main")["diff"] == "(no changes)"
+        diff = tools["git_diff"](base="main", agent="w")["diff"]
+        assert "+worker edit" in diff and "+y = 2" in diff
+        assert "brand_new.py" in tools["git_diff"](base="main", stat_only=True, agent="w")["diff"]
+        assert "brand_new.py" not in tools["git_diff"](
+            base="main", path="README.md", agent="w")["diff"]
+        assert "error" in tools["read_file"](path="../README.md", agent="w")
+        assert "error" in tools["read_file"](path="README.md", agent="someone-else")
+
+    def test_reviewer_tools_have_no_agent_argument(self, home, workspaces):
+        from agent_knots.session.lead import make_repo_read_tools
+
+        for t in make_repo_read_tools(str(workspaces[0])):
+            assert "agent" not in t.tool_spec["inputSchema"]["json"]["properties"]
+
+    @pytest.mark.asyncio
+    async def test_lead_finds_only_its_own_agents_copies(self, home, sessions_dir, workspaces):
+        from agent_knots.session.lead import child_worktree
+        from agent_knots.session.subagents import make_subagent_tools
+
+        mgr = SessionManager(sessions_dir)
+        lead, _ = await get_or_start_lead(mgr, "ws-a")
+        other, _ = await get_or_start_lead(mgr, "ws-b")
+        spawn = {t.tool_name: _fn(t) for t in make_subagent_tools(mgr, lead.id)}["spawn_agent"]
+        info = await asyncio.to_thread(spawn, title="Edit readme", instructions="i")
+        child = mgr.get(info["agent_id"])
+
+        assert child_worktree(mgr, lead.id, child.id) == child.working_dir
+        assert child_worktree(mgr, lead.id, child.name) == child.working_dir
+        assert "error" in child_worktree(mgr, other.id, child.id)
+        assert "error" in child_worktree(mgr, lead.id, "nobody")
+        await _stop_all(mgr)
+
+
 class TestGlobalLeadRouting:
     @pytest.mark.asyncio
     async def test_global_lead_sends_work_to_the_named_workspace(

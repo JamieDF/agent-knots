@@ -481,3 +481,59 @@ def test_an_update_racing_a_delete_does_not_resurrect_the_task(tmp_path, monkeyp
     with pytest.raises(ValueError):
         store.update(stale)
     assert store.get("T-1") is None
+
+
+class TestParallelWrites:
+    """Agents call task tools in parallel, on threads sharing one SQLite
+    connection. Two mark_criterion_met calls at once used to fail with
+    InterfaceError/TypeError, or one undid the other."""
+
+    def test_parallel_mark_criterion_met_keeps_every_criterion(self, store):
+        import threading
+
+        criteria = [f"criterion {i}" for i in range(8)]
+        errors: list[str] = []
+        for n in range(15):
+            task = store.create(Task(id=f"par-{n}", title="t", acceptance_criteria=criteria))
+            barrier = threading.Barrier(len(criteria))
+
+            def mark(c: str, task_id: str = task.id) -> None:
+                barrier.wait()
+                try:
+                    store.mark_criterion_met(task_id, c, by="agent:a")
+                except Exception as exc:  # noqa: BLE001
+                    errors.append(repr(exc))
+
+            threads = [threading.Thread(target=mark, args=(c,)) for c in criteria]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            assert sorted(store.get(task.id).criteria_met) == sorted(criteria)
+        assert errors == []
+
+    def test_parallel_reads_and_writes_across_stores(self, store):
+        import threading
+
+        from agent_knots.storage.blobs import get_blob, set_blob
+
+        task = store.create(Task(id="mixed", title="t"))
+        errors: list[str] = []
+
+        def work(i: int) -> None:
+            try:
+                for j in range(30):
+                    set_blob(f"k{i}", {"j": j})
+                    assert get_blob(f"k{i}") is not None
+                    store.log_progress(task.id, ProgressEntry(entry=f"{i}-{j}"))
+                    store.list()
+            except Exception as exc:  # noqa: BLE001
+                errors.append(repr(exc))
+
+        threads = [threading.Thread(target=work, args=(i,)) for i in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert errors == []
+        assert len(store.get(task.id).progress) == 6 * 30
