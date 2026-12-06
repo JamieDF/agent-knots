@@ -3661,3 +3661,37 @@ class TestDeletedWorkspaceWorktrees:
         assert sorted(resp.json()["orphans_removed"]) == sorted([str(wt), str(broken)])
         assert not wt.exists() and not broken.exists()
         assert kept.is_dir()
+
+
+class TestRunsAPI:
+    @pytest.mark.asyncio
+    async def test_settings_round_trip_and_model_merge(self, authed_client):
+        r = await authed_client.get("/api/runs/settings")
+        assert r.json()["tool_output_chars"] == 8000 and r.json()["command_timeout_s"] == 120
+        r = await authed_client.put("/api/runs/settings", json={"values": {
+            "command_timeout_s": 300, "models": {"openai/qwen": {"context_tokens": 65536}}}})
+        assert r.json()["command_timeout_s"] == 300
+        assert r.json()["models"]["qwen"]["context_tokens"] == 65536
+        r = await authed_client.put("/api/runs/settings", json={"values": {
+            "models": {"qwen": {"input_price": 0.2}}}})
+        assert r.json()["models"]["qwen"] == {"context_tokens": 65536, "input_price": 0.2,
+                                              "output_price": 0.0, "cached_price": 0.0}
+        r = await authed_client.put("/api/runs/settings", json={"values": {"models": {"qwen": None}}})
+        assert r.json()["models"] == {}
+
+    @pytest.mark.asyncio
+    async def test_models_lists_saved_models_with_their_source(self, authed_client):
+        await authed_client.put("/api/runs/settings", json={"values": {
+            "models": {"local-model": {"context_tokens": 16384}}}})
+        rows = {m["model"]: m for m in (await authed_client.get("/api/runs/models")).json()["models"]}
+        assert rows["local-model"]["effective_tokens"] == 16384
+        assert rows["local-model"]["source"] == "set"
+
+    @pytest.mark.asyncio
+    async def test_metrics(self, authed_client):
+        from agent_knots import metrics
+
+        metrics.record_model_call(metrics.ModelCall(session_id="s", role="lead", model="m",
+                                                    input_tokens=10, output_tokens=5, ms=7))
+        data = (await authed_client.get("/api/metrics?days=1&group=role")).json()
+        assert data["groups"][0]["key"] == "lead" and data["total"]["input_tokens"] == 10

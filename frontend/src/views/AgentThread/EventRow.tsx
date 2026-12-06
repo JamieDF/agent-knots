@@ -72,6 +72,10 @@ export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onTog
     )
   }
 
+  if (evt.type === 'compacted') {
+    return <CompactedRow evt={evt} />
+  }
+
   if (evt.type === 'checkpoint') {
     return (
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '10px 0', paddingTop: 10, borderTop: 'var(--bw) dashed var(--line2)' }}>
@@ -366,6 +370,27 @@ function DelegateSubThread({ sessionId }: { sessionId: string }) {
           {evt.type === 'message' || evt.type === 'thinking' ? evt.message : `[${evt.type}] ${evt.message || ''}`}
         </div>
       ))}
+    </div>
+  )
+}
+
+/** The conversation was compacted: older messages replaced by a summary.
+ * The summary the agent now works from opens on click. */
+function CompactedRow({ evt }: { evt: EventItem }) {
+  const [open, setOpen] = useState(false)
+  const summary = (evt.data?.summary as string | undefined) ?? ''
+  return (
+    <div style={{ margin: '10px 0', paddingTop: 10, borderTop: 'var(--bw) dashed var(--line2)' }}>
+      <button onClick={() => setOpen(o => !o)} aria-expanded={open} disabled={!summary}
+        style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--mut)', textAlign: 'left' }}>
+        {summary && <span style={{ fontSize: 10 }}>{open ? '▾' : '▸'}</span>}
+        <span>⇣ compacted · {evt.message}</span>
+      </button>
+      {open && summary && (
+        <div style={{ marginTop: 8, padding: '8px 12px', background: 'var(--card2)', borderRadius: 'var(--r-sm)', fontSize: 12.5 }}>
+          <Markdown>{summary}</Markdown>
+        </div>
+      )}
     </div>
   )
 }
