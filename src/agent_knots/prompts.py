@@ -64,6 +64,12 @@ _LEAD = "\n".join([
     "task, with its criteria (and its provider, when the user picked one). 'create_only': create_task for each approved task and start "
     "nothing. 'changes': revise using their note and propose again. Each agent works on "
     "its own branch, so agents can't disturb each other or the user's checkout.",
+    "- An agent you start sees none of this conversation, so brief it fully: "
+    "instructions (the goal), findings (the files, names and facts you already found, so it "
+    "doesn't read them all again), rules (every constraint the user gave, restated), and "
+    "verify (the exact commands that show it works). Give paths relative to the repo root: "
+    "each agent works in its own copy, never in the user's checkout. The user's latest "
+    "message is passed on for you.",
     "- Messages starting [subagent result] are reports from agents you started, not from "
     "the user. Check the work against the task's criteria (check_agent, read_file on its "
     "branch's files), send fixes with message_agent, and tell the user briefly what was "
@@ -119,8 +125,10 @@ BUILTINS: dict[str, Builtin] = {b.key: b for b in (
         "agent", "Agent mode",
         "For agents working on their own, such as the ones the lead starts.",
         "You are an autonomous coding agent. You have tools for reading/writing files, running "
-        "shell commands, editing code, and managing tasks. Work through tasks systematically. Log "
-        "progress after every meaningful action using the task tools provided.",
+        "shell commands, editing code, and managing tasks. Work through tasks systematically, and "
+        "keep going until every acceptance criterion is met and verified: run the tests or the "
+        "build before you call it done. Your tool calls are logged to the task automatically; "
+        "use log_progress for milestones and findings, not every step.",
     ),
     Builtin(
         "assistant", "Assistant mode",

@@ -5,10 +5,13 @@ import { AppearanceCard } from './AppearanceCard'
 import { IntegrationsCard } from './IntegrationsCard'
 import { KnowledgeCard } from './KnowledgeCard'
 import { MemoryCard } from './MemoryCard'
+import { MetricsCard } from './MetricsCard'
+import { ModelContextCard } from './ModelContextCard'
 import { PlaygroundCard } from './PlaygroundCard'
 import { PoliciesCard } from './PoliciesCard'
 import { PromptsCard } from './PromptsCard'
 import { ProvidersCard } from './ProvidersCard'
+import { RunsCard } from './RunsCard'
 import { ToolsCard } from './ToolsCard'
 import { UsageCard } from './UsageCard'
 import { VaultCard } from './VaultCard'
@@ -18,14 +21,15 @@ import { WorkspacesCard } from './WorkspacesCard'
 /** Settings, one page per topic. Nothing renders that doesn't work. */
 const PAGES: { id: string; label: string; sub: string; body: () => ReactNode }[] = [
   { id: 'appearance', label: 'Appearance', sub: 'Theme, colours, font, light or dark, text size.', body: () => <AppearanceCard /> },
-  { id: 'models', label: 'Models', sub: 'The model providers agents run on.', body: () => <ProvidersCard /> },
+  { id: 'models', label: 'Models', sub: 'The model providers agents run on, and each model\'s context size.', body: () => <><ProvidersCard /><ModelContextCard /></> },
+  { id: 'runs', label: 'Runs', sub: 'Tool output, command timeouts and compaction: how much a run sends its model.', body: () => <RunsCard /> },
   { id: 'prompts', label: 'Prompts', sub: 'What agents are told: your instructions, the built-in prompts, and a preview.', body: () => <PromptsCard /> },
   { id: 'memory', label: 'Memory', sub: 'Models, schedule, approval and hints. The memories themselves are on the Memory page.', body: () => <MemoryCard /> },
   { id: 'knowledge', label: 'Knowledge', sub: 'Hints, chunking, refresh and summaries. The knowledge bases themselves are on the Knowledge page.', body: () => <KnowledgeCard /> },
   { id: 'workspaces', label: 'Workspaces', sub: 'The folders and repos agents work in.', body: () => <><WorkspacesCard /><PlaygroundCard /></> },
   { id: 'tools', label: 'Tools', sub: 'What agents can use, the rules they follow, and how finished work lands.', body: () => <><ToolsCard /><PoliciesCard /><IntegrationsCard /></> },
   { id: 'vault', label: 'Vault', sub: 'Encrypted credentials agents can use without seeing.', body: () => <VaultCard /> },
-  { id: 'system', label: 'System', sub: 'Token use, and how long ended sessions are kept.', body: () => <><UsageCard /><WastebinCard /></> },
+  { id: 'system', label: 'System', sub: 'Run metrics, token use, and how long ended sessions are kept.', body: () => <><MetricsCard /><UsageCard /><WastebinCard /></> },
 ]
 
 /** Section anchors from the old single-page Settings, so bookmarks and

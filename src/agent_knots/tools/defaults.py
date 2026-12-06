@@ -26,6 +26,42 @@ from agent_knots.task.tools import (
     update_task_status,
 )
 
+# ── shorter definitions ──────────────────────────────────────────────────────
+
+
+def _shortened(tool, description: str):
+    """A copy of a strands_tools tool with a short description, and each
+    parameter's description cut to its first sentence.
+
+    Every tool definition is sent with every model call. calculator's and
+    think's docstrings came to about 13,000 characters (some 3,300 tokens)
+    between them, measured on the wire in the PR 26 review, for two tools
+    most turns never use. The schema itself is unchanged."""
+    import copy
+
+    spec = copy.deepcopy(tool.tool_spec)
+    spec["description"] = description
+    props = spec.get("inputSchema", {}).get("json", {}).get("properties", {})
+    for prop in props.values():
+        text = (prop.get("description") or "").strip()
+        if text:
+            first = text.split("\n")[0].split(". ")[0].rstrip(".")
+            prop["description"] = first[:120]
+    short = copy.copy(tool)
+    short._tool_spec = spec
+    return short
+
+
+calculator = _shortened(calculator, (
+    "Evaluate maths with SymPy: expressions, equations (mode='solve'), derivatives, "
+    "integrals, limits, series and matrices. For plain arithmetic in a shell session, "
+    "the shell works too."
+))
+think = _shortened(think, (
+    "Think a hard problem through in several cycles before acting. Each cycle is an "
+    "extra model call, so use it for real analysis, not routine steps."
+))
+
 # ── default set ──────────────────────────────────────────────────────────────
 
 DEFAULT_TOOLS = [

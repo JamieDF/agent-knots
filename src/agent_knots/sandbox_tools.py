@@ -22,6 +22,7 @@ import tempfile
 import uuid
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from strands.tools import tool as _tool_dec
 
@@ -268,14 +269,14 @@ def make_sandboxed_shell(
     """
 
     @_tool_dec(description=(
-        "Run a shell command with cwd defaulted to the workspace root. Not a "
-        "security sandbox — see module docs. Commands are killed if they "
-        "haven't finished within the timeout — pass background=true for "
-        "anything meant to keep running past this tool call (dev servers, "
-        "watchers, long builds); it starts detached, is never killed by the "
-        "timeout, and returns immediately with its pid and a log file path."
+        "Run a shell command in the workspace. Foreground commands are stopped after the "
+        "default timeout (Settings → Runs); for a command you know is long (a full test "
+        "suite, a big build) pass timeout_seconds, up to the allowed maximum. For anything "
+        "that keeps running (dev servers, watchers) pass background=true: it starts detached "
+        "and returns its pid and a log file. Long output is cut to its start and end; the "
+        "cut note names a ref for read_output."
     ))
-    def shell_tool(command: str, background: bool = False) -> dict:
+    def shell_tool(command: str, background: bool = False, timeout_seconds: int = 0) -> dict:
         """Run a shell command with cwd defaulted to the workspace root.
 
         Args:
@@ -283,6 +284,8 @@ def make_sandboxed_shell(
             background: If true, start it detached and return immediately
                 instead of waiting for it to finish — use this for dev
                 servers or anything else meant to outlive this tool call.
+            timeout_seconds: Seconds to allow this command, for one you know
+                takes long. 0 = the default. Capped at the allowed maximum.
         """
         refusal = _policy_refusal(command)
         if refusal:
@@ -293,12 +296,66 @@ def make_sandboxed_shell(
             if background_pids is not None and "pid" in result:
                 background_pids.append(result["pid"])
             return result
-        return run_confined(command, cwd=workspace, max_output=max_output, env=env)
+        from agent_knots import runs
+
+        rs = runs.load()
+        timeout, note = resolve_timeout(timeout_seconds, rs)
+        result = run_confined(command, cwd=workspace, timeout=timeout, max_output=max_output, env=env)
+        if note:
+            result["note"] = note
+        if "error" in result and "timed out" in str(result["error"]):
+            result["error"] += (
+                f". If it needs longer, run it again with timeout_seconds (up to "
+                f"{rs.command_timeout_max_s}s), or with background=true if it never ends."
+            )
+        return cap_streams(result, rs.tool_output_chars, session_id)
 
     return shell_tool
 
 
 _SUDO = re.compile(r"(?:^|[\s;&|(`])sudo(?:\s|$)")
+
+
+def resolve_timeout(requested: int, rs: Any) -> tuple[int, str]:
+    """The timeout for one command, and a note if the request was cut."""
+    try:
+        requested = int(requested or 0)
+    except (TypeError, ValueError):
+        requested = 0
+    if requested <= 0:
+        return rs.command_timeout_s, ""
+    if requested > rs.command_timeout_max_s:
+        return rs.command_timeout_max_s, (
+            f"timeout_seconds={requested} is over the maximum; ran with "
+            f"{rs.command_timeout_max_s}s (Settings → Runs)."
+        )
+    return max(1, requested), ""
+
+
+def cap_streams(result: dict, limit: int, session_id: str) -> dict:
+    """Cut stdout and stderr to fit limit between them, start and end
+    kept, saving the whole of both to one file (see tool_output.py)."""
+    out, err = result.get("stdout") or "", result.get("stderr") or ""
+    if not limit or len(out) + len(err) <= limit:
+        return result
+    from agent_knots import tool_output
+
+    whole = f"--- stdout ---\n{out}\n--- stderr ---\n{err}" if err else out
+    ref = tool_output.save(session_id, "shell", whole)
+    # stderr gets what it needs up to a third; stdout the rest.
+    err_budget = min(len(err), limit // 3)
+    out_budget = limit - err_budget
+    capped = dict(result)
+    for key, text, budget in (("stdout", out, out_budget), ("stderr", err, err_budget)):
+        if len(text) > budget:
+            head, tail, cut = tool_output.head_tail(text, budget)
+            capped[key] = (
+                f"{head}\n[... {cut:,} characters cut from the middle. The whole output is "
+                f"saved: read_output(ref=\"{ref}\") pages through it, and "
+                f"read_output(ref=\"{ref}\", grep=\"...\") finds lines in it ...]\n{tail}"
+            )
+    capped["full_output_ref"] = ref
+    return capped
 
 
 def _policy_refusal(command: str) -> str:

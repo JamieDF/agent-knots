@@ -458,6 +458,9 @@ class SessionManager:
         # takes effect on the next command.
         cred_env, cred_problems = self._resolve_credential_env(task_id, session_id)
         prompt_notes = ["Unavailable credentials: " + "; ".join(cred_problems)] if cred_problems else []
+        where = _working_dir_note(resolved_working_dir, project_id, branch_result.name, advisory)
+        if where:
+            prompt_notes.append(where)
 
         # Built here, after the branch step, so the repo's AGENTS.md is
         # read from the worktree the agent will actually work in.
@@ -505,7 +508,15 @@ class SessionManager:
             from agent_knots.session.lead import make_repo_read_tools
 
             all_tools.extend(make_repo_read_tools(resolved_working_dir))
-        model_instance = self._build_model_instance(provider)
+        # The model's context size, which late compaction measures against
+        # (Settings → Models, else what its server reports, else the
+        # default). Off the event loop: it may ask the server.
+        from agent_knots import runs
+
+        context_tokens, _ = await asyncio.to_thread(
+            runs.context_tokens, provider.model, provider.base_url, provider.api_key,
+        )
+        model_instance = self._build_model_instance(provider, context_tokens=context_tokens)
 
         # background_pids is created here (before the Session below exists)
         # and handed to both the shell tool closure and the Session itself
@@ -518,6 +529,15 @@ class SessionManager:
             all_tools, ws_sandbox, session_id, background_pids,
             env_provider=cred_env.get_env if cred_env else None,
         )
+        # Only the tools this session may call: a definition it can't use
+        # is still sent (and paid for) on every model call.
+        from agent_knots.session.context import make_conversation_manager, trim_tools
+
+        all_tools = trim_tools(
+            all_tools, allowed=set(allowed_tools) if allowed_tools is not None else None,
+            is_child=bool(parent_id),
+        )
+        conversation_manager = make_conversation_manager(None, provider)
 
         # Create the agent with mode-aware intervention handler.
         from agent_knots.intervention import ModeInterventionHandler
@@ -535,6 +555,7 @@ class SessionManager:
             sandbox=None,
             agent_id=session_id,
             interventions=[intervention_handler],
+            conversation_manager=conversation_manager,
         )
 
         session = Session(
@@ -581,6 +602,7 @@ class SessionManager:
             self._announce_branch(session, branch_result)
         self._announce_credential_problems(session, cred_problems)
 
+        conversation_manager._session = session
         self._register_hooks(agent, session, task_id)
 
         runtime_type = self._resolve_runtime_type(runtime_override, project_id)
@@ -1878,6 +1900,11 @@ class SessionManager:
             all_tools.extend(make_subagent_tools(self, session_id))
         all_tools.append(make_ask_user_tool(self, session_id))
 
+        from agent_knots import runs
+        from agent_knots.tool_output import make_read_output_tool
+
+        all_tools.append(make_read_output_tool(session_id, lambda: runs.load().tool_output_chars))
+
         from agent_knots.memory.settings import load as load_memory_settings
         from agent_knots.memory.tools import make_memory_tools
 
@@ -1892,9 +1919,10 @@ class SessionManager:
         return all_tools
 
     @staticmethod
-    def _build_model_instance(provider: Any) -> Any:
+    def _build_model_instance(provider: Any, *, context_tokens: int | None = None) -> Any:
         """Strands expects a model instance, not a config dict — for
-        OpenAI-compatible providers, that's OpenAIModel with client_args."""
+        OpenAI-compatible providers, that's OpenAIModel with client_args.
+        context_tokens, if given, is the model's context size."""
         from strands.models.openai import OpenAIModel
 
         client_args: dict[str, Any] = {}
@@ -1903,7 +1931,10 @@ class SessionManager:
         if provider.base_url:
             client_args["base_url"] = provider.base_url
 
-        return OpenAIModel(model_id=provider.model, client_args=client_args or None)
+        config: dict[str, Any] = {}
+        if context_tokens:
+            config["context_window_limit"] = context_tokens
+        return OpenAIModel(model_id=provider.model, client_args=client_args or None, **config)
 
     @staticmethod
     def _maybe_create_sandbox(resolved_working_dir: str | None) -> tuple[Any, list[int]]:
@@ -2196,6 +2227,28 @@ def _build_workspace_prompt(project: Any) -> str:
         "in a different one from this session."
     )
     return "\n".join(parts)
+
+
+def _working_dir_note(working_dir: str | None, project_id: str | None, branch: str,
+                      advisory: bool) -> str:
+    """Tell an agent in a worktree where it works. The workspace block
+    names the repository (the user's own checkout), and without this a
+    real model (Qwen Flash, Dec 2026) took that path as its own and
+    edited the user's checkout instead of its worktree."""
+    if not working_dir or not project_id:
+        return ""
+    from agent_knots.storage import project_store
+
+    project = project_store().get(project_id)
+    repo = getattr(project, "repository", "") if project else ""
+    if not repo or Path(repo).resolve() == Path(working_dir).resolve():
+        return ""
+    own = f" on branch {branch}" if branch and not advisory else ""
+    return (
+        f"Your working directory is {working_dir}{own}. Run commands and edit files there, "
+        f"with paths relative to it. {repo} is the user's own checkout of the repository: "
+        "don't cd into it or change anything in it."
+    )
 
 
 def _previous_context(task_id: str | None) -> str:

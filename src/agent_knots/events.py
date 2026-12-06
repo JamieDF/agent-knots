@@ -35,6 +35,9 @@ class EventType(StrEnum):
     # Memory activity in a transcript: hints given with a message, or a
     # memory the agent saved (data.kind "hints" / "saved").
     MEMORY = "memory"
+    # The conversation was compacted (session/context.py): data has the
+    # message counts before and after, and the summary.
+    COMPACTED = "compacted"
 
 
 @dataclass
