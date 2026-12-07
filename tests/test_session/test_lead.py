@@ -249,16 +249,34 @@ class TestLeadTools:
         assert {w["id"] for w in out["workspaces"]} == {"ws-a", "ws-b"}
 
 
+def _invoke(tool, **args):
+    """Call a tool the way Strands does for a model's tool call, with an
+    Agent in the invocation state: a parameter named `agent` would get the
+    Agent itself, not what the model sent."""
+
+    async def run():
+        out = None
+        use = {"toolUseId": "t1", "name": tool.tool_name, "input": args}
+        async for event in tool.stream(use, {"agent": object()}):
+            out = event
+        return out
+
+    result = asyncio.run(run())["tool_result"]
+    assert result["status"] == "success", result
+    return json.loads(result["content"][0]["text"])
+
+
 class TestLeadSeesWorkerCopies:
     """The workspace folder only holds committed work: the lead's read tools
-    take `agent` to look at one of its agents' own working copy."""
+    take `agent_id` to look at one of its agents' own working copy."""
 
     def _tools(self, wd, worktree_of):
         from agent_knots.session.lead import make_lead_tools
 
-        return {t.tool_name: _fn(t) for t in make_lead_tools(str(wd), worktree_of)}
+        tools = {t.tool_name: t for t in make_lead_tools(str(wd), worktree_of)}
+        return {name: (lambda t: lambda **a: _invoke(t, **a))(t) for name, t in tools.items()}
 
-    def test_agent_reads_that_agents_copy_uncommitted_edits_included(
+    def test_agent_id_reads_that_agents_copy_uncommitted_edits_included(
         self, home, workspaces, tmp_path,
     ):
         repo_a, _ = workspaces
@@ -273,22 +291,34 @@ class TestLeadSeesWorkerCopies:
 
         tools = self._tools(repo_a, worktree_of)
         assert "worker edit" not in tools["read_file"](path="README.md")["content"]
-        assert "worker edit" in tools["read_file"](path="README.md", agent="w")["content"]
-        assert "brand_new.py" in tools["list_dir"](agent="w")["entries"]
+        assert "worker edit" in tools["read_file"](path="README.md", agent_id="w")["content"]
+        assert "brand_new.py" in tools["list_dir"](agent_id="w")["entries"]
+        assert tools["git_log"](agent_id="w")["commits"][0].endswith("first commit")
         assert tools["git_diff"](base="main")["diff"] == "(no changes)"
-        diff = tools["git_diff"](base="main", agent="w")["diff"]
+        diff = tools["git_diff"](base="main", agent_id="w")["diff"]
         assert "+worker edit" in diff and "+y = 2" in diff
-        assert "brand_new.py" in tools["git_diff"](base="main", stat_only=True, agent="w")["diff"]
+        stat = tools["git_diff"](base="main", stat_only=True, agent_id="w")["diff"]
+        assert "brand_new.py" in stat
         assert "brand_new.py" not in tools["git_diff"](
-            base="main", path="README.md", agent="w")["diff"]
-        assert "error" in tools["read_file"](path="../README.md", agent="w")
-        assert "error" in tools["read_file"](path="README.md", agent="someone-else")
+            base="main", path="README.md", agent_id="w")["diff"]
+        assert "error" in tools["read_file"](path="../README.md", agent_id="w")
+        assert "error" in tools["read_file"](path="README.md", agent_id="someone-else")
 
-    def test_reviewer_tools_have_no_agent_argument(self, home, workspaces):
-        from agent_knots.session.lead import make_repo_read_tools
+    def test_the_model_can_set_agent_id(self, home, workspaces):
+        """Every argument the lead's read tools take must be in the schema
+        the model sees: Strands drops `agent` from it, for one."""
+        import inspect
 
+        from agent_knots.session.lead import make_lead_tools, make_repo_read_tools
+
+        lead = make_lead_tools(str(workspaces[0]), lambda a: {"error": "x"})
+        for t in lead:
+            shown = set(t.tool_spec["inputSchema"]["json"]["properties"])
+            assert set(inspect.signature(_fn(t)).parameters) == shown, t.tool_name
+            if t.tool_name != "list_workspaces":
+                assert "agent_id" in shown, t.tool_name
         for t in make_repo_read_tools(str(workspaces[0])):
-            assert "agent" not in t.tool_spec["inputSchema"]["json"]["properties"]
+            assert "agent_id" not in t.tool_spec["inputSchema"]["json"]["properties"]
 
     @pytest.mark.asyncio
     async def test_lead_finds_only_its_own_agents_copies(self, home, sessions_dir, workspaces):
@@ -301,11 +331,23 @@ class TestLeadSeesWorkerCopies:
         spawn = {t.tool_name: _fn(t) for t in make_subagent_tools(mgr, lead.id)}["spawn_agent"]
         info = await asyncio.to_thread(spawn, title="Edit readme", instructions="i")
         child = mgr.get(info["agent_id"])
+        wd, name = child.working_dir, child.name
 
-        assert child_worktree(mgr, lead.id, child.id) == child.working_dir
-        assert child_worktree(mgr, lead.id, child.name) == child.working_dir
+        assert child_worktree(mgr, lead.id, child.id) == wd
+        assert child_worktree(mgr, lead.id, name) == wd
         assert "error" in child_worktree(mgr, other.id, child.id)
         assert "error" in child_worktree(mgr, lead.id, "nobody")
+
+        # Once it has ended, its folder (kept for its unmerged work) is
+        # still found, from the sessions table.
+        (Path(wd) / "work.txt").write_text("unfinished\n")
+        await mgr.stop(child.id)
+        session_recorder().flush()
+        assert child not in mgr.active
+        assert Path(wd).is_dir()
+        assert child_worktree(mgr, lead.id, child.id) == wd
+        assert child_worktree(mgr, lead.id, name) == wd
+        assert "error" in child_worktree(mgr, other.id, child.id)
         await _stop_all(mgr)
 
 

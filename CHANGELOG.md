@@ -450,7 +450,7 @@ All notable changes to agent-knots are documented here.
   read-change-write step.
 - **The lead couldn't see a worker's uncommitted work.** Its `read_file`,
   `list_dir`, `git_log` and `git_diff` read the workspace folder, which
-  only has committed work. They now take `agent` (an agent's id or name)
+  only has committed work. They now take `agent_id` (an agent's id or name)
   to read that agent's own copy, and `git_diff` also lists new files that
   haven't been added yet.
 - **A deleted task could come back.** Every task update reads the task,

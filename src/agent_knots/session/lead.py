@@ -79,8 +79,10 @@ def make_lead_tools(
 ) -> list[Any]:
     """Read-only tools confined to the lead's folder, plus list_workspaces.
     With worktree_of (agent id or name -> its folder, or {"error": ...}),
-    the tools also take an `agent` argument that reads that agent's own
-    working copy instead, uncommitted changes included."""
+    the tools also take `agent_id`, to read that agent's own working copy
+    instead, uncommitted changes included. (Not `agent`: Strands fills a
+    parameter of that name with the Agent itself and hides it from the
+    model.)"""
     return [*make_repo_read_tools(working_dir, worktree_of), list_workspaces]
 
 
@@ -137,7 +139,7 @@ def make_repo_read_tools(
     """read_file, list_dir, git_log and git_diff, confined to working_dir.
     For the lead, and for advisory sessions such as a reviewer, which share
     a writer's working tree and must not change it. With worktree_of (the
-    lead's), each also takes `agent`: see make_lead_tools."""
+    lead's), each also takes `agent_id`: see make_lead_tools."""
 
     def root(agent: str) -> str | dict | None:
         if not agent:
@@ -309,9 +311,9 @@ def make_repo_read_tools(
         return [read_file, list_dir, git_log, git_diff]
 
     def with_agent() -> list[Any]:
-        @_tool_dec(description=read_desc + " Pass agent to read one of your agents' working copy.")
+        @_tool_dec(description=read_desc + " Pass agent_id to read an agent's own copy.")
         def read_file(
-            path: str, start_line: int = 1, max_lines: int = 200, agent: str = "",
+            path: str, start_line: int = 1, max_lines: int = 200, agent_id: str = "",
         ) -> dict:
             """Read part of a file.
 
@@ -319,49 +321,49 @@ def make_repo_read_tools(
                 path: Path relative to the workspace root.
                 start_line: First line to return (1-based).
                 max_lines: How many lines (at most 400).
-                agent: One of your agents (id or name): look at its own working copy, its
+                agent_id: One of your agents (id or name): look at its own working copy, its
                     uncommitted edits included, instead of the workspace folder.
 
             Returns:
                 The lines, with line numbers, and the file's total line count.
             """
-            return do_read_file(agent, path, start_line, max_lines)
+            return do_read_file(agent_id, path, start_line, max_lines)
 
-        @_tool_dec(description=list_desc + " Pass agent to list one of your agents' working copy.")
-        def list_dir(path: str = ".", agent: str = "") -> dict:
+        @_tool_dec(description=list_desc + " Pass agent_id to list an agent's own copy.")
+        def list_dir(path: str = ".", agent_id: str = "") -> dict:
             """List a directory.
 
             Args:
                 path: Directory relative to the workspace root.
-                agent: One of your agents (id or name): look at its own working copy, its
+                agent_id: One of your agents (id or name): look at its own working copy, its
                     uncommitted edits included, instead of the workspace folder.
 
             Returns:
                 Entries, directories marked with a trailing slash.
             """
-            return do_list_dir(agent, path)
+            return do_list_dir(agent_id, path)
 
         @_tool_dec(description=log_desc)
-        def git_log(count: int = 15, branch: str = "", agent: str = "") -> dict:
+        def git_log(count: int = 15, branch: str = "", agent_id: str = "") -> dict:
             """Show recent commits.
 
             Args:
                 count: How many commits (at most 50).
                 branch: A branch to show instead of the current one, e.g. an agent's branch.
-                agent: One of your agents (id or name): look at its own working copy, its
+                agent_id: One of your agents (id or name): look at its own working copy, its
                     uncommitted edits included, instead of the workspace folder.
 
             Returns:
                 One line per commit.
             """
-            return do_git_log(agent, count, branch)
+            return do_git_log(agent_id, count, branch)
 
         @_tool_dec(description=diff_desc + (
-            " The workspace folder only has committed work: pass agent to see what one of "
+            " The workspace folder only has committed work: pass agent_id to see what one of "
             "your agents has changed but not committed yet."
         ))
         def git_diff(
-            base: str = "", path: str = "", stat_only: bool = False, agent: str = "",
+            base: str = "", path: str = "", stat_only: bool = False, agent_id: str = "",
         ) -> dict:
             """Show the branch's changes.
 
@@ -369,13 +371,13 @@ def make_repo_read_tools(
                 base: Branch to compare with. Default: main, or master if there's no main.
                 path: Only changes under this path.
                 stat_only: Just the list of changed files and line counts.
-                agent: One of your agents (id or name): look at its own working copy, its
+                agent_id: One of your agents (id or name): look at its own working copy, its
                     uncommitted edits included, instead of the workspace folder.
 
             Returns:
                 The diff (cut off past about 60,000 characters), and the base used.
             """
-            return do_git_diff(agent, base, path, stat_only)
+            return do_git_diff(agent_id, base, path, stat_only)
 
         return [read_file, list_dir, git_log, git_diff]
 

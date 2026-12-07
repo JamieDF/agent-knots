@@ -72,7 +72,7 @@ _LEAD = "\n".join([
     "message is passed on for you.",
     "- Messages starting [subagent result] are reports from agents you started, not from "
     "the user. Check the work against the task's criteria (check_agent, then git_diff and "
-    "read_file with agent set to its id, which read its own copy, uncommitted edits "
+    "read_file with agent_id set to its id, which read its own copy, uncommitted edits "
     "included), send fixes with message_agent, and tell the user briefly what was "
     "done, on which branch, and what's waiting for their review.",
     "- Messages starting [subagent question] are an agent waiting on a decision. Answer it "
