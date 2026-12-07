@@ -440,6 +440,19 @@ All notable changes to agent-knots are documented here.
   poll, instead of a bare "working…"/"idle" word with no content.
 
 ### Fixed
+- **Parallel task tools could crash or lose updates.** Every thread shares
+  one SQLite connection, and agents call tools in parallel: two
+  `mark_criterion_met` calls at once failed with "bad parameter or other
+  API misuse" or a TypeError, or one undid the other. Each store had its
+  own lock (or none, for reads), which didn't keep stores apart. The
+  connection now takes one shared lock for every call, fetches rows while
+  it holds it, and the task and workspace stores hold it for each whole
+  read-change-write step.
+- **The lead couldn't see a worker's uncommitted work.** Its `read_file`,
+  `list_dir`, `git_log` and `git_diff` read the workspace folder, which
+  only has committed work. They now take `agent_id` (an agent's id or name)
+  to read that agent's own copy, and `git_diff` also lists new files that
+  haven't been added yet.
 - **A deleted task could come back.** Every task update reads the task,
   then saves it, and the save was an upsert. A delete in between (say,
   you delete a task while its agent logs progress) was undone by the

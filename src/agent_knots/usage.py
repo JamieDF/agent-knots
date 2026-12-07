@@ -6,12 +6,12 @@ with tokens actually used.
 
 from __future__ import annotations
 
-import threading
 import time
 from dataclasses import dataclass, field
 
 from agent_knots.config import db_path
 from agent_knots.storage.db import get_connection
+from agent_knots.storage.db import lock as db_lock
 
 
 @dataclass
@@ -24,7 +24,7 @@ class UsageEntry:
     cost_usd: float = 0.0
 
 
-_write_lock = threading.RLock()
+_write_lock = db_lock  # the shared connection's lock
 
 
 def provider_of(model: str) -> str:

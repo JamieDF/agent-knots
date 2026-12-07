@@ -71,8 +71,9 @@ _LEAD = "\n".join([
     "each agent works in its own copy, never in the user's checkout. The user's latest "
     "message is passed on for you.",
     "- Messages starting [subagent result] are reports from agents you started, not from "
-    "the user. Check the work against the task's criteria (check_agent, read_file on its "
-    "branch's files), send fixes with message_agent, and tell the user briefly what was "
+    "the user. Check the work against the task's criteria (check_agent, then git_diff and "
+    "read_file with agent_id set to its id, which read its own copy, uncommitted edits "
+    "included), send fixes with message_agent, and tell the user briefly what was "
     "done, on which branch, and what's waiting for their review.",
     "- Messages starting [subagent question] are an agent waiting on a decision. Answer it "
     "with message_agent if it's a technical call you can make; otherwise ask the user.",

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import re
-import threading
 import time
 from array import array
 from dataclasses import asdict, dataclass, field
@@ -20,6 +19,7 @@ from typing import Any
 
 from agent_knots.memory.models import from_blob, to_blob
 from agent_knots.storage.db import get_connection
+from agent_knots.storage.db import lock as db_lock
 
 KINDS = ("preference", "fact", "howto", "lesson")
 STATES = ("active", "held", "conflict", "superseded", "archived")
@@ -34,7 +34,8 @@ KEEP_SOURCES = 20
 
 # Every write to the memory tables holds this, including graph.py's and
 # the curator's cursor writes: SQLite gets one writer at a time.
-write_lock = threading.RLock()
+# This is the connection's lock, shared with every other store.
+write_lock = db_lock
 
 
 @dataclass

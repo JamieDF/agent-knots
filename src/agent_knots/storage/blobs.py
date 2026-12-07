@@ -8,14 +8,14 @@ only stores and retrieves JSON.
 from __future__ import annotations
 
 import json
-import threading
 from pathlib import Path
 from typing import Any
 
 from agent_knots.config import db_path
 from agent_knots.storage.db import get_connection
+from agent_knots.storage.db import lock as db_lock
 
-_write_lock = threading.RLock()
+_write_lock = db_lock  # the shared connection's lock
 
 KEY_SETTINGS = "settings"
 KEY_STAGES = "stages"

@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import contextlib
 import json
-import threading
 import time
 from pathlib import Path
 from typing import Any
 
-from agent_knots.storage.db import get_connection
+from agent_knots.storage.db import get_connection, serialised
+from agent_knots.storage.db import lock as db_lock
 from agent_knots.task.models import (
     Blocker,
     Priority,
@@ -185,10 +185,15 @@ def task_from_dict(d: dict[str, Any]) -> Task:
     )
 
 
+@serialised
 class TaskStore:
-    """SQLite-backed CRUD store for tasks."""
+    """SQLite-backed CRUD store for tasks.
 
-    _write_lock = threading.RLock()
+    Every public method runs under the shared connection's lock, reads
+    included, so parallel task tools (two mark_criterion_met calls at once)
+    neither break the connection nor lose each other's changes."""
+
+    _write_lock = db_lock
 
     def __init__(self, db_path: Path) -> None:
         self._conn = get_connection(db_path)
