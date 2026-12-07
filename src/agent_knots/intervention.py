@@ -43,11 +43,14 @@ from strands.interventions.actions import Deny, Proceed
 # settings as any other agent's.
 ALWAYS_ALLOWED_WITH_ALLOWLIST = frozenset({
     "read_task", "log_progress",
-    "search_memory", "recall_memory", "memory_about", "remember",
+    "search_memory", "recall_memory", "memory_about", "remember", "dispute_memory",
     "list_kb", "search_kb", "read_kb", "add_to_kb",
     # Read-only views of the shared tree, so a reviewer whose role was
     # saved before these existed can still read the code it reviews.
     "read_file", "list_dir", "git_log", "git_diff",
+    # Running the tests in the shared tree. run_check puts back anything
+    # the command changes (review_checks.py), so it can't edit the work.
+    "run_check",
     # Reading back a tool output that was cut (tool_output.py).
     "read_output",
 })

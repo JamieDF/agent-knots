@@ -293,6 +293,27 @@ class TestStart:
         assert mgr._repo_writers[session.working_dir] == session.id
         await mgr.stop(session.id)
 
+    @pytest.mark.asyncio
+    async def test_reviewer_gets_run_check_not_shell(self, home, sessions_dir, git_repo):
+        """A reviewer shares the writer's tree: it can run the tests there
+        through run_check, but has no shell or editor."""
+        mgr = SessionManager(sessions_dir)
+        writer = await mgr.start(
+            model="fake/model", api_key="fake-key", base_url="http://fake",
+            working_dir=str(git_repo), runtime_override="inprocess",
+        )
+        reviewer = await mgr.start(
+            model="fake/model", api_key="fake-key", base_url="http://fake",
+            working_dir=writer.working_dir, runtime_override="inprocess", advisory=True,
+            allowed_tools=["read_task", "log_progress", "read_file"],
+        )
+        names = set(reviewer._agent.tool_names)
+        assert "run_check" in names and "read_file" in names
+        assert "shell" not in names and "editor" not in names
+        assert not mgr._writer_busy(writer.working_dir, reviewer.id)
+        await mgr.stop(reviewer.id)
+        await mgr.stop(writer.id)
+
 
 class TestSharedWorktreeDeletion:
     """Audit fix: every session on a task shares its worktree, so deleting

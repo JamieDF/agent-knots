@@ -5,6 +5,24 @@ All notable changes to agent-knots are documented here.
 ## [Unreleased]
 
 ### Added
+- **Reviewers can run the tests.** Advisory sessions (the Reviewer role)
+  get `run_check`, which runs a command such as the test suite in the
+  writer's tree and then puts back anything it changed outside ignored
+  files, so a reviewer can check the work without being able to edit it.
+  It waits while the writer is busy. The default Reviewer prompt now asks
+  it to run the tests itself rather than trust the writer's word.
+- **Memory: wrong agent notes stop spreading.** A session that was shown a
+  memory (a hint, its own search, `recall_memory`) and then says it again
+  is recorded as an echo: no extra evidence, no confidence, and no say in
+  a conflict. Hints, `search_memory` and `recall_memory` now say where a
+  memory came from (the user, checked by the user, or an unchecked agent
+  note and its date), and `recall_memory` says how many commits have
+  landed since an agent's fact was saved. A new `dispute_memory` tool lets
+  an agent that checked a memory report it wrong: an agent note goes out
+  of use (held, with the reason, in Unapproved) until you look; your own
+  memories stay in use and the report goes to Activity. Both can be
+  undone. `remember` and the curator are told not to save unchecked
+  claims about the code's state or what a hint said.
 - **Knowledge bases: your docs, for agents.** A knowledge base is a set of
   documents you bring in: a folder on this machine, a path in a
   workspace's repo (read from the default branch), web pages (crawled to a

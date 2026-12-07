@@ -146,7 +146,7 @@ def _archive(store: MemoryStore, m: Memory, why: str) -> tuple[dict, list[dict]]
 def _use_workspaces(store: MemoryStore, memory_id: str) -> tuple[int, set[str]]:
     rows = store._conn.execute(
         "SELECT s.project_id AS p FROM memory_uses u LEFT JOIN sessions s ON s.id = u.session_id "
-        "WHERE u.memory_id = ?", (memory_id,)).fetchall()
+        "WHERE u.memory_id = ? AND u.how IN ('hinted', 'opened')", (memory_id,)).fetchall()
     return len(rows), {r["p"] or "" for r in rows}
 
 

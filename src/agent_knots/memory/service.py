@@ -7,7 +7,11 @@ one of five things happens:
 
 - same thing again: no new memory; the existing one gains this session
   as a source and a little confidence. A clear repeat (very similar
-  text) is decided without asking a model.
+  text) is decided without asking a model. A session that was shown the
+  memory (a hint, its own search, recall_memory) and then says it again
+  is only echoing it: that's kept in the audit trail as an echo, with no
+  extra evidence and no say in a conflict. Otherwise one agent's wrong
+  note gets "confirmed" by every later session it was hinted to.
 - adds detail: the existing memory gets a new version; the old text stays
   in its history.
 - contradicts: sorted into an exception (the old memory stands), a clear
@@ -94,9 +98,15 @@ class Saved:
     other: Memory | None = None
     undo: list[dict] = field(default_factory=list)
     settled: list[dict] = field(default_factory=list)
+    # The session had been shown this memory: not fresh evidence.
+    echo: bool = False
 
     def message(self) -> str:
         m = self.memory
+        if self.outcome == "repeat" and self.echo:
+            return (f"Already remembered as {m.id} ({m.hint}). You were shown it in this "
+                    "session, so saying it again doesn't back it up. If you checked it and it's "
+                    f"wrong, call dispute_memory(\"{m.id}\", why).")
         if self.outcome == "repeat":
             return (f"Already remembered as {m.id} ({m.hint}). Added this session as another "
                     f"source; it's now backed up by {m.evidence} sessions. If yours adds detail, "
@@ -319,10 +329,23 @@ def _save(
     return Saved(m, "added", decision.why, None, [{"op": "delete", "id": m.id}])
 
 
+def _echo(store: MemoryStore, m: Memory, source: SourceIn) -> bool:
+    """Whether this source only repeats a memory its session was shown."""
+    return (bool(source.session_id) and source.who != "you"
+            and store.was_shown(m.id, source.session_id))
+
+
 def _repeat(store: MemoryStore, m: Memory, source: SourceIn, why: str,
             when: float | None = None) -> Saved:
     before = m.confidence
     already = bool(source.session_id) and store.has_source_session(m.id, source.session_id)
+    if _echo(store, m, source):
+        undo: list[dict] = []
+        if not already:
+            store.add_source(m.id, source, kind="echo")
+            undo.append({"op": "unsupport", "id": m.id, "session_id": source.session_id})
+        return Saved(store.get(m.id) or m, "repeat", why or "Repeated after being shown it.",
+                     None, undo, echo=True)
     m2 = store.reinforce(m.id, source)
     undo: list[dict] = []
     if not already and source.session_id:
@@ -352,7 +375,12 @@ def _update(store: MemoryStore, memory_id: str, cand: Candidate, source: SourceI
         undo.append({"op": "restore_version", "id": memory_id, "version": prev})
     if saved_by != "you":
         before = current.confidence
-        if source.session_id and not store.has_source_session(memory_id, source.session_id):
+        if _echo(store, current, source):
+            if not store.has_source_session(memory_id, source.session_id):
+                store.add_source(memory_id, source, kind="echo")
+                undo.append({"op": "unsupport", "id": memory_id,
+                             "session_id": source.session_id})
+        elif source.session_id and not store.has_source_session(memory_id, source.session_id):
             m = store.reinforce(memory_id, source)
             undo.append({"op": "unsupport", "id": memory_id, "session_id": source.session_id,
                          "confidence": before})
@@ -367,3 +395,41 @@ def _home_workspace(store: MemoryStore, m: Memory) -> str:
         if s.kind == "first":
             return s.project_id
     return ""
+
+
+def dispute(store: MemoryStore, memory_id: str, why: str, *, who: str,
+            session_id: str = "") -> tuple[str, Memory]:
+    """An agent checked a memory and found it wrong. Returns (outcome, memory):
+
+    - "held": an agent's (or the curator's) unchecked note goes out of use
+      until you look at it, with the reason on it. Unapproved lists it.
+    - "flagged": your own or approved memories stay in use; the report goes
+      to Activity and confidence drops a little.
+    - "unchanged": it was already out of use.
+
+    Either way it's logged in Activity, with undo."""
+    why = " ".join(why.split())[:300]
+    if not why:
+        raise ValueError("Say what you checked and found, in why.")
+    m = store.get(memory_id)
+    if m is None:
+        raise LookupError(memory_id)
+    agent = who[6:] if who.startswith("agent:") else who
+    if m.state not in IN_USE:
+        return "unchanged", m
+    first = store.first_sources([m.id]).get(m.id)
+    undo = [{"op": "fields", "id": m.id, "state": m.state, "reason": m.reason,
+             "confidence": m.confidence}]
+    if m.approved or (first is not None and first.who == "you"):
+        store.adjust_confidence(m.id, -0.2)
+        outcome = "flagged"
+        title = f"{agent} says your memory {m.id} is wrong"
+    else:
+        store.set_state(m.id, "held", f"Disputed by {agent}: {why}")
+        store.adjust_confidence(m.id, -0.3)
+        outcome = "held"
+        title = f"{agent} disputed {m.id}; it's out of use until you look"
+    store.log_activity("dispute", title, why,
+                       [{"memory_id": m.id, "hint": m.hint, "outcome": f"disputed ({outcome})",
+                         "why": why, "session_id": session_id}], undo)
+    return outcome, store.get(m.id) or m

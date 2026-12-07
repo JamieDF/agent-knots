@@ -4,6 +4,7 @@ search in and what to record as the source."""
 
 from __future__ import annotations
 
+import subprocess
 import time
 from typing import Any
 
@@ -14,7 +15,7 @@ from agent_knots.memory.search import search
 from agent_knots.memory.settings import load as load_settings
 from agent_knots.memory.store import KINDS, SourceIn
 
-TOOL_NAMES = ("search_memory", "recall_memory", "remember")
+TOOL_NAMES = ("search_memory", "recall_memory", "remember", "memory_about", "dispute_memory")
 
 
 def _store() -> Any:
@@ -30,7 +31,56 @@ def _ago(ts: float | None) -> str:
     return "today" if days < 1 else f"{days} day{'s' if days != 1 else ''} ago"
 
 
-def recall_text(memory_id: str) -> str:
+def _commits_since(working_dir: str | None, ts: float) -> int | None:
+    """Commits made in working_dir's history since ts, or None if it isn't
+    a git repo. A note about the code is only as current as its commit."""
+    if not working_dir or not ts:
+        return None
+    try:
+        out = subprocess.run(
+            ["git", "rev-list", "--count", f"--since={int(ts)}", "HEAD"],
+            cwd=working_dir, capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    try:
+        return int(out.stdout.strip() or 0)
+    except ValueError:
+        return None
+
+
+def source_text(m: Any, working_dir: str | None = None) -> str:
+    """Where a memory came from, and how far to trust it, for recall_memory."""
+    store = _store()
+    first = store.first_sources([m.id]).get(m.id)
+    who = "the user"
+    if first is not None and first.who.startswith("agent:"):
+        who = f"agent {first.who[6:]}"
+    elif first is not None and first.who == "curator":
+        who = "the curator, from a session transcript"
+    elif first is None:
+        who = "unknown"
+    where = f" in \"{first.label}\"" if first is not None and first.label else ""
+    when = (f" on {time.strftime('%Y-%m-%d', time.localtime(first.ts))}"
+            if first is not None and first.ts else "")
+    lines = [f"Source: first saved by {who}{where}{when}."]
+    if m.approved:
+        lines.append("The user has checked it.")
+    elif first is not None and first.who == "you":
+        lines.append("The user added it.")
+    else:
+        lines.append("Not checked by the user: it's what an earlier session concluded.")
+        if m.kind in ("fact", "howto") and first is not None:
+            n = _commits_since(working_dir, first.ts)
+            if n:
+                lines.append(f"{n} commit{'s' if n != 1 else ''} landed in this repo since it "
+                             "was saved: check the code before relying on it.")
+    return " ".join(lines)
+
+
+def recall_text(memory_id: str, working_dir: str | None = None) -> str:
     """A memory as recall_memory shows it."""
     store = _store()
     m = store.get(memory_id.strip())
@@ -52,12 +102,18 @@ def recall_text(memory_id: str) -> str:
         parts += ["", "A newer memory disagrees with this one and it hasn't settled yet. "
                       "Check before relying on it."]
     elif m.state == "held":
-        parts += ["", "Not approved yet: the user hasn't checked this one."]
+        parts += ["", "Not approved yet: the user hasn't checked this one."
+                  + (f" {m.reason}" if m.reason else "")]
+    parts += ["", source_text(m, working_dir)]
     return "\n".join(parts)
 
 
 def make_memory_tools(session_manager: Any, session_id: str, project_id: str | None) -> list[Any]:
     workspace = project_id or ""
+
+    def _working_dir() -> str | None:
+        s = session_manager.get(session_id) if session_manager is not None else None
+        return getattr(s, "working_dir", None) or None
 
     def _source(quote: str = "") -> SourceIn:
         s = session_manager.get(session_id) if session_manager is not None else None
@@ -94,11 +150,17 @@ def make_memory_tools(session_manager: Any, session_id: str, project_id: str | N
                         settings=settings, diversify=False)
         if not result.hits:
             return "No memories match." + (f" ({result.note})" if result.note else "")
-        hints.mark_shown(session_id, [h.memory.id for h in result.hits])
+        ids = [h.memory.id for h in result.hits]
+        hints.mark_shown(session_id, ids)
+        # So repeating one later in this session counts as an echo.
+        _store().record_use(ids, session_id, "searched")
+        firsts = _store().first_sources(ids)
         lines = [f"- [{h.memory.id}] {h.memory.hint} "
-                 f"({hints.KIND_LABEL.get(h.memory.kind, h.memory.kind)}, score {h.score:.2f})"
+                 f"({hints.KIND_LABEL.get(h.memory.kind, h.memory.kind)}, score {h.score:.2f}; "
+                 f"{hints.provenance(h.memory, firsts.get(h.memory.id))})"
                  for h in result.hits]
-        return "\n".join(lines) + "\n\nOpen one with recall_memory(id)."
+        return ("\n".join(lines) + "\n\nOpen one with recall_memory(id). Agent notes are "
+                "unchecked: verify claims about the code before relying on them.")
 
     @_tool_dec(description="Open a memory by its id (such as m-41) to read it in full.")
     def recall_memory(memory_id: str) -> str:
@@ -110,7 +172,7 @@ def make_memory_tools(session_manager: Any, session_id: str, project_id: str | N
         Returns:
             The memory's text, kind, scope, how well it's backed up, and whether it still holds.
         """
-        text = recall_text(memory_id)
+        text = recall_text(memory_id, _working_dir())
         m = _store().get(memory_id.strip())
         if m is not None:
             _store().record_use([m.id], session_id, "opened")
@@ -118,8 +180,10 @@ def make_memory_tools(session_manager: Any, session_id: str, project_id: str | N
 
     @_tool_dec(description=(
         "Save something worth knowing beyond this task: a preference the user stated, a fact "
-        "about the repo, a fix that worked, or a mistake to avoid. Keep it short: a one-line "
-        "hint, a few sentences, up to 5 key points. Never save secrets or keys. "
+        "about the repo, a fix that worked, or a mistake to avoid. Only save what the user "
+        "told you or you checked yourself in this session, not a guess or something a memory "
+        "hint said. Code changes: for a fact about the code's state, name the branch. Keep it "
+        "short: a one-line hint, a few sentences, up to 5 key points. Never save secrets or keys. "
         f"Today is {time.strftime('%Y-%m-%d')}: write that date, not a guessed one."))
     def remember(
         hint: str, summary: str = "", key_points: list[str] | None = None,
@@ -153,7 +217,8 @@ def make_memory_tools(session_manager: Any, session_id: str, project_id: str | N
             return str(exc)
         hints.mark_shown(session_id, [saved.memory.id])
         if session_manager is not None:
-            session_manager.memory_event(session_id, "saved", [saved.memory], outcome=saved.outcome)
+            session_manager.memory_event(session_id, "saved", [saved.memory],
+                                         outcome="echo" if saved.echo else saved.outcome)
         return saved.message()
 
     @_tool_dec(description=(
@@ -171,7 +236,42 @@ def make_memory_tools(session_manager: Any, session_id: str, project_id: str | N
         from agent_knots.memory import graph
         return graph.about_text(_store(), entity)
 
-    return [search_memory, recall_memory, remember, memory_about]
+    @_tool_dec(description=(
+        "Report a memory you checked and found wrong or out of date, such as a note about the "
+        "code that no longer matches it. An agent's note is taken out of use until the user "
+        "looks at it; the user's own memories stay, and the user is told. Then save what's "
+        "true with remember, if it's worth keeping."))
+    def dispute_memory(memory_id: str, why: str) -> str:
+        """Mark a memory as wrong.
+
+        Args:
+            memory_id: The memory's id, such as m-41.
+            why: What you checked and what you found, e.g. "docs/adr/0002.md on main
+                already describes the new flow (commit 3f2a1c0)".
+
+        Returns:
+            What happened to the memory.
+        """
+        s = session_manager.get(session_id) if session_manager is not None else None
+        name = getattr(s, "name", "") or "agent"
+        try:
+            outcome, m = service.dispute(_store(), memory_id.strip(), why, who=f"agent:{name}",
+                                         session_id=session_id)
+        except LookupError:
+            return f"No memory {memory_id!r}."
+        except ValueError as exc:
+            return str(exc)
+        if session_manager is not None:
+            session_manager.memory_event(session_id, "saved", [m], outcome="disputed")
+        if outcome == "held":
+            return (f"{m.id} is out of use until the user looks at it. If you know what's "
+                    "true instead, save it with remember.")
+        if outcome == "flagged":
+            return (f"{m.id} came from the user, so it stays in use. Your report is in the "
+                    "memory Activity for them. Tell the user what you found.")
+        return f"{m.id} is already out of use."
+
+    return [search_memory, recall_memory, remember, memory_about, dispute_memory]
 
 
 def _judge() -> service.Judge | None:

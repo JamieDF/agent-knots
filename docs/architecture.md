@@ -83,6 +83,7 @@ agent-knots/
 │   ├── provider.py                # Model provider resolution (CLI/env/settings)
 │   ├── isolation.py               # WorkspaceSandbox — cwd confinement config
 │   ├── sandbox_tools.py           # Sandboxed shell/editor tools
+│   ├── review_checks.py           # run_check: reviewers run tests without changing the work
 │   ├── intervention.py            # Read-only tool gating for reviewer/security modes
 │   ├── hooks.py                   # Token tracking + auto progress logging
 │   ├── events.py                  # Event/EventType/ToolCall wire types
@@ -482,6 +483,17 @@ meaning it shares an existing task's session rather than starting its
 own: a read-only reviewer role, for instance, runs alongside the task's
 main writer session with a restricted tool allowlist
 (`Session.allowed_tools`) rather than write access.
+
+An advisory session has no shell or editor, but it can run checks such as
+the test suite with `run_check` (`review_checks.py`). The command runs in
+the shared tree itself, so the project's own virtualenv and node_modules
+work. Before it runs, every file git doesn't ignore that differs from HEAD
+is copied aside. Afterwards, anything the command changed outside ignored
+files is put back: changed or removed work is restored, clean tracked
+files are checked out again, and new files are removed. Caches and build
+output (ignored files) stay. `run_check` refuses while the writer session
+is mid-turn, so it can't undo an edit made at the same time. It doesn't
+undo commits or branch switches; it reports them instead.
 
 ### WorkspaceSandbox
 

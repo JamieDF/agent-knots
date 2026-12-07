@@ -56,7 +56,7 @@ class Source(SourceIn):
     id: int = 0
     memory_id: str = ""
     ts: float = 0.0
-    kind: str = "first"    # "first" or "support"
+    kind: str = "first"    # "first", "support" or "echo" (repeated after being shown it)
 
 
 @dataclass
@@ -311,12 +311,43 @@ class MemoryStore:
         ).fetchone()
         return r is not None
 
+    def was_shown(self, memory_id: str, session_id: str) -> bool:
+        """Whether the session was shown this memory (hinted, found by its
+        search, or opened). What it then says about it is an echo, not
+        fresh evidence."""
+        if not session_id:
+            return False
+        r = self._conn.execute(
+            "SELECT 1 FROM memory_uses WHERE memory_id = ? AND session_id = ? LIMIT 1",
+            (memory_id, session_id),
+        ).fetchone()
+        return r is not None
+
+    def first_sources(self, memory_ids: list[str]) -> dict[str, Source]:
+        """Where each memory was first seen."""
+        if not memory_ids:
+            return {}
+        marks = ",".join("?" * len(memory_ids))
+        rows = self._conn.execute(
+            f"SELECT * FROM memory_sources WHERE kind = 'first' AND memory_id IN ({marks}) "
+            "ORDER BY id", list(memory_ids),
+        ).fetchall()
+        out: dict[str, Source] = {}
+        for r in rows:
+            out.setdefault(r["memory_id"], Source(
+                id=r["id"], memory_id=r["memory_id"], ts=r["ts"], kind=r["kind"], who=r["who"],
+                session_id=r["session_id"], task_id=r["task_id"], project_id=r["project_id"],
+                label=r["label"], quote=r["quote"], event_from=r["event_from"],
+                event_to=r["event_to"]))
+        return out
+
     def uses(self, memory_id: str, limit: int = 30) -> list[dict[str, Any]]:
         """Sessions it was hinted to or opened in, newest first, one row each."""
         rows = self._conn.execute(
             "SELECT session_id, MAX(ts) AS ts, "
             "SUM(how = 'hinted') AS hinted, SUM(how = 'opened') AS opened "
-            "FROM memory_uses WHERE memory_id = ? GROUP BY session_id ORDER BY ts DESC LIMIT ?",
+            "FROM memory_uses WHERE memory_id = ? AND how IN ('hinted', 'opened') "
+            "GROUP BY session_id ORDER BY ts DESC LIMIT ?",
             (memory_id, limit),
         ).fetchall()
         return [dict(r) for r in rows]
@@ -531,9 +562,11 @@ class MemoryStore:
         assert m2 is not None
         return m2
 
-    def add_source(self, memory_id: str, src: SourceIn) -> None:
+    def add_source(self, memory_id: str, src: SourceIn, kind: str = "support") -> None:
+        """A source without the evidence a repeat adds. kind "echo": a
+        session repeating a memory it was shown, kept for the audit trail."""
         with write_lock:
-            self._add_source(memory_id, src, "support", time.time())
+            self._add_source(memory_id, src, kind, time.time())
             self._conn.commit()
 
     def adjust_confidence(self, memory_id: str, delta: float) -> None:
@@ -545,10 +578,12 @@ class MemoryStore:
             self._conn.commit()
 
     def record_use(self, memory_ids: list[str], session_id: str, how: str) -> None:
-        """how: "hinted" or "opened"."""
+        """how: "hinted", "opened" or "searched" (listed by the session's
+        own search_memory: recorded so a repeat counts as an echo, but not
+        counted as a hint)."""
         if not memory_ids:
             return
-        col = "hinted" if how == "hinted" else "opened"
+        col = how if how in ("hinted", "searched") else "opened"
         now = time.time()
         with write_lock:
             for mid in memory_ids:
@@ -556,6 +591,8 @@ class MemoryStore:
                     "INSERT INTO memory_uses (memory_id, session_id, ts, how) VALUES (?,?,?,?)",
                     (mid, session_id, now, col),
                 )
+                if col == "searched":
+                    continue
                 self._conn.execute(
                     f"UPDATE memories SET {col} = {col} + 1, last_used = ? WHERE id = ?",
                     (now, mid),
@@ -587,6 +624,11 @@ class MemoryStore:
         """Take back a repeat: drop that session's supporting source and
         the evidence it added."""
         with write_lock:
+            self._conn.execute(
+                "DELETE FROM memory_sources WHERE memory_id = ? AND session_id = ? "
+                "AND kind = 'echo'",
+                (memory_id, session_id),
+            )
             cur = self._conn.execute(
                 "DELETE FROM memory_sources WHERE memory_id = ? AND session_id = ? AND kind = 'support'",
                 (memory_id, session_id),

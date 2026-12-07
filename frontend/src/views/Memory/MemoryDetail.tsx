@@ -105,6 +105,11 @@ export function MemoryDetail({ id }: { id: string }) {
               {' '}<Link to="/memory?tab=conflicts">Settle it now</Link>
             </div>
           ))}
+          {m.state === 'held' && m.reason && (
+            <div style={{ fontSize: 13, color: 'var(--ink)', background: 'var(--card2)', borderLeft: '3px solid var(--warn)', padding: '8px 10px', borderRadius: 'var(--r-sm)', marginBottom: 12, overflowWrap: 'anywhere' }}>
+              ▲ Out of use until you approve it. {m.reason}
+            </div>
+          )}
           {m.state === 'superseded' && (
             <div style={{ ...hint, marginBottom: 12 }}>
               No longer true since {m.superseded_at ? timeAgo(m.superseded_at) : 'a while ago'}.
@@ -138,7 +143,7 @@ export function MemoryDetail({ id }: { id: string }) {
       {sources.map(s => (
         <div key={s.id} style={rowLine}>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'baseline' }}>
-            <b style={{ color: 'var(--ink)', fontSize: 13.5 }}>{s.kind === 'first' ? 'First seen' : 'Backed up'}</b>
+            <b style={{ color: 'var(--ink)', fontSize: 13.5 }}>{s.kind === 'first' ? 'First seen' : s.kind === 'echo' ? 'Repeated after being shown it (not counted)' : 'Backed up'}</b>
             {s.session_id
               ? <Link to={`/agent/${encodeURIComponent(s.session_id)}`} style={{ fontWeight: 600, fontSize: 13.5 }}>{s.label || s.session_name || s.session_id}</Link>
               : <span style={{ fontWeight: 600, fontSize: 13.5, color: 'var(--ink)' }}>{s.label}</span>}

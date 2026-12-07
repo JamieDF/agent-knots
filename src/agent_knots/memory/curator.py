@@ -182,7 +182,11 @@ FUTURE sessions, beyond this one task:
 - lesson: a mistake to avoid, and why
 
 Leave out: anything only about this task's progress, things any agent already knows, guesses, \
-and secrets or keys. Do include a lasting rule or fact again when this excerpt shows it again, \
+and secrets or keys. Leave out an agent's claims about the current state of the code (a file is \
+stale, a feature is missing or broken, a branch isn't merged) unless the excerpt shows it \
+checking; code changes, and an unchecked claim spreads to every later session. Leave out what \
+the agent only repeats from a memory hint it was given: that isn't new evidence. \
+Do include a lasting rule or fact again when this excerpt shows it again, \
 or shows a different way of doing it: memory counts each session that backs something up. Most excerpts hold nothing worth keeping; then return an empty list. Keep \
 at most 5, the most useful first.
 

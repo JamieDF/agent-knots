@@ -58,6 +58,7 @@ export function UnapprovedTab({ names, onChanged }: { names: Record<string, stri
             {m.state === 'conflict' && <Badge tone="warn">▲ in conflict</Badge>}
             <span style={hint}>{scopeLabel(m.scope, names)} · {originText(m.origin)}</span>
           </div>
+          {m.state === 'held' && m.reason && <div style={{ ...hint, fontSize: 13, marginBottom: 4, overflowWrap: 'anywhere' }}>{m.reason}</div>}
           <Link to={`/memory/${encodeURIComponent(m.id)}`} style={{ display: 'block', fontWeight: 600, color: 'var(--ink)', overflowWrap: 'anywhere', marginBottom: 8, textDecoration: 'none' }}>
             <span style={{ ...mono, marginRight: 6 }}>{m.id}</span>{m.hint}
           </Link>
@@ -150,6 +151,7 @@ const OUTCOME: Record<string, string> = {
   added: 'added', updated: 'updated', repeat: 'repeat', exception: 'skipped as an exception', conflict: 'conflict opened',
   replaced: 'replaced an older one', per_workspace: 'added for one workspace', keep_old: 'kept the old way',
   take_new: 'took the new way', both: 'kept both', merged: 'merged',
+  'disputed (held)': 'disputed, out of use until you look', 'disputed (flagged)': 'disputed, still in use (yours)',
 }
 
 function ActivityRow({ a, onUndo }: { a: MemoryActivity; onUndo: () => void }) {
