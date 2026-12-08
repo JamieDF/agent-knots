@@ -314,14 +314,24 @@ class MemoryStore:
         return r is not None
 
     def was_shown(self, memory_id: str, session_id: str) -> bool:
-        """Whether the session was shown this memory (hinted, found by its
-        search, or opened). What it then says about it is an echo, not
-        fresh evidence."""
+        """Whether the session, or the lead that started it, was shown this
+        memory (hinted, found by a search, or opened). What it then says
+        about it is an echo, not fresh evidence."""
         if not session_id:
             return False
+        # A lead's hint reaches its workers through their briefs: a worker
+        # repeating what its lead (or the lead's lead) was shown is an echo too.
+        ids = [session_id]
+        for _ in range(3):
+            row = self._conn.execute("SELECT parent_id FROM sessions WHERE id = ?",
+                                     (ids[-1],)).fetchone()
+            if not row or not row[0] or row[0] in ids:
+                break
+            ids.append(row[0])
+        marks = ",".join("?" * len(ids))
         r = self._conn.execute(
-            "SELECT 1 FROM memory_uses WHERE memory_id = ? AND session_id = ? LIMIT 1",
-            (memory_id, session_id),
+            f"SELECT 1 FROM memory_uses WHERE memory_id = ? AND session_id IN ({marks}) LIMIT 1",
+            (memory_id, *ids),
         ).fetchone()
         return r is not None
 

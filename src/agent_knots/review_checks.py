@@ -12,9 +12,11 @@ writer. Around the command it keeps the writer's work safe:
 
 - Before: every file git doesn't ignore that differs from HEAD (changed,
   staged or new) is copied aside, with git's index, and HEAD is noted.
-- After: the index goes back first (a command that runs `git add`, as
-  lint-staged hooks do, would otherwise make a checkout restore its own
-  change). Then any of those files the command changed or removed is put
+- After: HEAD goes back first (a command that commits, or checks out
+  another branch, would otherwise leave the writer on a different
+  commit; its commits stay reachable in the reflog). Then the index (a
+  command that runs `git add`, as lint-staged hooks do, would otherwise
+  make a checkout restore its own change). Then any of those files the command changed or removed is put
   back; any tracked file it changed is checked out again; any new file
   it made that git doesn't ignore is removed. Content and the exec bit
   both count as a change. Ignored files (caches, coverage, build output)
@@ -137,6 +139,9 @@ class _Guard:
         self.root = Path(top.stdout.decode().strip())
         head = _git(wd, "rev-parse", "HEAD")
         self.head = head.stdout.decode().strip() if head.returncode == 0 else ""
+        sym = _git(wd, "symbolic-ref", "-q", "HEAD")
+        # "" when HEAD is detached.
+        self.branch = sym.stdout.decode().strip() if sym.returncode == 0 else ""
         self.before: dict[str, str | None] = {}
         self.backup = Path(tempfile.mkdtemp(prefix="agent-knots-check-"))
         total = 0
@@ -185,9 +190,36 @@ class _Guard:
             return True
         return False
 
+    def _restore_head(self) -> bool:
+        """Put HEAD (and the writer's branch) back where they were."""
+        if not self.head:
+            return False
+        root = str(self.root)
+        sym = _git(root, "symbolic-ref", "-q", "HEAD")
+        branch_now = sym.stdout.decode().strip() if sym.returncode == 0 else ""
+        moved = False
+        if self.branch:
+            if branch_now != self.branch:
+                _git(root, "symbolic-ref", "HEAD", self.branch)
+                moved = True
+            tip = _git(root, "rev-parse", "-q", "--verify", self.branch).stdout.decode().strip()
+            if tip != self.head:
+                _git(root, "update-ref", "-m", "run_check: put back", self.branch, self.head)
+                moved = True
+        else:
+            now = _git(root, "rev-parse", "HEAD").stdout.decode().strip()
+            if branch_now or now != self.head:
+                # --no-deref detaches HEAD again if the command checked out a branch.
+                _git(root, "update-ref", "--no-deref", "-m", "run_check: put back", "HEAD",
+                     self.head)
+                moved = True
+        return moved
+
     def restore(self) -> list[str]:
         """Put the writer's work back. Returns what had to be put back."""
         put_back: list[str] = []
+        if self._restore_head():
+            put_back.append("(HEAD: the command committed or switched branch)")
         if self._restore_index():
             put_back.append("(git's staging area)")
         after = _dirty(str(self.root))
@@ -224,12 +256,6 @@ class _Guard:
                 _prune_empty(path.parent, self.root)
             put_back.append(rel)
         return put_back
-
-    def head_moved(self) -> str:
-        if not self.head:
-            return ""
-        now = _git(str(self.root), "rev-parse", "HEAD").stdout.decode().strip()
-        return now if now != self.head else ""
 
     def close(self) -> None:
         shutil.rmtree(self.backup, ignore_errors=True)
@@ -279,6 +305,9 @@ def _run_guarded(
                 # The writer started a turn while the check ran: what changed
                 # may be its own new edits, which a restore would destroy.
                 left = guard.changed()
+                now = _git(str(guard.root), "rev-parse", "HEAD").stdout.decode().strip()
+                if guard.head and now != guard.head:
+                    left.insert(0, "HEAD (now at a different commit)")
                 if left:
                     shown = ", ".join(left[:10]) + (f" and {len(left) - 10} more"
                                                     if len(left) > 10 else "")
@@ -298,11 +327,6 @@ def _run_guarded(
                 f"The command changed {len(put_back)} file(s) in the writer's tree; they were "
                 f"put back as they were: {shown}. Results that depended on those changes "
                 "may not hold.")
-        moved = guard.head_moved()
-        if moved:
-            result["warning"] = (
-                f"HEAD moved during the check (now {moved[:10]}). run_check doesn't undo "
-                "commits or branch switches; tell the user.")
         return result
     finally:
         guard.close()

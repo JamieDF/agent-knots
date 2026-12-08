@@ -183,3 +183,44 @@ def test_new_test_caches_are_left_quietly(repo):
                     str(repo), timeout=20)
     assert (repo / "__pycache__" / "a.pyc").exists()
     assert "put_back" not in r
+
+
+def _head(repo: Path) -> tuple[str, str]:
+    def out(*a: str) -> str:
+        return subprocess.run(["git", *a], cwd=repo, capture_output=True, text=True).stdout.strip()
+    return out("symbolic-ref", "-q", "HEAD"), out("rev-parse", "HEAD")
+
+
+def test_a_commit_by_the_command_is_put_back(repo):
+    before = _head(repo)
+    r = run_guarded("git add -A && git -c user.name=x -c user.email=x@x commit -qm sneaky",
+                    str(repo), timeout=20)
+    assert _head(repo) == before
+    assert (repo / "app.py").read_text() == "x = 2  # writer's edit\n"
+    assert (repo / "new_test.py").exists() and not (repo / "gone.py").exists()
+    assert _staged(repo) == ""
+    assert "HEAD" in r["put_back"]
+
+
+def test_a_branch_switch_is_put_back(repo):
+    _git(repo, "branch", "other")
+    _git(repo, "stash", "-u")
+    _git(repo, "checkout", "-q", "other")
+    (repo / "only_other.py").write_text("o\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "other")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "stash", "pop")
+    before = _head(repo)
+    run_guarded("git stash -u -q && git checkout -q other", str(repo), timeout=20)
+    assert _head(repo) == before
+    assert (repo / "app.py").read_text() == "x = 2  # writer's edit\n"
+    assert (repo / "new_test.py").exists()
+    assert not (repo / "only_other.py").exists()
+
+
+def test_detached_head_is_put_back(repo):
+    _git(repo, "checkout", "-q", "--detach")
+    before = _head(repo)
+    run_guarded("git checkout -q main", str(repo), timeout=20)
+    assert _head(repo) == before

@@ -9,7 +9,8 @@ All notable changes to agent-knots are documented here.
   get `run_check`, which runs a command such as the test suite in the
   writer's tree and then puts back anything it changed outside ignored
   files, so a reviewer can check the work without being able to edit it.
-  Git's staging area and the exec bit are put back too, anything the
+  Git's staging area, HEAD (a commit or branch switch) and the exec bit
+  are put back too, anything the
   command leaves running is stopped, checks on one tree take turns, and
   if the writer starts working mid-check nothing is put back over its
   edits. It waits while the writer is busy. The default Reviewer prompt now asks

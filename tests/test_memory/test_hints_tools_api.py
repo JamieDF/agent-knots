@@ -122,6 +122,21 @@ class TestWrongFacts:
         assert "echo" not in [s.kind for s in st.sources(m.id)]
         hints.forget("s-later")
 
+    def test_worker_repeating_its_leads_hint_is_an_echo(self, with_embeddings):
+        """A lead's hint reaches a worker through its brief: the worker
+        saying it again isn't fresh evidence either."""
+        st = memory_store()
+        m = self._agent_note(st)
+        st._conn.execute(
+            "INSERT INTO sessions (id, parent_id, state, started_at, updated_at, data) "
+            "VALUES ('w-1', 'lead-1', 'running', 0, 0, '{}')")
+        st._conn.commit()
+        st.record_use([m.id], "lead-1", "hinted")
+        saved = service.save(
+            st, hint="ADR 0002 in the repo is stale", kind="fact", saved_by="remember",
+            source=SourceIn(who="agent:w", session_id="w-1", project_id="ws-a"))
+        assert saved.echo and st.get(m.id).evidence == 1
+
     def test_search_then_remember_is_an_echo(self, with_embeddings):
         st = memory_store()
         m = self._agent_note(st)
