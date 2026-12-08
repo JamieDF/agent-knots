@@ -331,7 +331,9 @@ def _save(
 
 def _echo(store: MemoryStore, m: Memory, source: SourceIn) -> bool:
     """Whether this source only repeats a memory its session was shown."""
-    return (bool(source.session_id) and source.who != "you"
+    # The user's own words are evidence even in a session that was shown
+    # the memory: they're confirming it, not echoing a note.
+    return (bool(source.session_id) and source.who not in ("you", "curator:user")
             and store.was_shown(m.id, source.session_id))
 
 
@@ -420,7 +422,7 @@ def dispute(store: MemoryStore, memory_id: str, why: str, *, who: str,
     first = store.first_sources([m.id]).get(m.id)
     undo = [{"op": "fields", "id": m.id, "state": m.state, "reason": m.reason,
              "confidence": m.confidence}]
-    if m.approved or (first is not None and first.who == "you"):
+    if m.approved or (first is not None and first.who in ("you", "curator:user")):
         store.adjust_confidence(m.id, -0.2)
         outcome = "flagged"
         title = f"{agent} says your memory {m.id} is wrong"

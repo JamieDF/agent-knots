@@ -187,6 +187,33 @@ class TestWrongFacts:
         assert "Say what you checked" in dispute(memory_id=m.id, why="  ")
         hints.forget("s-n")
 
+    def test_what_the_user_said_isnt_called_an_agent_note(self, with_embeddings):
+        """The curator picking up the user's own words: agents are told it's
+        the user's, a dispute only flags it, and the user saying it again in
+        a session that was hinted it still counts."""
+        st = memory_store()
+        m = service.save(
+            st, hint="Jamie wants small PRs", kind="preference", saved_by="curator",
+            said_by_user=True,
+            source=SourceIn(who="curator:user", session_id="s-u1", project_id="ws-a")).memory
+        hits = hints.prepare_start("s-u2", "Jamie wants small PRs", "ws-a")
+        line = next(x for x in hints.render(hits).splitlines() if f"[{m.id}]" in x)
+        assert "the user said so on 20" in line and "agent note" not in line
+        again = service.save(
+            st, hint="Jamie wants small PRs", kind="preference", saved_by="curator",
+            said_by_user=True,
+            source=SourceIn(who="curator:user", session_id="s-u2", project_id="ws-a"))
+        assert not again.echo and st.get(m.id).evidence == 2
+        outcome, _ = service.dispute(st, m.id, "the user asked for one big PR", who="agent:x")
+        assert outcome == "flagged" and st.get(m.id).state == "active"
+        hints.forget("s-u2")
+
+    def test_searched_rows_stay_out_of_activity(self, with_embeddings):
+        st = _seed()
+        st.record_use(["m-1"], "s-q", "searched")
+        assert st.uses("m-1") == []
+        assert st.get("m-1").hinted == 0
+
     def test_dispute_keeps_the_users_own(self, with_embeddings):
         st = _seed()
         *_, dispute = make_memory_tools(None, "s-check2", None)

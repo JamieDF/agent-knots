@@ -40,7 +40,7 @@ def _store() -> Any:
 CAUTION = ("Notes from agents are what an earlier session concluded, not checked facts, and "
            "the code may have changed since. Check anything about the current state of the "
            "code before you rely on it or repeat it; if one turns out wrong, call "
-           "dispute_memory(id, why).")
+           "dispute_memory(id, why) so later sessions aren't told it again.")
 
 
 def provenance(m: Any, first: Any | None) -> str:
@@ -49,6 +49,9 @@ def provenance(m: Any, first: Any | None) -> str:
         return "checked by the user"
     if first is not None and first.who == "you":
         return "from the user"
+    if first is not None and first.who == "curator:user":
+        day = time.strftime("%Y-%m-%d", time.localtime(first.ts)) if first.ts else ""
+        return f"the user said so{' on ' + day if day else ''}"
     # A date, not "3 days ago": the start hints sit in the system prompt,
     # which should read the same on every turn.
     when = ""
@@ -145,7 +148,8 @@ def message_note(hits: list[Hit]) -> str:
         return ""
     firsts = _firsts(hits)
     return ("[Related memories for this message. Open one with recall_memory(id) if it "
-            "looks relevant. Agent notes are unchecked: verify claims about the code.]\n"
+            "looks relevant. Agent notes are unchecked: verify claims about the code, and if you "
+            "find one wrong, call dispute_memory(id, why) so it isn't hinted again.]\n"
             + "\n".join(_line(h, firsts.get(h.memory.id)) for h in hits))
 
 

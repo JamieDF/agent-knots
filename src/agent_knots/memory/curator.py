@@ -543,7 +543,10 @@ def _read_session(store: MemoryStore, provider: ProviderConfig, judge: service.J
             break
         day = time.strftime("%Y-%m-%d", time.localtime(stamps.get(first, u.last_ts)))
         for f in extract(provider, text, u.label, day, u.project_id):
-            src = SourceIn(who="curator", session_id=u.session_id, task_id=u.task_id,
+            # "curator:user": the user said it, the curator picked it up.
+            # Agents are told it's the user's word, not an agent's note.
+            src = SourceIn(who="curator:user" if f["said_by_user"] else "curator",
+                           session_id=u.session_id, task_id=u.task_id,
                            project_id=u.project_id, label=u.label, quote=f["quote"],
                            event_from=first, event_to=last)
             try:

@@ -11,14 +11,22 @@ virtualenv, node_modules and build caches work as they do for the
 writer. Around the command it keeps the writer's work safe:
 
 - Before: every file git doesn't ignore that differs from HEAD (changed,
-  staged or new) is copied aside, and HEAD is noted.
-- After: any of those files the command changed or removed is put back;
-  any tracked file it changed is checked out again; any new file it made
-  that git doesn't ignore is removed. Ignored files (caches, coverage,
-  build output) are left as they are, since that's what a test run
-  normally writes.
-- It refuses to run while the writer is busy, so it can't put back an
-  edit the writer makes at the same moment.
+  staged or new) is copied aside, with git's index, and HEAD is noted.
+- After: the index goes back first (a command that runs `git add`, as
+  lint-staged hooks do, would otherwise make a checkout restore its own
+  change). Then any of those files the command changed or removed is put
+  back; any tracked file it changed is checked out again; any new file
+  it made that git doesn't ignore is removed. Content and the exec bit
+  both count as a change. Ignored files (caches, coverage, build output)
+  are left as they are, since that's what a test run normally writes.
+- Anything the command left running in the background is stopped before
+  the tree is checked, so it can't write afterwards.
+- One check at a time per tree: a second waits, so it can't back up the
+  first one's half-done changes as if they were the writer's work.
+- It refuses to start while the writer is busy, and if the writer starts
+  a turn while the check runs, nothing is put back over it: the reviewer
+  is told which files the command changed instead. Only a gap of a few
+  milliseconds between that last look and the restore is left.
 
 Like the shell tool, this bounds what the command leaves behind in the
 tree, not what it can do while it runs: it is not a security boundary
@@ -32,6 +40,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -42,6 +51,30 @@ from strands.tools import tool as _tool_dec
 # check. Past this much, the check is refused rather than copying a huge
 # tree on every call.
 MAX_BACKUP_BYTES = 200 << 20
+
+
+# One check at a time per tree (real path -> lock).
+_tree_locks: dict[str, threading.Lock] = {}
+_tree_locks_guard = threading.Lock()
+
+
+def _tree_lock(wd: str) -> threading.Lock:
+    key = os.path.realpath(wd)
+    with _tree_locks_guard:
+        return _tree_locks.setdefault(key, threading.Lock())
+
+
+# Test runs write these even in repos that forgot to ignore them. A new
+# one is left in place and not reported, like an ignored file: removing it
+# only makes noise ("put back 14 files") that reads as if the work changed.
+CACHE_DIRS = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+                        ".hypothesis"})
+CACHE_FILES = frozenset({".coverage"})
+
+
+def _is_cache(rel: str) -> bool:
+    parts = Path(rel).parts
+    return bool(parts) and (parts[-1] in CACHE_FILES or any(p in CACHE_DIRS for p in parts[:-1]))
 
 
 class CheckError(RuntimeError):
@@ -82,7 +115,8 @@ def _digest(path: Path) -> str | None:
             return "link:" + os.readlink(path)
         if not path.is_file():
             return None
-        h = hashlib.sha256()
+        # git tracks the exec bit, so a chmod +x is a change too.
+        h = hashlib.sha256(b"x" if path.stat().st_mode & 0o111 else b"-")
         with path.open("rb") as f:
             for block in iter(lambda: f.read(1 << 20), b""):
                 h.update(block)
@@ -107,6 +141,12 @@ class _Guard:
         self.backup = Path(tempfile.mkdtemp(prefix="agent-knots-check-"))
         total = 0
         try:
+            idx = _git(wd, "rev-parse", "--git-path", "index")
+            self.index = ((Path(wd) / idx.stdout.decode().strip()).resolve()
+                          if idx.returncode == 0 else None)
+            self.index_copy = self.backup.parent / (self.backup.name + ".index")
+            if self.index is not None and self.index.is_file():
+                shutil.copy2(self.index, self.index_copy)
             for rel in _dirty(str(self.root)):
                 src = self.root / rel
                 self.before[rel] = _digest(src)
@@ -124,9 +164,32 @@ class _Guard:
             self.close()
             raise
 
+    def changed(self) -> list[str]:
+        """What the command changed, without putting anything back."""
+        after = set(_dirty(str(self.root)))
+        return sorted(rel for rel in set(self.before) | after
+                      if (rel in self.before and _digest(self.root / rel) != self.before[rel])
+                      or (rel not in self.before and not _is_cache(rel)))
+
+    def _restore_index(self) -> bool:
+        if self.index is None:
+            return False
+        if self.index_copy.is_file():
+            if _digest(self.index) == _digest(self.index_copy):
+                return False
+            shutil.copy2(self.index_copy, self.index)
+            return True
+        if self.index.exists():
+            # There was no index before (a repo with nothing added yet).
+            self.index.unlink()
+            return True
+        return False
+
     def restore(self) -> list[str]:
         """Put the writer's work back. Returns what had to be put back."""
         put_back: list[str] = []
+        if self._restore_index():
+            put_back.append("(git's staging area)")
         after = _dirty(str(self.root))
         for rel in sorted(set(self.before) | set(after)):
             path = self.root / rel
@@ -149,8 +212,11 @@ class _Guard:
                 put_back.append(rel)
                 continue
             # Clean before the check: a tracked file goes back to what git
-            # has; a new file the command made is removed.
+            # has; a new file the command made is removed, unless it's a
+            # test cache.
             tracked = _git(str(self.root), "ls-files", "--error-unmatch", "--", rel).returncode == 0
+            if not tracked and _is_cache(rel):
+                continue
             if tracked:
                 _git(str(self.root), "checkout", "--", rel)
             elif path.is_symlink() or path.is_file():
@@ -167,6 +233,9 @@ class _Guard:
 
     def close(self) -> None:
         shutil.rmtree(self.backup, ignore_errors=True)
+        copy = getattr(self, "index_copy", None)
+        if copy is not None and copy.exists():
+            copy.unlink()
 
 
 def _prune_empty(directory: Path, root: Path) -> None:
@@ -180,10 +249,19 @@ def _prune_empty(directory: Path, root: Path) -> None:
 
 def run_guarded(
     command: str, working_dir: str, *, timeout: int, max_output: int | None = None,
-    env: dict[str, str] | None = None,
+    env: dict[str, str] | None = None, writer_busy: Callable[[], bool] = lambda: False,
 ) -> dict[str, Any]:
     """Run command in working_dir and put back any change it makes to work
     git doesn't ignore. See the module docstring."""
+    with _tree_lock(working_dir):
+        return _run_guarded(command, working_dir, timeout=timeout, max_output=max_output,
+                            env=env, writer_busy=writer_busy)
+
+
+def _run_guarded(
+    command: str, working_dir: str, *, timeout: int, max_output: int | None,
+    env: dict[str, str] | None, writer_busy: Callable[[], bool],
+) -> dict[str, Any]:
     from agent_knots.sandbox_tools import run_confined
 
     try:
@@ -194,12 +272,25 @@ def run_guarded(
         return {"error": f"couldn't prepare the check: {exc}"}
     try:
         result = run_confined(command, cwd=working_dir, timeout=timeout,
-                              max_output=max_output, env=env)
+                              max_output=max_output, env=env, kill_leftovers=True)
+        put_back: list[str] = []
         try:
-            put_back = guard.restore()
+            if writer_busy():
+                # The writer started a turn while the check ran: what changed
+                # may be its own new edits, which a restore would destroy.
+                left = guard.changed()
+                if left:
+                    shown = ", ".join(left[:10]) + (f" and {len(left) - 10} more"
+                                                    if len(left) > 10 else "")
+                    result["warning"] = (
+                        "The writer started working during the check, so nothing was put "
+                        f"back. These files changed while it ran (by the command or by the "
+                        f"writer): {shown}. Tell the user if the command may have changed "
+                        "them.")
+            else:
+                put_back = guard.restore()
         except (OSError, subprocess.SubprocessError, CheckError) as exc:
             result["warning"] = f"Couldn't check the tree afterwards: {exc}"
-            put_back = []
         if put_back:
             shown = ", ".join(put_back[:10]) + (f" and {len(put_back) - 10} more"
                                                  if len(put_back) > 10 else "")
@@ -255,7 +346,8 @@ def make_run_check_tool(
         rs = runs.load()
         timeout, note = resolve_timeout(timeout_seconds, rs)
         env = env_provider() if env_provider else None
-        result = run_guarded(command, working_dir, timeout=timeout, env=env)
+        result = run_guarded(command, working_dir, timeout=timeout, env=env,
+                             writer_busy=writer_busy)
         if note:
             result["note"] = note
         return cap_streams(result, rs.tool_output_chars, session_id)

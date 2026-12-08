@@ -41,7 +41,9 @@ write_lock = db_lock
 @dataclass
 class SourceIn:
     """Where a memory, or a repeat of one, came from."""
-    who: str = ""          # "you", "curator" or "agent:<name>"
+    # "you", "curator", "curator:user" (the user said it in a session and
+    # the curator picked it up) or "agent:<name>"
+    who: str = ""
     session_id: str = ""
     task_id: str = ""
     project_id: str = ""

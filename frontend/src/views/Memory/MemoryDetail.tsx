@@ -15,6 +15,7 @@ const rowLine: React.CSSProperties = { padding: '8px 0', borderTop: 'var(--bw) s
 function who(w: string): string {
   if (w === 'you') return 'you'
   if (w === 'curator') return 'curator'
+  if (w === 'curator:user') return 'you, picked up by the curator'
   return w.startsWith('agent:') ? w.slice(6) : w || 'unknown'
 }
 

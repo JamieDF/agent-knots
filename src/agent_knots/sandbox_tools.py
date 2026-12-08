@@ -74,6 +74,7 @@ def _resource_preexec(timeout: int):
 def run_confined(
     command: str, cwd: str | None, timeout: int = 60,
     max_output: int | None = None, env: dict[str, str] | None = None,
+    kill_leftovers: bool = False,
 ) -> dict:
     """Run a shell command with basic resource limits and full process-tree
     cleanup on timeout. See module docstring — this bounds resource usage
@@ -92,6 +93,9 @@ def run_confined(
             scrubbed out of stdout/stderr before they're returned (see
             scrub_secrets), so an `env` or an accidental `echo $VAR`
             can't leak a credential into the agent's context.
+        kill_leftovers: Also stop anything the command left running in its
+            process group once it exits (run_check, which must know nothing
+            is still writing when it checks the tree).
     """
     try:
         proc = subprocess.Popen(
@@ -105,6 +109,8 @@ def run_confined(
 
     try:
         stdout, stderr = proc.communicate(timeout=timeout)
+        if kill_leftovers:
+            _kill_process_tree(proc)
         return {
             "stdout": _truncate(scrub_secrets(stdout, env), max_output),
             "stderr": _truncate(scrub_secrets(stderr, env), max_output),

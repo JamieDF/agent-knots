@@ -70,7 +70,8 @@ def test_puts_back_every_change_to_the_work(repo):
 
 
 def test_leaves_ignored_files(repo):
-    r = run_guarded("mkdir -p .cache && echo c > .cache/x && echo l > run.log", str(repo), timeout=20)
+    cmd = "mkdir -p .cache && echo c > .cache/x && echo l > run.log"
+    r = run_guarded(cmd, str(repo), timeout=20)
     assert (repo / ".cache" / "x").exists()
     assert (repo / "run.log").exists()
     assert "put_back" not in r
@@ -97,3 +98,88 @@ def test_tool_schema_and_run(repo):
     assert out["stdout"].startswith("ok")
     assert "put_back" in out
     assert (repo / "app.py").read_text() == "x = 2  # writer's edit\n"
+
+
+def _staged(repo: Path) -> str:
+    return subprocess.run(["git", "diff", "--cached", "--name-only"], cwd=repo,
+                          capture_output=True, text=True).stdout
+
+
+def test_command_that_stages_is_put_back(repo):
+    """git checkout restores from the index: a command that runs git add
+    (lint-staged does) must not get its own change "restored"."""
+    cmd = "echo X >> clean.py && git add clean.py && echo Y >> app.py && git add app.py"
+    r = run_guarded(cmd, str(repo), timeout=20)
+    assert (repo / "clean.py").read_text() == "clean = True\n"
+    assert (repo / "app.py").read_text() == "x = 2  # writer's edit\n"
+    assert _staged(repo) == ""
+    assert "put_back" in r
+
+
+def test_writers_own_staged_work_survives(repo):
+    _git(repo, "add", "app.py")
+    run_guarded("git reset -q && echo hacked > app.py", str(repo), timeout=20)
+    assert _staged(repo) == "app.py\n"
+    assert (repo / "app.py").read_text() == "x = 2  # writer's edit\n"
+
+
+def test_exec_bit_is_put_back(repo):
+    r = run_guarded("chmod +x clean.py app.py", str(repo), timeout=20)
+    assert not (repo / "clean.py").stat().st_mode & 0o111
+    assert not (repo / "app.py").stat().st_mode & 0o111
+    assert "2 file(s)" in r["put_back"]
+
+
+def test_runs_from_a_subdirectory(repo):
+    (repo / "sub").mkdir()
+    (repo / "sub" / "t.py").write_text("t\n")
+    run_guarded("echo hacked > ../clean.py && echo X > t.py && git add -A", str(repo / "sub"),
+                timeout=20)
+    assert (repo / "clean.py").read_text() == "clean = True\n"
+    assert (repo / "sub" / "t.py").read_text() == "t\n"
+    assert _staged(repo) == ""
+
+
+def test_background_leftovers_are_stopped(repo):
+    """Something the command leaves running mustn't write after the restore."""
+    r = run_guarded("(sleep 1; echo late > clean.py) > /dev/null 2>&1 &", str(repo), timeout=20)
+    import time
+    time.sleep(1.5)
+    assert (repo / "clean.py").read_text() == "clean = True\n"
+    assert r["exit_code"] == 0
+
+
+def test_writer_starting_mid_check_is_not_overwritten(repo):
+    """If the writer starts a turn while the check runs, a restore could wipe
+    its new edits: report instead of putting back."""
+    busy = iter([False, True])
+    tool = make_run_check_tool(str(repo), writer_busy=lambda: next(busy, True))
+    out = _invoke(tool, command="echo writers-new-edit > clean.py")
+    assert (repo / "clean.py").read_text() == "writers-new-edit\n"
+    assert "nothing was put back" in out["warning"] and "clean.py" in out["warning"]
+    assert "put_back" not in out
+
+
+def test_two_checks_on_one_tree_take_turns(repo):
+    """A second check mustn't back up the first one's half-done change as
+    if it were the writer's work."""
+    import threading
+
+    cmds = ["echo one > clean.py; sleep 0.3", "sleep 0.5; echo two > clean.py"]
+    threads = [threading.Thread(target=run_guarded, args=(c, str(repo)), kwargs={"timeout": 20})
+               for c in cmds]
+    threads[0].start()
+    import time
+    time.sleep(0.1)
+    threads[1].start()
+    for t in threads:
+        t.join()
+    assert (repo / "clean.py").read_text() == "clean = True\n"
+
+
+def test_new_test_caches_are_left_quietly(repo):
+    """A repo that doesn't ignore __pycache__ mustn't get "put back" noise."""
+    r = run_guarded("mkdir -p __pycache__ && echo b > __pycache__/a.pyc && echo c > .coverage",
+                    str(repo), timeout=20)
+    assert (repo / "__pycache__" / "a.pyc").exists()
+    assert "put_back" not in r

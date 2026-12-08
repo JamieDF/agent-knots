@@ -60,6 +60,8 @@ def source_text(m: Any, working_dir: str | None = None) -> str:
         who = f"agent {first.who[6:]}"
     elif first is not None and first.who == "curator":
         who = "the curator, from a session transcript"
+    elif first is not None and first.who == "curator:user":
+        who = "the curator, from what the user said in a session"
     elif first is None:
         who = "unknown"
     where = f" in \"{first.label}\"" if first is not None and first.label else ""
@@ -70,6 +72,8 @@ def source_text(m: Any, working_dir: str | None = None) -> str:
         lines.append("The user has checked it.")
     elif first is not None and first.who == "you":
         lines.append("The user added it.")
+    elif first is not None and first.who == "curator:user":
+        lines.append("The user said it, but hasn't approved this wording.")
     else:
         lines.append("Not checked by the user: it's what an earlier session concluded.")
         if m.kind in ("fact", "howto") and first is not None:
@@ -160,7 +164,8 @@ def make_memory_tools(session_manager: Any, session_id: str, project_id: str | N
                  f"{hints.provenance(h.memory, firsts.get(h.memory.id))})"
                  for h in result.hits]
         return ("\n".join(lines) + "\n\nOpen one with recall_memory(id). Agent notes are "
-                "unchecked: verify claims about the code before relying on them.")
+                "unchecked: verify claims about the code before relying on them, and call "
+                "dispute_memory(id, why) for one you find wrong.")
 
     @_tool_dec(description="Open a memory by its id (such as m-41) to read it in full.")
     def recall_memory(memory_id: str) -> str:

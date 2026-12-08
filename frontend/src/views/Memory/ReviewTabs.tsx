@@ -14,7 +14,7 @@ const sectionLabel: React.CSSProperties = { fontSize: 12, fontWeight: 700, color
 
 function originText(o: MemorySource | null | undefined): string {
   if (!o) return 'origin not recorded'
-  const who = o.who === 'you' ? 'you' : o.who === 'curator' ? 'curator' : o.who.startsWith('agent:') ? `${o.who.slice(6)} remember()` : o.who || 'unknown'
+  const who = o.who === 'you' ? 'you' : o.who === 'curator' ? 'curator' : o.who === 'curator:user' ? 'you, picked up by the curator' : o.who.startsWith('agent:') ? `${o.who.slice(6)} remember()` : o.who || 'unknown'
   return `${who}${o.label ? ` · from “${o.label}”` : ''} · ${timeAgo(o.ts)}`
 }
 
