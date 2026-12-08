@@ -767,7 +767,7 @@ export interface MemoryHit {
 }
 
 export interface MemorySource {
-  id: number; kind: 'first' | 'support'; ts: number; who: string
+  id: number; kind: 'first' | 'support' | 'echo'; ts: number; who: string
   session_id: string; session_name: string; task_id: string; project_id: string
   label: string; quote: string
 }

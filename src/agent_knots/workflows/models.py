@@ -90,10 +90,11 @@ DEFAULT_ROLES: list[Role] = [
         description="Reviews the task when it enters Review.",
         trigger=Trigger.ENTERS_REVIEW,
         prompt="You are a code reviewer. Verify each acceptance criterion is "
-               "actually met before marking it, then log your findings. Do not "
-               "make changes unless asked.",
+               "actually met before marking it: read the diff, and run the tests "
+               "yourself with run_check rather than trusting the writer's word. "
+               "Then log your findings. Do not make changes unless asked.",
         tools=["read_task", "mark_criterion_met", "log_progress",
-               "read_file", "list_dir", "git_log", "git_diff"],
+               "read_file", "list_dir", "git_log", "git_diff", "run_check"],
         advisory=True,
     ),
 ]

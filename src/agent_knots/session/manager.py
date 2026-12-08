@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 import uuid
 from collections.abc import Callable
@@ -510,6 +511,17 @@ class SessionManager:
             from agent_knots.session.lead import make_repo_read_tools
 
             all_tools.extend(make_repo_read_tools(resolved_working_dir))
+            if resolved_working_dir:
+                # ...and a way to run the tests there: run_check puts back
+                # anything the command changes (review_checks.py).
+                from agent_knots.review_checks import make_run_check_tool
+
+                wd = str(resolved_working_dir)
+                all_tools.append(make_run_check_tool(
+                    wd, session_id,
+                    writer_busy=lambda: self._writer_busy(wd, session_id),
+                    env_provider=cred_env.get_env if cred_env else None,
+                ))
         # The model's context size, which late compaction measures against
         # (Settings → Models, else what its server reports, else the
         # default). Off the event loop: it may ask the server.
@@ -986,7 +998,9 @@ class SessionManager:
                     "exception": "Not saved, an exception to memory",
                     "conflict": "Saved to memory, in conflict with another",
                     "replaced": "Saved to memory, replacing an older one",
-                    "per_workspace": "Saved to memory for this workspace"}.get(
+                    "per_workspace": "Saved to memory for this workspace",
+                    "echo": "Repeated a memory it was shown (not counted as backing)",
+                    "disputed": "Reported a memory as wrong"}.get(
                 outcome, "Saved to memory")
             text = f"{what}: {memories[0].id}"
         else:
@@ -1937,6 +1951,16 @@ class SessionManager:
         if context_tokens:
             config["context_window_limit"] = context_tokens
         return OpenAIModel(model_id=provider.model, client_args=client_args or None, **config)
+
+    def _writer_busy(self, working_dir: str, own_id: str) -> bool:
+        """Whether a non-advisory session working in working_dir is mid-turn,
+        for run_check: it mustn't put back an edit made at the same time."""
+        want = os.path.realpath(working_dir)
+        return any(
+            s.id != own_id and not s.advisory and s.working_dir
+            and os.path.realpath(s.working_dir) == want and s.running
+            for s in self.active
+        )
 
     @staticmethod
     def _maybe_create_sandbox(resolved_working_dir: str | None) -> tuple[Any, list[int]]:

@@ -61,7 +61,7 @@ class TestHints:
 class TestTools:
     def test_search_recall_remember(self, with_embeddings):
         st = _seed()
-        search_memory, recall_memory, remember, _ = make_memory_tools(None, "sess4", "ws-a")
+        search_memory, recall_memory, remember, *_ = make_memory_tools(None, "sess4", "ws-a")
         out = search_memory(query="pytest uv sync")
         assert "[m-1]" in out and "recall_memory" in out
         text = recall_memory(memory_id="m-1")
@@ -82,8 +82,160 @@ class TestTools:
     def test_superseded_recall_says_so(self):
         st = _seed()
         st.supersede("m-1", "m-2", "Switched.")
-        _, recall_memory, _, _ = make_memory_tools(None, "sess5", None)
+        _, recall_memory, *_ = make_memory_tools(None, "sess5", None)
         assert "No longer true: replaced by m-2" in recall_memory(memory_id="m-1")
+
+
+class TestWrongFacts:
+    """An agent's wrong note mustn't get "confirmed" by the sessions it was
+    hinted to, and agents must see where a memory came from."""
+
+    def _agent_note(self, st):
+        return service.save(
+            st, hint="ADR 0002 in the repo is stale", kind="fact", saved_by="remember",
+            source=SourceIn(who="agent:lead", session_id="s-orig", project_id="ws-a",
+                            label="Tidy docs"),
+        ).memory
+
+    def test_echo_after_hint_adds_no_evidence(self, with_embeddings):
+        st = memory_store()
+        m = self._agent_note(st)
+        hits = hints.prepare_start("s-later", "is ADR 0002 stale in the repo", "ws-a")
+        assert m.id in {h.memory.id for h in hits}
+        before = st.get(m.id)
+        saved = service.save(
+            st, hint="ADR 0002 in the repo is stale", kind="fact", saved_by="curator",
+            source=SourceIn(who="curator", session_id="s-later", project_id="ws-a"))
+        after = st.get(m.id)
+        assert saved.outcome == "repeat" and saved.echo
+        assert "doesn't back it up" in saved.message()
+        assert (after.evidence, after.confidence) == (before.evidence, before.confidence)
+        assert [s.kind for s in st.sources(m.id)] == ["first", "echo"]
+        # A session that was never shown it still counts.
+        fresh = service.save(
+            st, hint="ADR 0002 in the repo is stale", kind="fact", saved_by="curator",
+            source=SourceIn(who="curator", session_id="s-other", project_id="ws-a"))
+        assert not fresh.echo and st.get(m.id).evidence == before.evidence + 1
+        # Undo takes the echo back out of the audit trail too.
+        from agent_knots.memory import conflicts
+        conflicts.apply_undo(st, saved.undo)
+        assert "echo" not in [s.kind for s in st.sources(m.id)]
+        hints.forget("s-later")
+
+    def test_worker_repeating_its_leads_hint_is_an_echo(self, with_embeddings):
+        """A lead's hint reaches a worker through its brief: the worker
+        saying it again isn't fresh evidence either."""
+        st = memory_store()
+        m = self._agent_note(st)
+        st._conn.execute(
+            "INSERT INTO sessions (id, parent_id, state, started_at, updated_at, data) "
+            "VALUES ('w-1', 'lead-1', 'running', 0, 0, '{}')")
+        st._conn.commit()
+        st.record_use([m.id], "lead-1", "hinted")
+        saved = service.save(
+            st, hint="ADR 0002 in the repo is stale", kind="fact", saved_by="remember",
+            source=SourceIn(who="agent:w", session_id="w-1", project_id="ws-a"))
+        assert saved.echo and st.get(m.id).evidence == 1
+
+    def test_search_then_remember_is_an_echo(self, with_embeddings):
+        st = memory_store()
+        m = self._agent_note(st)
+        search_memory, _, remember, *_ = make_memory_tools(None, "s-search", "ws-a")
+        assert f"[{m.id}]" in search_memory(query="ADR 0002 stale")
+        out = remember(hint="ADR 0002 in the repo is stale", kind="fact")
+        assert "doesn't back it up" in out
+        assert st.get(m.id).evidence == 1
+        # Searching isn't counted as a hint shown.
+        assert st.get(m.id).hinted == 0
+
+    def test_hints_and_recall_show_the_source(self, with_embeddings):
+        st = memory_store()
+        m = self._agent_note(st)
+        _seed()
+        hits = hints.prepare_start("s-src", "ADR 0002 stale; pytest uv sync", "ws-a")
+        text = hints.render(hits)
+        assert "dispute_memory" in text and "not checked facts" in text
+        line = next(x for x in text.splitlines() if f"[{m.id}]" in x)
+        assert "agent note from 20" in line and "unchecked" in line
+        user_line = next(x for x in text.splitlines() if "Running pytest" in x)
+        assert "checked by the user" in user_line
+        _, recall_memory, *_ = make_memory_tools(None, "s-src", "ws-a")
+        rec = recall_memory(memory_id=m.id)
+        assert "first saved by agent lead in \"Tidy docs\"" in rec
+        assert "Not checked by the user" in rec
+        hints.forget("s-src")
+
+    def test_recall_counts_commits_since(self, with_embeddings, tmp_path):
+        import subprocess
+
+        from agent_knots.memory.tools import source_text
+
+        st = memory_store()
+        m = self._agent_note(st)
+        st._conn.execute("UPDATE memory_sources SET ts = ts - 86400 WHERE memory_id = ?", (m.id,))
+        st._conn.commit()
+        for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@x", "commit",
+                                      "-q", "--allow-empty", "-m", "later"]):
+            subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+        assert "1 commit landed in this repo since" in source_text(st.get(m.id), str(tmp_path))
+        assert "landed" not in source_text(st.get(m.id), None)
+
+    def test_dispute_holds_an_agent_note(self, with_embeddings):
+        st = memory_store()
+        m = self._agent_note(st)
+        *_, dispute = make_memory_tools(None, "s-check", "ws-a")
+        assert dispute.tool_name == "dispute_memory"
+        out = dispute(memory_id=m.id, why="docs/adr/0002.md on main is current")
+        assert "out of use" in out
+        held = st.get(m.id)
+        assert held.state == "held" and "docs/adr/0002.md" in held.reason
+        assert held.confidence < m.confidence
+        act = st.activity(1)[0]
+        assert act["kind"] == "dispute" and act["can_undo"]
+        # Held memories aren't hinted any more.
+        later = hints.prepare_start("s-n", "ADR 0002 stale", "ws-a")
+        assert m.id not in {h.memory.id for h in later}
+        from agent_knots.memory import conflicts
+        conflicts.apply_undo(st, st.activity_undo(act["id"]))
+        assert st.get(m.id).state == "active"
+        assert dispute(memory_id="m-404", why="x") == "No memory 'm-404'."
+        assert "Say what you checked" in dispute(memory_id=m.id, why="  ")
+        hints.forget("s-n")
+
+    def test_what_the_user_said_isnt_called_an_agent_note(self, with_embeddings):
+        """The curator picking up the user's own words: agents are told it's
+        the user's, a dispute only flags it, and the user saying it again in
+        a session that was hinted it still counts."""
+        st = memory_store()
+        m = service.save(
+            st, hint="Jamie wants small PRs", kind="preference", saved_by="curator",
+            said_by_user=True,
+            source=SourceIn(who="curator:user", session_id="s-u1", project_id="ws-a")).memory
+        hits = hints.prepare_start("s-u2", "Jamie wants small PRs", "ws-a")
+        line = next(x for x in hints.render(hits).splitlines() if f"[{m.id}]" in x)
+        assert "the user said so on 20" in line and "agent note" not in line
+        again = service.save(
+            st, hint="Jamie wants small PRs", kind="preference", saved_by="curator",
+            said_by_user=True,
+            source=SourceIn(who="curator:user", session_id="s-u2", project_id="ws-a"))
+        assert not again.echo and st.get(m.id).evidence == 2
+        outcome, _ = service.dispute(st, m.id, "the user asked for one big PR", who="agent:x")
+        assert outcome == "flagged" and st.get(m.id).state == "active"
+        hints.forget("s-u2")
+
+    def test_searched_rows_stay_out_of_activity(self, with_embeddings):
+        st = _seed()
+        st.record_use(["m-1"], "s-q", "searched")
+        assert st.uses("m-1") == []
+        assert st.get("m-1").hinted == 0
+
+    def test_dispute_keeps_the_users_own(self, with_embeddings):
+        st = _seed()
+        *_, dispute = make_memory_tools(None, "s-check2", None)
+        out = dispute(memory_id="m-1", why="pytest runs fine without uv sync now")
+        assert "came from the user" in out
+        assert st.get("m-1").state == "active"
+        assert "your memory m-1" in st.activity(1)[0]["title"]
 
 
 # ── sessions ─────────────────────────────────────────────────────────────

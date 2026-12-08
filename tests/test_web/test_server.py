@@ -1607,7 +1607,7 @@ class TestRoleTriggers:
         reviewer = reviewer_sessions[0]
         assert reviewer.allowed_tools == {
             "read_task", "mark_criterion_met", "log_progress",
-            "read_file", "list_dir", "git_log", "git_diff",
+            "read_file", "list_dir", "git_log", "git_diff", "run_check",
         }
         assert reviewer.role == "reviewer"
 

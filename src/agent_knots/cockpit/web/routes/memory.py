@@ -411,7 +411,8 @@ def create_router() -> APIRouter:
         since = time.time() - 30 * DAY
         rows = store._conn.execute(
             "SELECT memory_id, SUM(how = 'hinted') AS h, SUM(how = 'opened') AS o FROM memory_uses "
-            "WHERE ts >= ? GROUP BY memory_id ORDER BY h DESC LIMIT 12", (since,)).fetchall()
+            "WHERE ts >= ? AND how IN ('hinted', 'opened') "
+            "GROUP BY memory_id ORDER BY h DESC LIMIT 12", (since,)).fetchall()
         mems = store.get_many([r["memory_id"] for r in rows])
         per = [{"memory": mems[r["memory_id"]].to_dict(), "hinted": int(r["h"] or 0),
                 "opened": int(r["o"] or 0)} for r in rows if r["memory_id"] in mems]
