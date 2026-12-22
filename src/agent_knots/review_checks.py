@@ -60,7 +60,7 @@ MAX_BACKUP_BYTES = 200 << 20
 # Writers in separate worktrees share a read lock; checks take the write lock
 # because they restore repository-wide refs.
 _tree_locks: dict[str, threading.Lock] = {}
-_repo_locks: dict[str, "_RepoLock"] = {}
+_repo_locks: dict[str, _RepoLock] = {}
 _tree_locks_guard = threading.Lock()
 
 
