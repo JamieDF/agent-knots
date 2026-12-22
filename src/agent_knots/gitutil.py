@@ -1025,14 +1025,27 @@ def remove_merged_worktree(
 def remove_worktree(repo: Path, path: Path) -> bool:
     """Remove a linked worktree of repo, uncommitted changes and all.
     The branch stays. Falls back to deleting the folder and pruning
-    when git won't. True if the folder is gone. Never raises."""
+    when git won't. Refuses symlinks, main checkouts, and worktrees
+    belonging to a different repository. True if the folder is gone.
+    Never raises."""
     try:
+        target = Path(path)
+        if target.is_symlink():
+            return False
+        target_main = main_repo_of(target)
         main = main_repo_of(repo) or repo
-        _run_git(main, ["worktree", "remove", "--force", str(path)], timeout=_BRANCH_TIMEOUT)
-        if Path(path).exists():
-            shutil.rmtree(path, ignore_errors=True)
+        resolved = target.resolve()
+        if (
+            target_main is None
+            or target_main.resolve() != main.resolve()
+            or resolved == target_main.resolve()
+        ):
+            return False
+        _run_git(main, ["worktree", "remove", "--force", str(resolved)], timeout=_BRANCH_TIMEOUT)
+        if resolved.exists():
+            shutil.rmtree(resolved, ignore_errors=True)
             _run_git(main, ["worktree", "prune"], timeout=_BRANCH_TIMEOUT)
-        return not Path(path).exists()
+        return not resolved.exists()
     except (OSError, subprocess.SubprocessError):
         return False
 
