@@ -55,6 +55,7 @@ def source_text(m: Any, working_dir: str | None = None) -> str:
     """Where a memory came from, and how far to trust it, for recall_memory."""
     store = _store()
     first = store.first_sources([m.id]).get(m.id)
+    updated = any(s.kind == "update" for s in store.sources(m.id))
     who = "the user"
     if first is not None and first.who.startswith("agent:"):
         who = f"agent {first.who[6:]}"
@@ -67,7 +68,8 @@ def source_text(m: Any, working_dir: str | None = None) -> str:
     where = f" in \"{first.label}\"" if first is not None and first.label else ""
     when = (f" on {time.strftime('%Y-%m-%d', time.localtime(first.ts))}"
             if first is not None and first.ts else "")
-    lines = [f"Source: first saved by {who}{where}{when}."]
+    source_action = "last updated by" if updated else "first saved by"
+    lines = [f"Source: {source_action} {who}{where}{when}."]
     if m.approved:
         lines.append("The user has checked it.")
     elif first is not None and first.who == "you":

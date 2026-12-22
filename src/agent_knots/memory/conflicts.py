@@ -119,6 +119,8 @@ def apply_undo(store: MemoryStore, steps: list[dict]) -> None:
                 store.delete(step["id"])
             elif op == "restore_version":
                 store.restore(step["id"], int(step["version"]))
+            elif op == "restore_sources":
+                store.restore_sources(step["sources"])
             elif op == "fields":
                 fields = {k: v for k, v in step.items() if k not in ("op", "id")}
                 store.restore_fields(step["id"], **fields)

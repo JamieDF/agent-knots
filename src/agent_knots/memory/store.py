@@ -40,7 +40,7 @@ write_lock = db_lock
 
 @dataclass
 class SourceIn:
-    """Where a memory, or a repeat of one, came from."""
+    """Where a memory, update or repeat came from."""
     # "you", "curator", "curator:user" (the user said it in a session and
     # the curator picked it up) or "agent:<name>"
     who: str = ""
@@ -58,7 +58,7 @@ class Source(SourceIn):
     id: int = 0
     memory_id: str = ""
     ts: float = 0.0
-    kind: str = "first"    # "first", "support" or "echo" (repeated after being shown it)
+    kind: str = "first"    # "first", "support", "echo" or "update"
 
 
 @dataclass
@@ -336,7 +336,7 @@ class MemoryStore:
         return r is not None
 
     def first_sources(self, memory_ids: list[str]) -> dict[str, Source]:
-        """Where each memory was first seen."""
+        """The source associated with each memory's current wording."""
         if not memory_ids:
             return {}
         marks = ",".join("?" * len(memory_ids))
@@ -443,8 +443,9 @@ class MemoryStore:
         self, memory_id: str, *, hint: str | None = None, summary: str | None = None,
         points: list[str] | None = None, kind: str | None = None, scope: str | None = None,
         how: str = "edit", embedding: list[float] | None = None, embed_model: str = "",
+        approved: bool | None = None, state: str | None = None, reason: str | None = None,
     ) -> Memory:
-        """Change a memory's text, kind or scope as a new version."""
+        """Change a memory's text, kind, scope or review status as a new version."""
         m = self.get(memory_id)
         if m is None:
             raise LookupError(memory_id)
@@ -457,16 +458,23 @@ class MemoryStore:
             raise ValueError("A memory needs a hint")
         new_kind = kind if kind in KINDS else m.kind
         new_scope = m.scope if scope is None else scope
+        new_approved = m.approved if approved is None else approved
+        new_state = m.state if state is None else state if state in STATES else m.state
+        new_reason = m.reason if reason is None else reason
         text_changed = (new_hint, new_summary, new_points) != (m.hint, m.summary, m.points)
-        if not text_changed and (new_kind, new_scope) == (m.kind, m.scope):
+        if (not text_changed and (new_kind, new_scope, new_approved, new_state, new_reason)
+                == (m.kind, m.scope, m.approved, m.state, m.reason)):
             return m
         now = time.time()
         with write_lock:
             self._conn.execute(
-                "UPDATE memories SET hint=?, summary=?, points=?, kind=?, scope=?, updated_at=? "
-                "WHERE id=?",
-                (new_hint, new_summary, json.dumps(new_points), new_kind, new_scope, now, memory_id),
+                "UPDATE memories SET hint=?, summary=?, points=?, kind=?, scope=?, approved=?, "
+                "state=?, reason=?, updated_at=? WHERE id=?",
+                (new_hint, new_summary, json.dumps(new_points), new_kind, new_scope,
+                 int(new_approved), new_state, new_reason, now, memory_id),
             )
+            if new_state != m.state:
+                self._graph_follow(memory_id, new_state, now)
             if text_changed:
                 # The old vector no longer matches the text; a new one (or
                 # the background fill) replaces it.
@@ -485,6 +493,63 @@ class MemoryStore:
             self._conn.commit()
             self._vectors = None
         return m2
+
+    def update_first_source(self, memory_id: str, source: SourceIn) -> list[dict[str, Any]]:
+        """Record who supplied the current wording while retaining prior provenance."""
+        now = time.time()
+        snapshots: dict[int, dict[str, Any]] = {}
+        with write_lock:
+            first = self._conn.execute(
+                "SELECT * FROM memory_sources WHERE memory_id = ? AND kind = 'first'",
+                (memory_id,),
+            ).fetchone()
+            if first is not None:
+                snapshots[int(first["id"])] = dict(first)
+                self._conn.execute(
+                    "UPDATE memory_sources SET kind = 'update' WHERE id = ?", (first["id"],))
+            current = None
+            if source.session_id:
+                current = self._conn.execute(
+                    "SELECT * FROM memory_sources WHERE memory_id = ? AND session_id = ? "
+                    "ORDER BY id DESC LIMIT 1",
+                    (memory_id, source.session_id),
+                ).fetchone()
+            if current is None:
+                self._add_source(memory_id, source, "first", now)
+                inserted = self._conn.execute(
+                    "SELECT * FROM memory_sources WHERE memory_id = ? AND kind = 'first' "
+                    "ORDER BY id DESC LIMIT 1",
+                    (memory_id,),
+                ).fetchone()
+                if inserted is not None:
+                    snapshots[int(inserted["id"])] = {"id": int(inserted["id"]), "created": True}
+            else:
+                snapshots.setdefault(int(current["id"]), dict(current))
+                self._conn.execute(
+                    "UPDATE memory_sources SET ts=?, kind='first', who=?, task_id=?, project_id=?, "
+                    "label=?, quote=?, event_from=?, event_to=? WHERE id=?",
+                    (now, source.who, source.task_id, source.project_id, source.label[:200],
+                     source.quote[:300], source.event_from, source.event_to, current["id"]),
+                )
+            self._conn.commit()
+        return list(snapshots.values())
+
+    def restore_sources(self, snapshots: list[dict[str, Any]]) -> None:
+        """Restore source rows changed by a memory edit, leaving other evidence intact."""
+        columns = ("memory_id", "ts", "kind", "who", "session_id", "task_id", "project_id",
+                   "label", "quote", "event_from", "event_to")
+        with write_lock:
+            for source in snapshots:
+                source_id = source.get("id")
+                if source.get("created"):
+                    self._conn.execute("DELETE FROM memory_sources WHERE id = ?", (source_id,))
+                    continue
+                self._conn.execute(
+                    "UPDATE memory_sources SET " + ", ".join(f"{col} = ?" for col in columns)
+                    + " WHERE id = ?",
+                    [source.get(col) for col in columns] + [source_id],
+                )
+            self._conn.commit()
 
     def restore(self, memory_id: str, version_id: int) -> Memory:
         v = next((v for v in self.versions(memory_id) if v.id == version_id), None)
