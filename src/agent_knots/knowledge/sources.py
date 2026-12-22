@@ -408,7 +408,7 @@ def _robots(
                   MAX_ROBOTS_BYTES, budget)
     except CrawlLimitError:
         raise
-    except httpx.HTTPError, SourceError:
+    except (httpx.HTTPError, SourceError):
         return None
     if r.status_code != 200:
         return None
@@ -450,7 +450,7 @@ def _crawl(src: Source, max_bytes: int, max_pages: int) -> tuple[list[Item], dic
                 r = _get(client, url, allow_private, max_bytes, budget, headers)
             except CrawlLimitError:
                 raise
-            except httpx.HTTPError, SourceError:
+            except (httpx.HTTPError, SourceError):
                 continue
             if r.status_code == 304:
                 # Unchanged: keep its old version so it's skipped, but we
