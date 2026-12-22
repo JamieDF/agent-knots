@@ -202,7 +202,7 @@ class CreateWorkspaceRequest(BaseModel):
     auto_assign: bool = False
     max_concurrent: int = 2
     custom_instructions: str = ""
-    read_repo_instructions: bool = True
+    read_repo_instructions: bool = False
 
 
 class PushBranchRequest(BaseModel):

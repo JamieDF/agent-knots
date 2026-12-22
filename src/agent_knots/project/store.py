@@ -55,7 +55,7 @@ def project_from_dict(data: dict[str, Any]) -> Project:
         max_concurrent=data.get("max_concurrent", 2),
         workflow=data.get("workflow", ""),
         custom_instructions=data.get("custom_instructions", ""),
-        read_repo_instructions=data.get("read_repo_instructions", True),
+        read_repo_instructions=data.get("read_repo_instructions", False),
         archived=data.get("archived", False),
         created_at=data.get("created_at", time.time()),
         updated_at=data.get("updated_at", time.time()),

@@ -6,11 +6,12 @@ import subprocess
 import time
 
 import httpx
+import pytest
 
 from agent_knots.knowledge import extract, ingest, sources
 from agent_knots.knowledge import settings as ksettings
 from agent_knots.knowledge.search import search
-from agent_knots.knowledge.store import Attachment
+from agent_knots.knowledge.store import Attachment, Source
 from agent_knots.storage import knowledge_store
 
 
@@ -123,6 +124,35 @@ class TestIndexing:
         paths = {d.path for d in st.documents(kb.id)[0]}
         assert "build/release.md" in paths and "keep.md" in paths
         assert "out/gen.md" not in paths and "node_modules/junk.md" not in paths
+
+    def test_folder_source_skips_symlink_files_and_directories(self, home, tmp_path):
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        secret = outside / "secret.md"
+        secret.write_text("# Secret\n\nThis should not be indexed.")
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        (docs / "linked.md").symlink_to(secret)
+        (docs / "linked-dir").symlink_to(outside, target_is_directory=True)
+
+        src = Source(id="s", kb_id="kb", kind="folder", location=str(docs))
+        items = sources._folder(docs, src, 1024 * 1024)
+        assert items == []
+
+    def test_folder_item_rechecks_path_before_reading(self, home, tmp_path):
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        item_path = docs / "notes.md"
+        item_path.write_text("# Notes\n\nSafe at first.")
+        src = Source(id="s", kb_id="kb", kind="folder", location=str(docs))
+        item = sources._folder(docs, src, 1024 * 1024)[0]
+        item_path.unlink()
+        secret = tmp_path / "secret.md"
+        secret.write_text("# Secret\n\nDo not read.")
+        item_path.symlink_to(secret)
+
+        with pytest.raises(OSError):
+            item.read()
 
     def test_touch_same_content(self, home, with_embeddings, docs):
         st, kb = _kb_with_folder(docs)

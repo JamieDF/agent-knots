@@ -13,6 +13,7 @@ import hashlib
 import ipaddress
 import os
 import socket
+import stat
 import subprocess
 import time
 import urllib.robotparser
@@ -128,13 +129,16 @@ def list_items(src: Source, max_bytes: int, max_pages: int = 200) -> tuple[list[
 def _folder(root: Path, src: Source, max_bytes: int, ignore: bool = True) -> list[Item]:
     if not root.is_dir():
         raise SourceError(f"Folder not found: {root}")
+    root = root.resolve()
     pats = ignore_patterns(src, root) if ignore else []
     items: list[Item] = []
     for dirpath, dirnames, filenames in os.walk(root):
         rel_dir = os.path.relpath(dirpath, root)
         rel_dir = "" if rel_dir == "." else rel_dir.replace(os.sep, "/")
         dirnames[:] = sorted(
-            d for d in dirnames if not _ignored(f"{rel_dir}/{d}".lstrip("/"), pats)
+            d for d in dirnames
+            if not _ignored(f"{rel_dir}/{d}".lstrip("/"), pats)
+            and _folder_path_is_safe(root, Path(dirpath) / d)
         )
         for name in sorted(filenames):
             rel = f"{rel_dir}/{name}".lstrip("/")
@@ -144,7 +148,11 @@ def _folder(root: Path, src: Source, max_bytes: int, ignore: bool = True) -> lis
                 continue
             full = Path(dirpath) / name
             try:
-                st = full.stat()
+                if not _folder_path_is_safe(root, full):
+                    continue
+                st = full.lstat()
+                if not stat.S_ISREG(st.st_mode):
+                    continue
             except OSError:
                 continue
             if st.st_size > max_bytes or st.st_size == 0:
@@ -154,10 +162,57 @@ def _folder(root: Path, src: Source, max_bytes: int, ignore: bool = True) -> lis
                     path=rel,
                     version=f"{st.st_mtime_ns}:{st.st_size}",
                     modified=st.st_mtime,
-                    read=lambda f=full: (f.read_bytes(), ""),
+                    read=lambda f=full, r=root: (_read_folder_file(r, f, max_bytes), ""),
                 )
             )
     return items
+
+
+def _folder_path_is_safe(root: Path, path: Path) -> bool:
+    try:
+        if path.is_symlink():
+            return False
+        resolved = path.resolve(strict=True)
+        return resolved != root and resolved.is_relative_to(root)
+    except (OSError, RuntimeError):
+        return False
+
+
+def _read_folder_file(root: Path, path: Path, max_bytes: int) -> bytes:
+    if not _folder_path_is_safe(root, path):
+        raise OSError(f"File is outside the source folder: {path}")
+    relative = path.relative_to(root)
+    directory_flags = (
+        os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    )
+    root_fd = os.open(root, directory_flags)
+    parent_fd = root_fd
+    fd = -1
+    try:
+        for part in relative.parts[:-1]:
+            next_fd = os.open(part, directory_flags, dir_fd=parent_fd)
+            if parent_fd != root_fd:
+                os.close(parent_fd)
+            parent_fd = next_fd
+        fd = os.open(
+            relative.parts[-1],
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+            dir_fd=parent_fd,
+        )
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(f"Not a regular file: {path}")
+        with os.fdopen(fd, "rb") as fh:
+            fd = -1
+            data = fh.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            raise OSError(f"File exceeds the {max_bytes}-byte limit: {path}")
+        return data
+    finally:
+        if fd >= 0:
+            os.close(fd)
+        if parent_fd != root_fd:
+            os.close(parent_fd)
+        os.close(root_fd)
 
 
 # ── a path in a workspace repo ─────────────────────────────────────────
