@@ -589,7 +589,10 @@ class SessionManager:
             advisory=advisory,
             _tree_writer=(
                 not advisory and resolved_working_dir is not None
-                and any(getattr(t, "tool_name", "") in {"editor", "shell"} for t in all_tools)
+                and any(
+                    getattr(t, "tool_name", "") in {"editor", "shell", "editor_tool", "shell_tool"}
+                    for t in all_tools
+                )
             ),
             allowed_tools=set(allowed_tools) if allowed_tools is not None else None,
             role=role,
