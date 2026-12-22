@@ -305,12 +305,30 @@ class TestStart:
         reviewer = await mgr.start(
             model="fake/model", api_key="fake-key", base_url="http://fake",
             working_dir=writer.working_dir, runtime_override="inprocess", advisory=True,
-            allowed_tools=["read_task", "log_progress", "read_file"],
+            allowed_tools=["read_task", "log_progress", "read_file", "run_check"],
         )
         names = set(reviewer._agent.tool_names)
         assert "run_check" in names and "read_file" in names
         assert "shell" not in names and "editor" not in names
         assert not mgr._writer_busy(writer.working_dir, reviewer.id)
+        await mgr.stop(reviewer.id)
+        await mgr.stop(writer.id)
+
+    @pytest.mark.asyncio
+    async def test_advisory_does_not_get_run_check_without_allowlist_permission(
+        self, home, sessions_dir, git_repo,
+    ):
+        mgr = SessionManager(sessions_dir)
+        writer = await mgr.start(
+            model="fake/model", api_key="fake-key", base_url="http://fake",
+            working_dir=str(git_repo), runtime_override="inprocess",
+        )
+        reviewer = await mgr.start(
+            model="fake/model", api_key="fake-key", base_url="http://fake",
+            working_dir=writer.working_dir, runtime_override="inprocess", advisory=True,
+            allowed_tools=["read_task", "read_file"],
+        )
+        assert "run_check" not in reviewer._agent.tool_names
         await mgr.stop(reviewer.id)
         await mgr.stop(writer.id)
 

@@ -74,6 +74,12 @@ class TestToolAllowlist:
         )
         assert isinstance(handler.before_tool_call(_tool_event("read_task")), Proceed)
 
+    def test_run_check_requires_explicit_permission(self):
+        handler = ModeInterventionHandler(
+            get_mode=lambda: "reviewer", get_allowed_tools=lambda: {"run_check"},
+        )
+        assert isinstance(handler.before_tool_call(_tool_event("run_check")), Proceed)
+
     def test_unlisted_tool_denied_even_in_agent_mode(self):
         """The allowlist restricts even a normally-unrestricted mode —
         it's not just an addition to the mode gate, it replaces it."""
@@ -91,15 +97,15 @@ class TestToolAllowlist:
         assert isinstance(handler.before_tool_call(_tool_event("read_task")), Proceed)
         assert isinstance(handler.before_tool_call(_tool_event("log_progress")), Proceed)
 
-    def test_memory_and_knowledge_tools_always_allowed(self):
-        """A reviewer or lead gets memory and doc hints: it must be able
-        to open them. None of these tools touch the working tree."""
+    def test_read_only_memory_and_knowledge_tools_always_allowed(self):
         handler = ModeInterventionHandler(
             get_mode=lambda: "agent", get_allowed_tools=lambda: {"read_file"},
         )
         for name in ("search_memory", "recall_memory", "list_kb", "search_kb", "read_kb",
                      "read_file", "git_diff"):
             assert isinstance(handler.before_tool_call(_tool_event(name)), Proceed), name
+        for name in ("remember", "dispute_memory", "add_to_kb", "run_check"):
+            assert isinstance(handler.before_tool_call(_tool_event(name)), Deny), name
         assert isinstance(handler.before_tool_call(_tool_event("editor_tool")), Deny)
 
     def test_allowlist_wins_over_agent_mode(self):

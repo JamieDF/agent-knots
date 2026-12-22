@@ -144,6 +144,7 @@ class Session:
     # or switch branches — the writer owns HEAD — and never take over the
     # task's assigned_to.
     advisory: bool = False
+    _tree_writer: bool = field(default=False, repr=False)
     # None = no allowlist, tool access follows mode as before. A set
     # restricts tool calls to exactly those names (plus
     # ALWAYS_ALLOWED_WITH_ALLOWLIST) regardless of mode — see
@@ -217,6 +218,7 @@ class Session:
     # A subagent posts its result to its parent at the end of each turn,
     # unless the parent is blocking on it (spawn_agent wait=true).
     _report_to_parent: bool = field(default=True, repr=False)
+    _writer_turn_active: bool = field(default=False, repr=False)
     # Sends that have been requested but haven't created their turn yet.
     # Counted as "running" so a message arriving in that gap queues
     # instead of starting a second turn alongside (send() yields before
@@ -511,7 +513,7 @@ class SessionManager:
             from agent_knots.session.lead import make_repo_read_tools
 
             all_tools.extend(make_repo_read_tools(resolved_working_dir))
-            if resolved_working_dir:
+            if resolved_working_dir and allowed_tools and "run_check" in allowed_tools:
                 # ...and a way to run the tests there: run_check puts back
                 # anything the command changes (review_checks.py).
                 from agent_knots.review_checks import make_run_check_tool
@@ -520,7 +522,6 @@ class SessionManager:
                 all_tools.append(make_run_check_tool(
                     wd, session_id,
                     writer_busy=lambda: self._writer_busy(wd, session_id),
-                    env_provider=cred_env.get_env if cred_env else None,
                 ))
         # The model's context size, which late compaction measures against
         # (Settings → Models, else what its server reports, else the
@@ -586,6 +587,10 @@ class SessionManager:
             worktree_created=branch_result.worktree_created,
             branch_base=branch_result.base,
             advisory=advisory,
+            _tree_writer=(
+                not advisory and resolved_working_dir is not None
+                and any(getattr(t, "tool_name", "") in {"editor", "shell"} for t in all_tools)
+            ),
             allowed_tools=set(allowed_tools) if allowed_tools is not None else None,
             role=role,
             parent_id=parent_id,
@@ -1181,6 +1186,24 @@ class SessionManager:
     # ── internals ─────────────────────────────────────────────────────────
 
     async def _run_agent(
+        self,
+        session: Session,
+        agent: Agent,
+        prompt: str,
+    ) -> None:
+        if not session._tree_writer or not session.working_dir:
+            await self._run_agent_turn(session, agent, prompt)
+            return
+        from agent_knots.review_checks import writer_tree_turn
+
+        async with writer_tree_turn(session.working_dir):
+            session._writer_turn_active = True
+            try:
+                await self._run_agent_turn(session, agent, prompt)
+            finally:
+                session._writer_turn_active = False
+
+    async def _run_agent_turn(
         self,
         session: Session,
         agent: Agent,
@@ -1958,7 +1981,7 @@ class SessionManager:
         want = os.path.realpath(working_dir)
         return any(
             s.id != own_id and not s.advisory and s.working_dir
-            and os.path.realpath(s.working_dir) == want and s.running
+            and os.path.realpath(s.working_dir) == want and s._writer_turn_active
             for s in self.active
         )
 

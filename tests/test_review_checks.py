@@ -224,3 +224,145 @@ def test_detached_head_is_put_back(repo):
     before = _head(repo)
     run_guarded("git checkout -q main", str(repo), timeout=20)
     assert _head(repo) == before
+
+
+def test_restores_file_replaced_by_directory(repo):
+    run_guarded("rm app.py && mkdir app.py && echo junk > app.py/child.py",
+                str(repo), timeout=20)
+    assert (repo / "app.py").read_text() == "x = 2  # writer's edit\n"
+
+
+def test_restore_does_not_follow_replaced_parent_symlink(repo, tmp_path):
+    package = repo / "pkg"
+    package.mkdir()
+    tracked = package / "file.py"
+    tracked.write_text("base\n")
+    _git(repo, "add", "pkg/file.py")
+    _git(repo, "commit", "-qm", "add package")
+    tracked.write_text("writer edit\n")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret = outside / "file.py"
+    secret.write_text("must remain untouched\n")
+    command = f"rm -rf pkg && ln -s {outside} pkg"
+
+    run_guarded(command, str(repo), timeout=20)
+
+    assert not (repo / "pkg").is_symlink()
+    assert tracked.read_text() == "writer edit\n"
+    assert secret.read_text() == "must remain untouched\n"
+
+
+def test_restores_refs_stash_and_git_exclude(repo):
+    exclude = Path(subprocess.run(
+        ["git", "rev-parse", "--git-path", "info/exclude"], cwd=repo,
+        check=True, capture_output=True, text=True,
+    ).stdout.strip())
+    if not exclude.is_absolute():
+        exclude = repo / exclude
+    before_exclude = exclude.read_bytes() if exclude.exists() else None
+    before_refs = subprocess.run(
+        ["git", "for-each-ref", "--format=%(refname) %(objectname)"], cwd=repo,
+        check=True, capture_output=True, text=True,
+    ).stdout
+    command = (
+        "git branch review-check-created && git tag review-check-tag && "
+        "mkdir -p .git/info && echo '*.scratch' >> .git/info/exclude && "
+        "git stash push -u -m review-check"
+    )
+
+    run_guarded(command, str(repo), timeout=20)
+
+    after_refs = subprocess.run(
+        ["git", "for-each-ref", "--format=%(refname) %(objectname)"], cwd=repo,
+        check=True, capture_output=True, text=True,
+    ).stdout
+    assert after_refs == before_refs
+    assert (exclude.read_bytes() if exclude.exists() else None) == before_exclude
+    stash_list = subprocess.run(
+        ["git", "stash", "list"], cwd=repo, check=True, capture_output=True, text=True,
+    ).stdout
+    assert stash_list == ""
+
+
+def test_guard_keeps_index_copy_inside_private_backup(repo):
+    from agent_knots.review_checks import _Guard
+
+    guard = _Guard(str(repo))
+    try:
+        assert guard.index_copy.parent == guard.backup
+        assert guard.backup.stat().st_mode & 0o777 == 0o700
+    finally:
+        guard.close()
+
+
+def test_metadata_restore_does_not_follow_replaced_git_info_symlink(repo, tmp_path):
+    info = repo / ".git" / "info"
+    info.mkdir(exist_ok=True)
+    exclude = info / "exclude"
+    exclude.write_text("original exclude\n")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    outside_exclude = outside / "exclude"
+    outside_exclude.write_text("external data\n")
+    command = f"rm -rf .git/info && ln -s {outside} .git/info"
+
+    run_guarded(command, str(repo), timeout=20)
+
+    assert not info.is_symlink()
+    assert exclude.read_text() == "original exclude\n"
+    assert outside_exclude.read_text() == "external data\n"
+
+
+def test_restores_unborn_head(tmp_path):
+    repo = tmp_path / "unborn"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "app.py").write_text("unborn work\n")
+    head_before = subprocess.run(
+        ["git", "symbolic-ref", "HEAD"], cwd=repo, check=True, capture_output=True, text=True,
+    ).stdout.strip()
+
+    run_guarded(
+        "git add app.py && git -c user.name=x -c user.email=x@x commit -qm check",
+        str(repo), timeout=20,
+    )
+
+    assert subprocess.run(
+        ["git", "rev-parse", "--verify", "HEAD"], cwd=repo, capture_output=True,
+    ).returncode != 0
+    assert subprocess.run(
+        ["git", "symbolic-ref", "HEAD"], cwd=repo, check=True, capture_output=True, text=True,
+    ).stdout.strip() == head_before
+    assert not (repo / ".git" / "refs" / "heads" / "main").exists()
+    assert (repo / "app.py").read_text() == "unborn work\n"
+
+
+def test_writer_turn_lock_serializes_check_restore(repo):
+    from agent_knots.review_checks import writer_tree_turn
+
+    async def writer_then_check():
+        async with writer_tree_turn(str(repo)):
+            check = asyncio.create_task(asyncio.to_thread(
+                run_guarded, "echo check > clean.py", str(repo), timeout=20,
+            ))
+            await asyncio.sleep(0.05)
+            (repo / "clean.py").write_text("writer completed during check wait\n")
+        await check
+
+    asyncio.run(writer_then_check())
+    assert (repo / "clean.py").read_text() == "writer completed during check wait\n"
+
+
+def test_writer_turns_in_separate_worktrees_can_run_concurrently(repo, tmp_path):
+    from agent_knots.review_checks import writer_tree_turn
+
+    second = tmp_path / "second"
+    _git(repo, "worktree", "add", "-q", "-b", "second", str(second))
+
+    async def both_writers():
+        async with writer_tree_turn(str(repo)):
+            async with writer_tree_turn(str(second)):
+                return
+
+    asyncio.run(asyncio.wait_for(both_writers(), timeout=2))

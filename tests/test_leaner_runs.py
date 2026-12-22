@@ -179,7 +179,8 @@ def _names(tools):
 
 def test_trim_tools_by_allowlist_and_for_workers():
     tools = [_T(n) for n in ("shell", "editor", "read_file", "read_task", "create_task",
-                             "list_tasks", "calculator", "spawn_agent", "read_output", "search_kb")]
+                             "list_tasks", "calculator", "spawn_agent", "read_output",
+                             "search_kb", "run_check", "remember", "add_to_kb")]
     lead = trim_tools(tools, allowed={"read_file", "spawn_agent", "create_task"}, is_child=False)
     assert set(_names(lead)) == {"read_file", "spawn_agent", "create_task", "read_task",
                                  "read_output", "search_kb"}
@@ -187,6 +188,10 @@ def test_trim_tools_by_allowlist_and_for_workers():
     assert "create_task" not in _names(worker) and "list_tasks" not in _names(worker)
     assert {"shell", "editor", "read_task", "read_output"} <= set(_names(worker))
     assert trim_tools(tools, allowed=None, is_child=False) == tools
+    reviewer = trim_tools(tools, allowed={"read_file"}, is_child=False)
+    assert not {"run_check", "remember", "add_to_kb"} & set(_names(reviewer))
+    explicitly_allowed = trim_tools(tools, allowed={"run_check"}, is_child=False)
+    assert "run_check" in _names(explicitly_allowed)
 
 
 def test_lead_is_not_sent_shell_or_editor():
