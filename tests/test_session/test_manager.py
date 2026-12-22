@@ -807,6 +807,7 @@ class TestSessionManagerStart:
         assert "editor_tool" in session._agent.tool_names
         assert "shell" not in session._agent.tool_names
         assert "editor" not in session._agent.tool_names
+        assert session._tree_writer
         await mgr.stop(session.id)
 
     @pytest.mark.asyncio

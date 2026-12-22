@@ -818,7 +818,9 @@ export interface MemoryStats {
   last_30_days: { hinted: number; opened: number }
 }
 
-export interface MemoryEndpoint { api: string; url: string; model: string; has_key: boolean }
+export interface MemoryEndpoint {
+  api: string; url: string; model: string; has_key: boolean; allow_private: boolean
+}
 
 export interface MemorySettings {
   enabled: boolean
@@ -881,8 +883,10 @@ export async function fetchMemorySettings(): Promise<MemorySettings> {
   return apiFetch('/api/memory/settings')
 }
 
-/** api_key: undefined/null keeps the stored key, '' clears it. */
-export type MemoryEndpointIn = { api: string; url: string; model: string; api_key?: string | null }
+/** api_key: undefined/null keeps the stored key for the same origin; '' clears it. */
+export type MemoryEndpointIn = {
+  api: string; url: string; model: string; api_key?: string | null; allow_private: boolean
+}
 
 export async function saveMemorySettings(change: Partial<Omit<MemorySettings, 'embeddings' | 'reranker'>> & { embeddings?: MemoryEndpointIn; reranker?: MemoryEndpointIn }): Promise<MemorySettings> {
   return apiFetch('/api/memory/settings', jsonInit('PUT', change))

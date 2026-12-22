@@ -13,6 +13,7 @@ import hashlib
 import ipaddress
 import os
 import socket
+import stat
 import subprocess
 import time
 import urllib.robotparser
@@ -51,10 +52,47 @@ USER_AGENT = "agent-knots knowledge indexer"
 # Tests swap in an httpx.MockTransport; None means real network.
 _transport: httpx.BaseTransport | None = None
 TIMEOUT = 20.0
+MAX_ROBOTS_BYTES = 512 * 1024
+MAX_CRAWL_BYTES = 64 * 1024 * 1024
+MAX_CRAWL_REQUESTS = 250
+MAX_CRAWL_SECONDS = 120.0
 
 
 class SourceError(RuntimeError):
     """The source can't be read at all (missing folder, unknown workspace)."""
+
+
+class CrawlLimitError(SourceError):
+    """A crawl reached its request, time or total-content budget."""
+
+
+@dataclass
+class _CrawlBudget:
+    requests_left: int
+    deadline: float
+    bytes_read: int = 0
+
+    def check_time(self) -> None:
+        if time.monotonic() >= self.deadline:
+            raise CrawlLimitError("Web crawl exceeded its time limit")
+
+    def request(self) -> None:
+        self.check_time()
+        if self.requests_left <= 0:
+            raise CrawlLimitError("Web crawl exceeded its request limit")
+        self.requests_left -= 1
+
+    def consume(self, size: int) -> None:
+        self.check_time()
+        if self.bytes_read + size > MAX_CRAWL_BYTES:
+            raise CrawlLimitError("Web crawl exceeded its total-content limit")
+        self.bytes_read += size
+
+    def timeout(self) -> float:
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise CrawlLimitError("Web crawl exceeded its time limit")
+        return min(TIMEOUT, remaining)
 
 
 @dataclass
@@ -128,13 +166,16 @@ def list_items(src: Source, max_bytes: int, max_pages: int = 200) -> tuple[list[
 def _folder(root: Path, src: Source, max_bytes: int, ignore: bool = True) -> list[Item]:
     if not root.is_dir():
         raise SourceError(f"Folder not found: {root}")
+    root = root.resolve()
     pats = ignore_patterns(src, root) if ignore else []
     items: list[Item] = []
     for dirpath, dirnames, filenames in os.walk(root):
         rel_dir = os.path.relpath(dirpath, root)
         rel_dir = "" if rel_dir == "." else rel_dir.replace(os.sep, "/")
         dirnames[:] = sorted(
-            d for d in dirnames if not _ignored(f"{rel_dir}/{d}".lstrip("/"), pats)
+            d for d in dirnames
+            if not _ignored(f"{rel_dir}/{d}".lstrip("/"), pats)
+            and _folder_path_is_safe(root, Path(dirpath) / d)
         )
         for name in sorted(filenames):
             rel = f"{rel_dir}/{name}".lstrip("/")
@@ -144,7 +185,11 @@ def _folder(root: Path, src: Source, max_bytes: int, ignore: bool = True) -> lis
                 continue
             full = Path(dirpath) / name
             try:
-                st = full.stat()
+                if not _folder_path_is_safe(root, full):
+                    continue
+                st = full.lstat()
+                if not stat.S_ISREG(st.st_mode):
+                    continue
             except OSError:
                 continue
             if st.st_size > max_bytes or st.st_size == 0:
@@ -154,10 +199,57 @@ def _folder(root: Path, src: Source, max_bytes: int, ignore: bool = True) -> lis
                     path=rel,
                     version=f"{st.st_mtime_ns}:{st.st_size}",
                     modified=st.st_mtime,
-                    read=lambda f=full: (f.read_bytes(), ""),
+                    read=lambda f=full, r=root: (_read_folder_file(r, f, max_bytes), ""),
                 )
             )
     return items
+
+
+def _folder_path_is_safe(root: Path, path: Path) -> bool:
+    try:
+        if path.is_symlink():
+            return False
+        resolved = path.resolve(strict=True)
+        return resolved != root and resolved.is_relative_to(root)
+    except (OSError, RuntimeError):
+        return False
+
+
+def _read_folder_file(root: Path, path: Path, max_bytes: int) -> bytes:
+    if not _folder_path_is_safe(root, path):
+        raise OSError(f"File is outside the source folder: {path}")
+    relative = path.relative_to(root)
+    directory_flags = (
+        os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    )
+    root_fd = os.open(root, directory_flags)
+    parent_fd = root_fd
+    fd = -1
+    try:
+        for part in relative.parts[:-1]:
+            next_fd = os.open(part, directory_flags, dir_fd=parent_fd)
+            if parent_fd != root_fd:
+                os.close(parent_fd)
+            parent_fd = next_fd
+        fd = os.open(
+            relative.parts[-1],
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+            dir_fd=parent_fd,
+        )
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(f"Not a regular file: {path}")
+        with os.fdopen(fd, "rb") as fh:
+            fd = -1
+            data = fh.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            raise OSError(f"File exceeds the {max_bytes}-byte limit: {path}")
+        return data
+    finally:
+        if fd >= 0:
+            os.close(fd)
+        if parent_fd != root_fd:
+            os.close(parent_fd)
+        os.close(root_fd)
 
 
 # ── a path in a workspace repo ─────────────────────────────────────────
@@ -272,26 +364,51 @@ def check_host(url: str, allow_private: bool) -> None:
 
 
 def _get(
-    client: httpx.Client, url: str, allow_private: bool, headers: dict[str, str] | None = None
+    client: httpx.Client, url: str, allow_private: bool, max_bytes: int,
+    budget: _CrawlBudget, headers: dict[str, str] | None = None,
 ) -> httpx.Response:
+    request: httpx.Request | None = None
     for _ in range(MAX_REDIRECTS + 1):
+        budget.request()
         check_host(url, allow_private)
-        r = client.get(url, headers=headers or {})
-        # Not r.is_redirect: httpx counts a 304 Not Modified as one.
-        if r.status_code not in (301, 302, 303, 307, 308) or "location" not in r.headers:
-            return r
-        url = urljoin(str(r.url), r.headers.get("location", ""))
-    raise httpx.TooManyRedirects("too many redirects", request=r.request)
+        with client.stream("GET", url, headers=headers or {}, timeout=budget.timeout()) as streamed:
+            request = streamed.request
+            if (streamed.status_code in (301, 302, 303, 307, 308)
+                    and "location" in streamed.headers):
+                url = urljoin(str(streamed.url), streamed.headers["location"])
+                continue
+            length = streamed.headers.get("content-length")
+            if length:
+                try:
+                    declared = int(length)
+                except ValueError:
+                    declared = 0
+                if declared > max_bytes:
+                    raise SourceError(f"Web response exceeds the {max_bytes}-byte limit")
+            body = bytearray()
+            for chunk in streamed.iter_bytes(chunk_size=64 * 1024):
+                if len(body) + len(chunk) > max_bytes:
+                    raise SourceError(f"Web response exceeds the {max_bytes}-byte limit")
+                budget.consume(len(chunk))
+                body.extend(chunk)
+            return httpx.Response(
+                streamed.status_code, headers=streamed.headers, content=bytes(body), request=request
+            )
+    assert request is not None
+    raise httpx.TooManyRedirects("too many redirects", request=request)
 
 
 def _robots(
-    client: httpx.Client, start: str, allow_private: bool
+    client: httpx.Client, start: str, allow_private: bool, budget: _CrawlBudget
 ) -> urllib.robotparser.RobotFileParser | None:
     u = urlparse(start)
     rp = urllib.robotparser.RobotFileParser()
     try:
-        r = _get(client, f"{u.scheme}://{u.netloc}/robots.txt", allow_private)
-    except httpx.HTTPError, SourceError:
+        r = _get(client, f"{u.scheme}://{u.netloc}/robots.txt", allow_private,
+                  MAX_ROBOTS_BYTES, budget)
+    except CrawlLimitError:
+        raise
+    except (httpx.HTTPError, SourceError):
         return None
     if r.status_code != 200:
         return None
@@ -311,13 +428,14 @@ def _crawl(src: Source, max_bytes: int, max_pages: int) -> tuple[list[Item], dic
     limit = min(max_pages, int(src.options.get("max_pages") or max_pages))
     allow_private = bool(src.options.get("allow_private"))
     check_host(start, allow_private)  # a refused start URL fails the source
+    budget = _CrawlBudget(MAX_CRAWL_REQUESTS, time.monotonic() + MAX_CRAWL_SECONDS)
     old_pages = src.state.get("pages", {}) if isinstance(src.state.get("pages"), dict) else {}
     pages: dict[str, dict[str, str]] = {}
     items: list[Item] = []
     seen = {start}
     queue: deque[tuple[str, int]] = deque([(start, 0)])
     with _client() as client:
-        robots = _robots(client, start, allow_private)
+        robots = _robots(client, start, allow_private, budget)
         while queue and len(items) < limit:
             url, d = queue.popleft()
             if robots is not None and not robots.can_fetch(USER_AGENT, url):
@@ -329,8 +447,10 @@ def _crawl(src: Source, max_bytes: int, max_pages: int) -> tuple[list[Item], dic
             if prev.get("modified"):
                 headers["If-Modified-Since"] = prev["modified"]
             try:
-                r = _get(client, url, allow_private, headers)
-            except httpx.HTTPError, SourceError:
+                r = _get(client, url, allow_private, max_bytes, budget, headers)
+            except CrawlLimitError:
+                raise
+            except (httpx.HTTPError, SourceError):
                 continue
             if r.status_code == 304:
                 # Unchanged: keep its old version so it's skipped, but we
@@ -347,7 +467,7 @@ def _crawl(src: Source, max_bytes: int, max_pages: int) -> tuple[list[Item], dic
                 continue
             ctype = r.headers.get("content-type", "")
             final = _norm(str(r.url))
-            if not kind_for(final, ctype) or len(r.content) > max_bytes:
+            if not kind_for(final, ctype):
                 continue
             body = r.content
             version = r.headers.get("etag") or hashlib.sha256(body).hexdigest()[:16]

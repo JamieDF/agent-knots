@@ -36,7 +36,7 @@ function WorkspaceDialog({ workspace, onClose, onSaved }: Props) {
   const [finishAction, setFinishAction] = useState(workspace?.finish_action || '')
   const [finishWhen, setFinishWhen] = useState(workspace?.finish_when || '')
   const [instructions, setInstructions] = useState(workspace?.custom_instructions || '')
-  const [readRepo, setReadRepo] = useState(workspace?.read_repo_instructions ?? true)
+  const [readRepo, setReadRepo] = useState(workspace?.read_repo_instructions ?? false)
   const [ghAvailable, setGhAvailable] = useState(true)
   const [providers, setProviders] = useState<ProviderInfo[]>([])
   const [showPicker, setShowPicker] = useState(false)

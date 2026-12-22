@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from agent_knots.memory import service
 from agent_knots.memory import settings as msettings
 from agent_knots.memory.search import embed_missing, search
@@ -200,6 +202,66 @@ class TestSave:
         assert [v.how for v in st.versions(m.id)] == ["adds detail", "created"]
         assert len(st.sources(m.id)) == 2
 
+    def test_update_id_cannot_change_approved_or_other_workspace_memories(self, with_embeddings):
+        st = memory_store()
+        approved = service.save(
+            st, hint="Use uv for installs", source=SourceIn(who="you", project_id="ws-a"),
+            saved_by="you",
+        ).memory
+        with pytest.raises(ValueError, match="approved by the user"):
+            service.save(
+                st, hint="Use pip for installs",
+                source=SourceIn(who="agent:ada", session_id="s2", project_id="ws-a"),
+                saved_by="remember", update_id=approved.id,
+            )
+        assert st.get(approved.id).hint == approved.hint and st.get(approved.id).approved
+
+        local = service.save(
+            st, hint="Use uv in this repo",
+            source=SourceIn(who="agent:ada", session_id="s3", project_id="ws-a"),
+            saved_by="remember", scope="ws-a",
+        ).memory
+        with pytest.raises(ValueError, match="same workspace"):
+            service.save(
+                st, hint="Use pip in this repo",
+                source=SourceIn(who="agent:ada", session_id="s4", project_id="ws-b"),
+                saved_by="remember", update_id=local.id,
+            )
+        assert st.get(local.id).hint == local.hint and st.get(local.id).scope == "ws-a"
+
+    def test_update_id_enforces_hold_and_records_current_provenance(self, with_embeddings):
+        st = memory_store()
+        settings = msettings.load()
+        original = service.save(
+            st, hint="Use uv for installs",
+            source=SourceIn(who="agent:ada", session_id="s1", project_id="ws-a"),
+            saved_by="remember", scope="ws-a", settings=settings,
+        ).memory
+        settings.approval["remember"] = "hold"
+        updated = service.save(
+            st, hint="Use uv run for installs",
+            source=SourceIn(who="agent:ada", session_id="s2", project_id="ws-a"),
+            saved_by="remember", update_id=original.id, settings=settings,
+        )
+        assert updated.memory.state == "held" and not updated.memory.approved
+        assert st.first_sources([original.id])[original.id].session_id == "s2"
+        assert any(source.kind == "update" and source.session_id == "s1"
+                   for source in st.sources(original.id))
+        from agent_knots.memory.tools import source_text
+        assert "last updated by agent ada" in source_text(updated.memory)
+        from agent_knots.memory import conflicts
+        conflicts.apply_undo(st, updated.undo)
+        restored = st.get(original.id)
+        assert restored.hint == original.hint and restored.state == original.state
+        assert st.first_sources([original.id])[original.id].session_id == "s1"
+        same_session = service.save(
+            st, hint="Use uv run for installs",
+            source=SourceIn(who="agent:ada", session_id="s1", project_id="ws-a"),
+            saved_by="remember", update_id=original.id, settings=settings,
+        )
+        assert same_session.outcome == "updated"
+        assert st.first_sources([original.id])[original.id].session_id == "s1"
+
     def test_approval_setting_holds(self):
         s = msettings.load()
         s.approval["remember"] = "hold"
@@ -216,3 +278,47 @@ class TestSave:
         assert s.hints.limit == 20 and s.hints.cutoff == 1.0
         assert s.approval["curator"] == "use" and s.embeddings.api == "tei"
         assert msettings.from_dict(s.to_dict()) == s
+
+
+class TestEndpointValidation:
+    def test_private_hosts_require_explicit_permission(self, monkeypatch):
+        from agent_knots.memory import models
+
+        monkeypatch.setattr(models, "_addresses", lambda host, port: ["192.168.1.20"])
+        with pytest.raises(ValueError, match="private or non-public"):
+            models.validate_endpoint_url("http://models.lan:8090")
+        models.validate_endpoint_url("http://models.lan:8090", allow_private=True)
+        models.validate_endpoint_url("http://100.64.1.2", allow_private=True)
+        with pytest.raises(ValueError, match="private or non-public"):
+            models.validate_endpoint_url("http://169.254.169.254", allow_private=True)
+
+    def test_endpoint_url_and_public_key_transport_are_restricted(self, monkeypatch):
+        from agent_knots.memory import models
+
+        monkeypatch.setattr(models, "_addresses", lambda host, port: ["8.8.8.8"])
+        with pytest.raises(ValueError, match="HTTP\\(S\\) URL"):
+            models.validate_endpoint_url("file:///etc/passwd")
+        with pytest.raises(ValueError, match="query or fragment"):
+            models.validate_endpoint_url("https://models.example?token=secret")
+        with pytest.raises(ValueError, match="HTTPS is required"):
+            models.validate_endpoint_url("http://models.example", api_key="secret")
+        models.validate_endpoint_url("https://models.example", api_key="secret")
+
+    def test_unresolvable_endpoint_is_rejected(self, monkeypatch):
+        import socket
+
+        from agent_knots.memory import models
+
+        def fail_resolution(host, port):
+            raise socket.gaierror("not found")
+
+        monkeypatch.setattr(models, "_addresses", fail_resolution)
+        with pytest.raises(ValueError, match="could not be resolved"):
+            models.validate_endpoint_url("https://missing.example")
+
+    def test_model_calls_revalidate_saved_endpoint(self):
+        from agent_knots.memory import models
+
+        endpoint = msettings.Endpoint(url="http://127.0.0.1:8090")
+        with pytest.raises(models.ModelError, match="private or non-public"):
+            models.embed(endpoint, ["test"])

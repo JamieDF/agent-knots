@@ -201,7 +201,6 @@ Reply with only a JSON object:
   "kind": "preference | fact | howto | lesson",
   "scope": "everywhere | workspace (only true for this repo)",
   "quote": "the few words in the transcript that show it",
-  "said_by_user": true or false,
   "change": "clear if the user says it's a change from now on, exception if they say it's a one-off, else empty",
   "entities": [{"name": "a thing it's about: a repo, tool, library, service, person or area of code",
                 "type": "repo | tool | library | service | person | area | concept"}],
@@ -304,7 +303,6 @@ def extract(provider: ProviderConfig, text: str, label: str, day: str = "",
             "kind": kind if kind in KINDS else "fact",
             "workspace": str(f.get("scope") or "").lower().startswith("workspace"),
             "quote": scrub(str(f.get("quote") or ""))[:300],
-            "said_by_user": bool(f.get("said_by_user")),
             "change": str(f.get("change") or "") if f.get("change") in ("clear", "exception") else "",
             "entities": [e for e in (f.get("entities") or []) if isinstance(e, dict)][:8],
             "relations": [r for r in (f.get("relations") or []) if isinstance(r, dict)][:8],
@@ -380,6 +378,19 @@ def _events_after(session_id: str, after: int) -> list[tuple[int, dict[str, Any]
         except ValueError:
             continue
     return out
+
+
+def _quote_is_from_user(quote: str, events: list[tuple[int, dict[str, Any]]],
+                        first: int, last: int) -> bool:
+    normalized = " ".join(scrub(quote).split()).casefold()
+    if len(normalized) < 8:
+        return False
+    for event_id, event in events:
+        if first <= event_id <= last and event.get("type") == "user":
+            message = " ".join(scrub(str(event.get("message") or "")).split()).casefold()
+            if normalized in message:
+                return True
+    return False
 
 
 def _set_cursor(session_id: str, last_event: int) -> None:
@@ -508,13 +519,16 @@ def run_pass(*, backfill: bool, settings: MemorySettings | None = None,
         if not read and not items:
             return None
         counts = {k: sum(1 for i in items if i["outcome"] == k)
-                  for k in ("added", "updated", "repeat", "exception", "conflict", "replaced", "per_workspace")}
+                  for k in ("added", "updated", "repeat", "exception", "conflict", "replaced",
+                            "per_workspace", "skipped")}
         parts = [f"{counts['added'] + counts['per_workspace']} added", f"{counts['updated']} updated",
                  f"{counts['repeat']} repeats", f"{counts['exception']} skipped as exceptions"]
         if counts["conflict"]:
             parts.append(f"{counts['conflict']} conflict{'s' if counts['conflict'] != 1 else ''} opened")
         if counts["replaced"]:
             parts.append(f"{counts['replaced']} replaced")
+        if counts["skipped"]:
+            parts.append(f"{counts['skipped']} skipped")
         settled = sum(1 for i in items if i.get("settled"))
         if settled:
             parts.append(f"{settled} conflict{'s' if settled != 1 else ''} settled")
@@ -543,9 +557,8 @@ def _read_session(store: MemoryStore, provider: ProviderConfig, judge: service.J
             break
         day = time.strftime("%Y-%m-%d", time.localtime(stamps.get(first, u.last_ts)))
         for f in extract(provider, text, u.label, day, u.project_id):
-            # "curator:user": the user said it, the curator picked it up.
-            # Agents are told it's the user's word, not an agent's note.
-            src = SourceIn(who="curator:user" if f["said_by_user"] else "curator",
+            said_by_user = _quote_is_from_user(f["quote"], events, first, last)
+            src = SourceIn(who="curator:user" if said_by_user else "curator",
                            session_id=u.session_id, task_id=u.task_id,
                            project_id=u.project_id, label=u.label, quote=f["quote"],
                            event_from=first, event_to=last)
@@ -553,7 +566,9 @@ def _read_session(store: MemoryStore, provider: ProviderConfig, judge: service.J
                 saved = service.save(
                     store, hint=f["hint"], summary=f["summary"], points=f["points"], kind=f["kind"],
                     scope=u.project_id if f["workspace"] else "", source=src, saved_by="curator",
-                    settings=settings, judge=judge, change=f["change"], said_by_user=f["said_by_user"],
+                    settings=settings, judge=judge,
+                    change=f["change"] if said_by_user else "",
+                    said_by_user=said_by_user,
                     entities=f["entities"], relations=f["relations"],
                     when=stamps.get(last, u.last_ts),
                 )

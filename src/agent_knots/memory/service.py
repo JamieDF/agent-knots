@@ -54,6 +54,7 @@ START_CONFIDENCE = {"you": 1.0, "remember": 0.7, "task_summary": 0.6, "curator":
 
 CASES = ("same", "adds_detail", "contradicts", "per_workspace", "new")
 CONTRADICTIONS = ("exception", "clear_change", "unclear")
+UPDATE_SCOPE_ERROR = "An agent can only update memories from the same workspace."
 
 
 @dataclass
@@ -122,6 +123,8 @@ class Saved:
         if self.outcome == "exception" and self.other is not None:
             return (f"Not saved: it reads as an exception to {self.other.id} ({self.other.hint}), "
                     "which still holds.")
+        if self.outcome == "skipped":
+            return f"Not changed: {self.why}"
         if self.outcome == "per_workspace":
             return f"Saved as {m.id}, for this workspace only; other workspaces do it differently."
         held = " It's held until the user approves it." if m.state == "held" else ""
@@ -192,7 +195,7 @@ def save(
     saved = _save(store, hint=hint, summary=summary, points=points, kind=kind, scope=scope,
                   source=source, saved_by=saved_by, update_id=update_id, settings=settings,
                   judge=judge, change=change, said_by_user=said_by_user, when=when)
-    if saved.outcome != "exception":
+    if saved.outcome not in ("exception", "skipped"):
         from agent_knots.memory import graph
         current = store.get(saved.memory.id) or saved.memory
         graph.record_safely(store, current, source, entities=entities, relations=relations,
@@ -275,9 +278,16 @@ def _save(
                        str(merged.get("summary") or target.summary),
                        [str(p) for p in (merged.get("points") or target.points)],
                        target.kind, target.scope)
-        saved = _update(store, target.id, up, source, saved_by, settings)
-        saved.why = decision.why
-        return saved
+        try:
+            saved = _update(store, target.id, up, source, saved_by, settings)
+        except ValueError as exc:
+            if str(exc) == UPDATE_SCOPE_ERROR:
+                decision = Decision("per_workspace", target.id, why=decision.why)
+            else:
+                return Saved(target, "skipped", str(exc), target)
+        else:
+            saved.why = decision.why
+            return saved
 
     if decision.case == "per_workspace" and target is not None:
         undo: list[dict] = []
@@ -366,13 +376,32 @@ def _update(store: MemoryStore, memory_id: str, cand: Candidate, source: SourceI
     current = store.get(memory_id)
     if current is None:
         raise LookupError(memory_id)
+    if saved_by != "you":
+        target_scope = current.scope or _home_workspace(store, current)
+        if source.project_id != target_scope:
+            raise ValueError(UPDATE_SCOPE_ERROR)
+        if current.approved:
+            raise ValueError("An agent cannot change a memory approved by the user.")
+        if current.state != "active":
+            raise ValueError("An agent cannot change a held or inactive memory.")
+        scope = current.scope
+        approved = False
+        state = "held" if settings.starts_held(saved_by) else "active"
+        reason = "Updated by an agent; awaiting user approval." if state == "held" else ""
+    else:
+        scope = cand.scope
+        approved = True
+        state = "active"
+        reason = ""
     prev = store.latest_version_id(memory_id)
     vec, model = embedding_for(cand.text(), settings)
     m = store.update_text(memory_id, hint=cand.hint, summary=cand.summary, points=cand.points,
-                          kind=cand.kind, scope=cand.scope,
+                          kind=cand.kind, scope=scope,
                           how="adds detail" if saved_by != "you" else "edit",
-                          embedding=vec, embed_model=model)
-    undo: list[dict] = []
+                          embedding=vec, embed_model=model, approved=approved, state=state,
+                          reason=reason)
+    undo: list[dict] = [{"op": "fields", "id": memory_id, "approved": current.approved,
+                         "state": current.state, "reason": current.reason}]
     if prev is not None:
         undo.append({"op": "restore_version", "id": memory_id, "version": prev})
     if saved_by != "you":
@@ -388,11 +417,13 @@ def _update(store: MemoryStore, memory_id: str, cand: Candidate, source: SourceI
                          "confidence": before})
         elif not source.session_id:
             store.add_source(memory_id, source)
-    return Saved(m, "updated", "", None, undo)
+    undo.append({"op": "restore_sources",
+                 "sources": store.update_first_source(memory_id, source)})
+    return Saved(store.get(memory_id) or m, "updated", "", None, undo)
 
 
 def _home_workspace(store: MemoryStore, m: Memory) -> str:
-    """The workspace a memory was first seen in, if any."""
+    """The workspace associated with a memory whose explicit scope is empty."""
     for s in reversed(store.sources(m.id)):
         if s.kind == "first":
             return s.project_id

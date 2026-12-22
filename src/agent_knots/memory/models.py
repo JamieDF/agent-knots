@@ -8,10 +8,13 @@ Vectors are normalised here, so cosine similarity is a plain dot product.
 
 from __future__ import annotations
 
+import ipaddress
 import math
+import socket
 import time
 from array import array
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -27,7 +30,8 @@ class ModelError(RuntimeError):
 
 
 def _client() -> httpx.Client:
-    return httpx.Client(timeout=TIMEOUT, transport=_transport)
+    return httpx.Client(timeout=TIMEOUT, transport=_transport, follow_redirects=False,
+                        trust_env=False)
 
 
 def _headers(ep: Endpoint) -> dict[str, str]:
@@ -35,9 +39,79 @@ def _headers(ep: Endpoint) -> dict[str, str]:
 
 
 def _url(base: str, path: str) -> str:
-    base = base.rstrip("/")
+    base = base.strip().rstrip("/")
     # Accept either the server root or the full path.
     return base if base.endswith(path) else base + path
+
+
+def _addresses(host: str, port: int) -> list[str]:
+    return [str(info[4][0]) for info in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
+
+
+def endpoint_origin(url: str) -> tuple[str, str, int] | None:
+    """Canonical HTTP origin, or None for a URL unsuitable for key reuse."""
+    try:
+        parsed = urlsplit(url.strip())
+        host = parsed.hostname
+        if (parsed.scheme.lower() not in ("http", "https") or not host
+                or parsed.username is not None or parsed.password is not None):
+            return None
+        hostname = host.encode("idna").decode("ascii").lower().rstrip(".")
+        port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+    except (UnicodeError, ValueError):
+        return None
+    return parsed.scheme.lower(), hostname, port
+
+
+def validate_endpoint_url(url: str, *, allow_private: bool = False,
+                          api_key: str = "") -> None:
+    """Reject malformed URLs and non-public destinations unless explicitly trusted."""
+    if any(char.isspace() or ord(char) < 0x20 for char in url.strip()):
+        raise ValueError("Endpoint URL must not contain whitespace or control characters.")
+    try:
+        parsed = urlsplit(url.strip())
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("Invalid endpoint URL or port.") from exc
+    if parsed.scheme.lower() not in ("http", "https") or endpoint_origin(url) is None:
+        raise ValueError("Endpoint URL must be an HTTP(S) URL without embedded credentials.")
+    if parsed.query or parsed.fragment:
+        raise ValueError("Endpoint URL must not include a query or fragment.")
+    if not parsed.hostname or "%" in parsed.hostname:
+        raise ValueError("Endpoint URL has an invalid host.")
+    port = port or (443 if parsed.scheme.lower() == "https" else 80)
+    try:
+        literal = ipaddress.ip_address(parsed.hostname)
+        addresses = [literal]
+    except ValueError:
+        try:
+            resolved = _addresses(parsed.hostname, port)
+        except OSError as exc:
+            raise ValueError("Endpoint host could not be resolved.") from exc
+        addresses = []
+        for value in resolved:
+            try:
+                address = ipaddress.ip_address(value.split("%", 1)[0])
+            except ValueError as exc:
+                raise ValueError("Endpoint host resolved to an invalid address.") from exc
+            if address not in addresses:
+                addresses.append(address)
+    if not addresses:
+        raise ValueError("Endpoint host did not resolve to an address.")
+    for address in addresses:
+        private_allowed = (allow_private and not address.is_link_local and not address.is_reserved
+                           and not address.is_multicast and not address.is_unspecified)
+        if not address.is_global and not private_allowed:
+            raise ValueError("Endpoint host resolves to a private or non-public address.")
+    if api_key and parsed.scheme.lower() != "https" and any(a.is_global for a in addresses):
+        raise ValueError("HTTPS is required when sending an API key to a public endpoint.")
+
+
+def _validate_endpoint(ep: Endpoint) -> None:
+    try:
+        validate_endpoint_url(ep.url, allow_private=ep.allow_private, api_key=ep.api_key)
+    except ValueError as exc:
+        raise ModelError(f"Invalid endpoint: {exc}") from exc
 
 
 def normalise(vec: list[float]) -> list[float]:
@@ -67,6 +141,7 @@ def embed(ep: Endpoint, texts: list[str]) -> list[list[float]]:
         raise ModelError("No embedding endpoint is set")
     if not texts:
         return []
+    _validate_endpoint(ep)
     try:
         with _client() as c:
             if ep.api == "openai":
@@ -106,6 +181,7 @@ def rerank(ep: Endpoint, query: str, texts: list[str], cap_tokens: int = 240) ->
         raise ModelError("No reranker endpoint is set")
     if not texts:
         return []
+    _validate_endpoint(ep)
     capped = [cap_text(t, cap_tokens) for t in texts]
     try:
         with _client() as c:

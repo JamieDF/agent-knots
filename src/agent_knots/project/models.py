@@ -63,8 +63,8 @@ class Project:
     workflow: str = ""
     # Added to every agent's prompt in this workspace (prompts.py).
     custom_instructions: str = ""
-    # Whether agents read the repo's AGENTS.md (or CLAUDE.md).
-    read_repo_instructions: bool = True
+    # Whether agents read the repo's AGENTS.md (or CLAUDE.md); opt-in.
+    read_repo_instructions: bool = False
     archived: bool = False
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)

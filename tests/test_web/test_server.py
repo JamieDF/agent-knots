@@ -1050,7 +1050,7 @@ class TestWorkspaceAPI:
             "finish_action": "", "finish_when": "",
             "runtime": "", "provider": "", "tags": [], "auto_assign": False, "max_concurrent": 2,
             "workflow": "", "default_branch": "main", "archived": False,
-            "custom_instructions": "", "read_repo_instructions": True,
+            "custom_instructions": "", "read_repo_instructions": False,
             "created_at": resp.json()["created_at"],
         }
 
@@ -3661,6 +3661,133 @@ class TestDeletedWorkspaceWorktrees:
         assert sorted(resp.json()["orphans_removed"]) == sorted([str(wt), str(broken)])
         assert not wt.exists() and not broken.exists()
         assert kept.is_dir()
+
+    @pytest.mark.asyncio
+    async def test_sweep_keeps_active_worktree_on_branch_name_collision(
+        self, authed_client, tmp_path,
+    ):
+        from agent_knots.storage import project_store
+
+        gone_repo = self._repo(tmp_path, "gone-collide")
+        live_repo = self._repo(tmp_path, "live-collide")
+        for ws, repo in (("gone-c", gone_repo), ("live-c", live_repo)):
+            await authed_client.post("/api/workspaces", json={
+                "id": ws, "name": ws, "repository": str(repo)})
+        _, wt_gone, b_gone = await self._task_worktree(
+            authed_client, gone_repo, "gone-c", "Fix bug",
+        )
+        _, wt_live, b_live = await self._task_worktree(
+            authed_client, live_repo, "live-c", "Fix bug",
+        )
+        assert b_gone == b_live
+        project_store().delete("gone-c")
+
+        resp = await authed_client.post("/api/tasks/cleanup-merged")
+        assert str(wt_gone) in resp.json()["orphans_removed"]
+        assert not wt_gone.exists()
+        assert wt_live.is_dir()
+
+    @pytest.mark.asyncio
+    async def test_sweep_keeps_worktree_when_main_repo_lookup_fails(
+        self, authed_client, tmp_path, monkeypatch,
+    ):
+        from agent_knots import workspace_cleanup
+
+        repo = self._repo(tmp_path, "git-flake")
+        await authed_client.post("/api/workspaces", json={
+            "id": "git-flake", "name": "Flake", "repository": str(repo)})
+        _, wt, _ = await self._task_worktree(
+            authed_client, repo, "git-flake", "In progress", dirty=True,
+        )
+        monkeypatch.setattr(workspace_cleanup, "main_repo_of", lambda _path: None)
+
+        removed = await workspace_cleanup.sweep_orphans([])
+        assert removed == []
+        assert (wt / "wip.txt").read_text() == "not committed\n"
+
+    @pytest.mark.asyncio
+    async def test_sweep_never_traverses_symlinked_folder(self, authed_client, tmp_path):
+        from agent_knots import workspace_cleanup
+        from agent_knots.config import worktrees_dir
+
+        outside = tmp_path / "outside"
+        nested = outside / "victim"
+        nested.mkdir(parents=True)
+        (nested / ".git").write_text("gitdir: /nonexistent/path/.git/worktrees/victim\n")
+        (nested / "keep.txt").write_text("important\n")
+
+        root = worktrees_dir()
+        root.mkdir(parents=True, exist_ok=True)
+        link = root / "evil-link"
+        link.symlink_to(outside)
+
+        removed = await workspace_cleanup.sweep_orphans([])
+        assert removed == []
+        assert (nested / "keep.txt").read_text() == "important\n"
+        assert link.is_symlink()
+
+    @pytest.mark.asyncio
+    async def test_skips_busy_working_dir_with_detached_head(self, authed_client, tmp_path):
+        from types import SimpleNamespace
+
+        from agent_knots import workspace_cleanup
+
+        repo = self._repo(tmp_path, "detached")
+        await authed_client.post("/api/workspaces", json={
+            "id": "detached", "name": "Detached", "repository": str(repo)})
+        _, wt, _ = await self._task_worktree(authed_client, repo, "detached", "Detached task")
+        subprocess.run(["git", "checkout", "--detach", "HEAD"], cwd=wt, check=True)
+
+        removed = await workspace_cleanup.remove_for_workspace(
+            SimpleNamespace(id="detached", repository=str(repo)),
+            [SimpleNamespace(branch=None, working_dir=str(wt))],
+        )
+        assert removed == []
+        assert wt.is_dir()
+
+    @pytest.mark.asyncio
+    async def test_shared_repo_keeps_branch_also_used_by_other_workspace(
+        self, authed_client, tmp_path,
+    ):
+        from agent_knots.config import worktrees_dir
+        from agent_knots.gitutil import task_branch_name, worktree_path
+        from agent_knots.storage import task_store
+
+        repo = self._repo(tmp_path, "shared-collide")
+        for ws in ("ws-a", "ws-b"):
+            await authed_client.post("/api/workspaces", json={
+                "id": ws, "name": ws, "repository": str(repo)})
+        _, wt, branch = await self._task_worktree(authed_client, repo, "ws-a", "Same title")
+        t_b = (await authed_client.post(
+            "/api/tasks", json={"title": "Same title", "project": "ws-b"},
+        )).json()
+        tb = task_store().get(t_b["id"])
+        tb.branch = task_branch_name("Same title")
+        task_store().update(tb)
+        assert tb.branch == branch
+        assert wt == worktree_path(worktrees_dir(), repo, branch)
+
+        await authed_client.delete("/api/workspaces/ws-a")
+        assert wt.is_dir()
+
+    def test_remove_worktree_refuses_main_symlink_and_other_repo(self, tmp_path):
+        from agent_knots.gitutil import remove_worktree
+
+        repo_a = self._repo(tmp_path, "repo-a")
+        repo_b = self._repo(tmp_path, "repo-b")
+        wt_b = tmp_path / "wt-b"
+        subprocess.run(
+            ["git", "worktree", "add", "-q", str(wt_b), "-b", "b"], cwd=repo_b, check=True,
+        )
+        link = tmp_path / "wt-link"
+        link.symlink_to(wt_b)
+
+        assert remove_worktree(repo_a, repo_a) is False
+        assert remove_worktree(repo_a, link) is False
+        assert remove_worktree(repo_a, wt_b) is False
+        assert repo_a.is_dir()
+        assert wt_b.is_dir()
+        assert link.is_symlink()
 
 
 class TestRunsAPI:
