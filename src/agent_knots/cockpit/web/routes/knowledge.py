@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+import tempfile
 import time
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -299,11 +301,6 @@ def create_router() -> APIRouter:
     @router.post("/api/knowledge/{kb_id}/upload")
     async def upload(kb_id: str, request: Request, name: str = Query(...)):
         _need_kb(kb_id)
-        data = await request.body()
-        if not data:
-            raise HTTPException(status_code=400, detail="The file is empty")
-        if len(data) > MAX_UPLOAD:
-            raise HTTPException(status_code=413, detail="Files over 50 MB can't be uploaded")
         safe = sources.safe_upload_name(name)
         from agent_knots.knowledge.extract import kind_for
 
@@ -313,13 +310,44 @@ def create_router() -> APIRouter:
                 detail="That file type isn't supported: use Markdown, text, "
                 "HTML, PDF or source code",
             )
+        content_length = request.headers.get("content-length")
+        if content_length is not None:
+            try:
+                declared_length = int(content_length)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="Invalid Content-Length") from exc
+            if declared_length < 0:
+                raise HTTPException(status_code=400, detail="Invalid Content-Length")
+            if declared_length > MAX_UPLOAD:
+                raise HTTPException(status_code=413, detail="Files over 50 MB can't be uploaded")
+        upload_dir = sources.uploads_dir(kb_id)
+        temp_path: Path | None = None
+        size = 0
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=upload_dir, prefix=".upload-", delete=False
+            ) as temp:
+                temp_path = Path(temp.name)
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > MAX_UPLOAD:
+                        raise HTTPException(
+                            status_code=413, detail="Files over 50 MB can't be uploaded"
+                        )
+                    temp.write(chunk)
+            if not size:
+                raise HTTPException(status_code=400, detail="The file is empty")
+            temp_path.replace(upload_dir / safe)
+            temp_path = None
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
         store = _store()
         if not any(s.kind == "upload" for s in store.sources(kb_id)):
             store.add_source(kb_id, "upload", "Uploads")
-        (sources.uploads_dir(kb_id) / safe).write_bytes(data)
         store.log(kb_id, "upload", f"Uploaded {safe}")
         ingest.queue(kb_id)
-        return {"name": safe, "bytes": len(data)}
+        return {"name": safe, "bytes": size}
 
     # ── documents ────────────────────────────────────────────────────────
 

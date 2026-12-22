@@ -270,6 +270,24 @@ class TestAPI:
         assert rej["state"] == "rejected" and rej["reason"] == "wrong"
 
     @pytest.mark.asyncio
+    async def test_upload_enforces_limit_while_streaming(self, client, monkeypatch):
+        from agent_knots.cockpit.web.routes import knowledge as knowledge_routes
+        from agent_knots.knowledge.sources import uploads_dir
+
+        monkeypatch.setattr(knowledge_routes, "MAX_UPLOAD", 10)
+        kb = (await client.post("/api/knowledge", json={"name": "Bounded upload"})).json()
+
+        async def chunks():
+            yield b"123456"
+            yield b"78901"
+
+        r = await client.post(
+            f"/api/knowledge/{kb['id']}/upload", params={"name": "large.md"}, content=chunks()
+        )
+        assert r.status_code == 413
+        assert list(uploads_dir(kb["id"]).iterdir()) == []
+
+    @pytest.mark.asyncio
     async def test_settings(self, client):
         out = (
             await client.put(

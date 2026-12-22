@@ -58,6 +58,69 @@ class TestExtract:
         doc = extract.extract("x.pdf", buf.getvalue())
         assert doc is not None and doc.sections == []
 
+    def test_pdf_page_and_text_limits(self, monkeypatch):
+        import pypdf
+
+        calls = []
+
+        class Page:
+            def __init__(self, number):
+                self.number = number
+
+            def extract_text(self):
+                calls.append(self.number)
+                return "abc"
+
+        class Reader:
+            def __init__(self, _data):
+                self.metadata = {"/Title": "Handbook"}
+                self.pages = [Page(1), Page(2), Page(3)]
+
+        monkeypatch.setattr(pypdf, "PdfReader", Reader)
+        title, sections = extract._parse_pdf(b"pdf", max_pages=2, max_chars=5)
+        assert title == "Handbook"
+        assert sections == [("Page 1", "abc"), ("Page 2", "ab")]
+        assert calls == [1, 2]
+
+    def test_pdf_extraction_times_out(self, monkeypatch):
+        from types import SimpleNamespace
+
+        class PipeEnd:
+            def poll(self, _timeout):
+                return False
+
+            def close(self):
+                pass
+
+        class Process:
+            alive = False
+
+            def start(self):
+                self.alive = True
+
+            def is_alive(self):
+                return self.alive
+
+            def terminate(self):
+                self.alive = False
+
+            def kill(self):
+                self.alive = False
+
+            def join(self, _timeout=None):
+                pass
+
+            def close(self):
+                pass
+
+        process = Process()
+        context = SimpleNamespace(
+            Pipe=lambda duplex=False: (PipeEnd(), PipeEnd()),
+            Process=lambda **_kwargs: process,
+        )
+        monkeypatch.setattr(extract.multiprocessing, "get_context", lambda _method: context)
+        assert extract._pdf("slow.pdf", b"pdf") is None
+
     def test_pdf_placeholder_titles(self):
         for t in ("", "untitled", "Untitled Document", "Microsoft Word - plan.docx", "x.pdf"):
             assert extract._placeholder_title(t), t
@@ -303,6 +366,54 @@ class TestCrawlerSafety:
         st.add_source(kb.id, "url", "http://pub.test/jump")
         ingest.index_kb(kb.id)
         assert st.documents(kb.id)[0] == []
+
+    def test_page_and_robots_responses_are_bounded(self, monkeypatch):
+        hits = []
+
+        def handler(request):
+            hits.append(request.url.path)
+            return httpx.Response(200, content=b"x" * 6)
+
+        monkeypatch.setattr(sources, "_transport", httpx.MockTransport(handler))
+        monkeypatch.setattr(sources, "_addresses", lambda host: ["8.8.8.8"])
+        monkeypatch.setattr(sources, "MAX_ROBOTS_BYTES", 5)
+        with sources._client() as client:
+            budget = sources._CrawlBudget(10, time.monotonic() + 10)
+            assert sources._robots(client, "https://docs.test/", False, budget) is None
+            with pytest.raises(sources.SourceError, match="response exceeds"):
+                sources._get(client, "https://docs.test/page", False, 5, budget)
+        assert hits == ["/robots.txt", "/page"]
+
+    def test_crawl_has_request_and_total_content_limits(self, home, monkeypatch):
+        st = knowledge_store()
+        kb = st.create_kb("Bounded crawl")
+        src = st.add_source(kb.id, "url", "https://docs.test/docs/")
+        hits = []
+
+        def handler(request):
+            hits.append(request.url.path)
+            if request.url.path == "/robots.txt":
+                return httpx.Response(404)
+            return httpx.Response(200, text="<h1>Home</h1>",
+                                  headers={"content-type": "text/html"})
+
+        monkeypatch.setattr(sources, "_transport", httpx.MockTransport(handler))
+        monkeypatch.setattr(sources, "_addresses", lambda host: ["8.8.8.8"])
+        monkeypatch.setattr(sources, "MAX_CRAWL_REQUESTS", 1)
+        with pytest.raises(sources.CrawlLimitError, match="request limit"):
+            sources._crawl(src, max_bytes=1024, max_pages=10)
+        assert hits == ["/robots.txt"]
+
+        hits.clear()
+        monkeypatch.setattr(sources, "MAX_CRAWL_REQUESTS", 10)
+        monkeypatch.setattr(sources, "MAX_CRAWL_BYTES", 5)
+        with pytest.raises(sources.CrawlLimitError, match="total-content limit"):
+            sources._crawl(src, max_bytes=1024, max_pages=10)
+        assert hits == ["/robots.txt", "/docs/"]
+
+        monkeypatch.setattr(sources, "MAX_CRAWL_SECONDS", 0)
+        with pytest.raises(sources.CrawlLimitError, match="time limit"):
+            sources._crawl(src, max_bytes=1024, max_pages=10)
 
 
 class TestSearch:

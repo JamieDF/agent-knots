@@ -9,16 +9,24 @@ the configured size.
 from __future__ import annotations
 
 import io
+import logging
 import math
+import multiprocessing
 import re
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import PurePosixPath
+from typing import Any
 
 TEXT_EXTS = {".txt", ".text", ".rst", ".adoc", ".org", ".csv", ".log"}
 MD_EXTS = {".md", ".markdown", ".mdx"}
 HTML_EXTS = {".html", ".htm", ".xhtml"}
 PDF_EXTS = {".pdf"}
+MAX_HTML_LINKS = 500
+MAX_PDF_PAGES = 100
+MAX_PDF_TEXT_CHARS = 250_000
+PDF_TIMEOUT_SECONDS = 10.0
+logger = logging.getLogger(__name__)
 CODE_EXTS = {
     ".py",
     ".js",
@@ -253,7 +261,7 @@ class _HTMLText(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag == "a":
             href = dict(attrs).get("href")
-            if href:
+            if href and len(self.links) < MAX_HTML_LINKS:
                 self.links.append(href)
         if tag in self.SKIP:
             self._skip += 1
@@ -334,25 +342,88 @@ def _html(path: str, text: str) -> Extracted:
 # ── pdf ────────────────────────────────────────────────────────────────
 
 
+def _parse_pdf(data: bytes, max_pages: int, max_chars: int) -> tuple[str, list[tuple[str, str]]]:
+    from pypdf import PdfReader
+
+    reader = PdfReader(io.BytesIO(data))
+    try:
+        title = str((reader.metadata or {}).get("/Title") or "").strip()[:200]
+    except Exception:
+        title = ""
+    sections: list[tuple[str, str]] = []
+    remaining = max_chars
+    for i, page in enumerate(reader.pages, 1):
+        if i > max_pages or remaining <= 0:
+            break
+        text = (page.extract_text() or "").strip()
+        if text:
+            text = text[:remaining]
+            remaining -= len(text)
+            sections.append((f"Page {i}", text))
+    return title, sections
+
+
+def _pdf_worker(connection: Any, data: bytes) -> None:
+    try:
+        connection.send((_parse_pdf(data, MAX_PDF_PAGES, MAX_PDF_TEXT_CHARS), ""))
+    except Exception as exc:
+        connection.send((None, type(exc).__name__))
+    finally:
+        connection.close()
+
+
+def _stop_pdf_worker(process: multiprocessing.Process) -> None:
+    if process.is_alive():
+        process.terminate()
+        process.join(1)
+    if process.is_alive():
+        process.kill()
+        process.join()
+
+
 def _pdf(path: str, data: bytes) -> Extracted | None:
     try:
-        from pypdf import PdfReader
+        import pypdf  # noqa: F401
     except ImportError:  # pragma: no cover - pypdf is a dependency
         return None
+    context = multiprocessing.get_context("spawn")
+    receiver, sender = context.Pipe(duplex=False)
+    process = context.Process(target=_pdf_worker, args=(sender, data), daemon=True)
+    started = False
     try:
-        reader = PdfReader(io.BytesIO(data))
-        title = ""
+        process.start()
+        started = True
+        sender.close()
+        if not receiver.poll(PDF_TIMEOUT_SECONDS):
+            _stop_pdf_worker(process)
+            logger.warning("PDF extraction timed out for %s", path)
+            return None
         try:
-            title = str((reader.metadata or {}).get("/Title") or "").strip()
-        except Exception:
-            title = ""
-        sections = []
-        for i, page in enumerate(reader.pages, 1):
-            t = (page.extract_text() or "").strip()
-            if t:
-                sections.append(Section(f"Page {i}", t))
-    except Exception:
+            result, error = receiver.recv()
+        except EOFError:
+            result, error = None, "worker exited without a result"
+        process.join(1)
+        if process.is_alive():
+            _stop_pdf_worker(process)
+            result = None
+        if process.exitcode != 0:
+            logger.warning("PDF extraction failed for %s: worker exited with %s",
+                           path, process.exitcode)
+            return None
+    except (OSError, RuntimeError, ValueError) as exc:
+        logger.warning("Could not start PDF extraction for %s: %s", path, type(exc).__name__)
         return None
+    finally:
+        receiver.close()
+        sender.close()
+        if started:
+            _stop_pdf_worker(process)
+            process.close()
+    if result is None:
+        logger.warning("PDF extraction failed for %s: %s", path, error)
+        return None
+    title, raw_sections = result
+    sections = [Section(heading, text) for heading, text in raw_sections]
     if _placeholder_title(title):
         # Many PDF writers stamp "untitled" or the source file name into
         # the metadata. The first short line of the text is a better name.
