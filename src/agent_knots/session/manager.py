@@ -1804,8 +1804,10 @@ class SessionManager:
         """
         if result.name:
             message = f"Working on branch {result.name} (from {result.base})."
+        elif result.skipped_reason == "not a git repository":
+            message = "No repo attached."
         else:
-            message = f"No session branch — {result.skipped_reason}."
+            message = f"No session branch: {result.skipped_reason}."
 
         session._broadcast(Event(
             type=EventType.STATE_CHANGE,

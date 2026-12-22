@@ -3822,3 +3822,79 @@ class TestRunsAPI:
                                                     input_tokens=10, output_tokens=5, ms=7))
         data = (await authed_client.get("/api/metrics?days=1&group=role")).json()
         assert data["groups"][0]["key"] == "lead" and data["total"]["input_tokens"] == 10
+
+
+class TestSessionWorkspaceAttachment:
+    def _fake_model(self, monkeypatch):
+        monkeypatch.setenv("AGENT_KNOTS_API_KEY", "sk-fake")
+        monkeypatch.setenv("AGENT_KNOTS_MODEL", "fake/model")
+        monkeypatch.setenv("AGENT_KNOTS_BASE_URL", "http://fake-does-not-exist.invalid")
+
+    @pytest.mark.asyncio
+    async def test_session_inherits_the_tasks_workspace(
+        self, authed_client, session_manager, tmp_path, monkeypatch,
+    ):
+        self._fake_model(monkeypatch)
+        workspace_dir = tmp_path / "ws"
+        workspace_dir.mkdir()
+        await authed_client.post(
+            "/api/workspaces",
+            json={"id": "ws-one", "name": "One", "repository": str(workspace_dir)},
+        )
+        task_id = (await authed_client.post(
+            "/api/tasks", json={"title": "Attached", "project": "ws-one"},
+        )).json()["id"]
+
+        resp = await authed_client.post(
+            "/api/sessions", json={"prompt": "", "mode": "agent", "task_id": task_id},
+        )
+
+        assert resp.status_code == 200, resp.text
+        session = session_manager.get(resp.json()["id"])
+        assert session.project_id == "ws-one"
+        assert session.working_dir == str(workspace_dir)
+        messages = [e.message for e in session._history if e.type == EventType.STATE_CHANGE]
+        assert "No repo attached." in messages
+
+    @pytest.mark.asyncio
+    async def test_session_rejects_a_workspace_that_differs_from_the_task(
+        self, authed_client, session_manager, tmp_path, monkeypatch,
+    ):
+        self._fake_model(monkeypatch)
+        for ws_id in ("ws-a", "ws-b"):
+            workspace_dir = tmp_path / ws_id
+            workspace_dir.mkdir()
+            await authed_client.post(
+                "/api/workspaces",
+                json={"id": ws_id, "name": ws_id, "repository": str(workspace_dir)},
+            )
+        task_id = (await authed_client.post(
+            "/api/tasks", json={"title": "Attached", "project": "ws-a"},
+        )).json()["id"]
+
+        resp = await authed_client.post(
+            "/api/sessions",
+            json={"prompt": "", "mode": "agent", "task_id": task_id, "project_id": "ws-b"},
+        )
+
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == f"Task {task_id} is in workspace 'ws-a'."
+        assert session_manager.active == []
+
+    @pytest.mark.asyncio
+    async def test_scratch_session_without_a_task_or_workspace_still_starts(
+        self, authed_client, session_manager, monkeypatch,
+    ):
+        self._fake_model(monkeypatch)
+
+        resp = await authed_client.post(
+            "/api/sessions", json={"prompt": "hello", "mode": "assistant"},
+        )
+
+        assert resp.status_code == 200, resp.text
+        session = session_manager.get(resp.json()["id"])
+        assert not session.project_id
+        assert not session.task_id
+        assert session.working_dir
+        messages = [e.message for e in session._history if e.type == EventType.STATE_CHANGE]
+        assert "No repo attached." in messages

@@ -61,9 +61,15 @@ function TaskForm() {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const seeded = useRef(false)
+  const projectTouched = useRef(false)
 
   useEffect(() => {
-    fetchWorkspaces().then(d => setWorkspaces(d.workspaces)).catch(() => {})
+    fetchWorkspaces().then(d => {
+      setWorkspaces(d.workspaces)
+      if (!isEdit && !scope && !projectTouched.current && d.workspaces.length === 1) {
+        setProject(d.workspaces[0].id)
+      }
+    }).catch(() => {})
     fetchTasks({ limit: 200 }).then(d => setCandidates(d.tasks)).catch(() => {})
     if (!id) return
     Promise.all([fetchTask(id), fetchTaskAgents(id).catch(() => ({ agents: [] }))])
@@ -190,9 +196,9 @@ function TaskForm() {
     <>
       {!isEdit && (
         <div className="form-2col">
-          <Labeled label="Workspace" hint={project ? undefined : 'No workspace: the agent gets an empty folder of its own.'}>
-            <select aria-label="Workspace" value={project} onChange={e => setProject(e.target.value)} style={{ ...inputStyle, minHeight: 44 }}>
-              <option value="">No workspace</option>
+          <Labeled label="Workspace">
+            <select aria-label="Workspace" value={project} onChange={e => { projectTouched.current = true; setProject(e.target.value) }} style={{ ...inputStyle, minHeight: 44 }}>
+              <option value="">No repo attached</option>
               {workspaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
             </select>
           </Labeled>

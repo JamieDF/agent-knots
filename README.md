@@ -91,7 +91,8 @@ ask. See [`docs/quickstart.md`](docs/quickstart.md).
   human-readable name (e.g. "sleepy-panda") instead of a raw id. A
   session pauses once its task reaches review (so rejecting a change
   with feedback resumes the same conversation) and stops for real once
-  the task reaches done or abandoned.
+  the task reaches done or abandoned. A session can also run on its own
+  with no repo attached, as a scratch chat.
 - **Advisory agents**: an advisory role (e.g. a read-only reviewer) can
   share a task alongside the main agent.
 - **Workflows**: named sets of board stages and agent roles (Planner,
@@ -108,7 +109,7 @@ ask. See [`docs/quickstart.md`](docs/quickstart.md).
   a review gate only a human can pass, dependencies, acceptance criteria,
   and a configurable Kanban board. A workspace-attached agent always knows
   which workspace it's in and can only create, read, or list tasks inside
-  it.
+  it. Starting a session for a task uses that task's workspace.
 - **Playground**: one click on a fresh install stands up a real
   half-built project — a colour palette generator that was itself built
   with agent-knots — arriving with the genuine tasks that built it.

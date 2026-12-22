@@ -463,6 +463,15 @@ All notable changes to agent-knots are documented here.
   poll, instead of a bare "working…"/"idle" word with no content.
 
 ### Fixed
+- **Sessions follow the task's workspace.** Starting a session for a task
+  now uses that task's workspace when the request does not name one, so
+  the agent lands in the task's repo or folder. Naming a different
+  workspace returns a 400. Scratch sessions with no task and no workspace
+  still start.
+- **A missing repo reads as a choice.** Session events say "No repo
+  attached." for scratch sessions and plain folder workspaces. The task
+  and session pickers use the same words, and a new task defaults to the
+  only workspace when one exists.
 - **Parallel task tools could crash or lose updates.** Every thread shares
   one SQLite connection, and agents call tools in parallel: two
   `mark_criterion_met` calls at once failed with "bad parameter or other

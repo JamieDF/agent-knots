@@ -99,7 +99,7 @@ function NewSessionDialog({ open, onClose, defaultWorkspace }: Props) {
 
         <Field label="Workspace">
           <select aria-label="Workspace" value={workspace} onChange={e => handleWorkspaceChange(e.target.value)} style={inputStyle}>
-            <option value="">None</option>
+            <option value="">No repo attached</option>
             {workspaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
           </select>
         </Field>
