@@ -66,6 +66,7 @@ class FakeModels:
 def fake_models(monkeypatch):
     fm = FakeModels()
     monkeypatch.setattr(models, "_transport", httpx.MockTransport(fm.handler))
+    monkeypatch.setattr(models, "_addresses", lambda host, port: ["8.8.8.8"])
     return fm
 
 

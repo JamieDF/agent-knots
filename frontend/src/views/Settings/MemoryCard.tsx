@@ -42,10 +42,13 @@ function Setting({ name, help, children }: { name: string; help?: string; childr
 function EndpointEditor({ job, s, onSaved }: { job: Job; s: MemorySettings; onSaved: (s: MemorySettings) => void }) {
   const cur = s[job]
   const meta = JOBS[job]
-  const [draft, setDraft] = useState<MemoryEndpointIn>({ api: cur.api, url: cur.url, model: cur.model, api_key: null })
+  const [draft, setDraft] = useState<MemoryEndpointIn>({
+    api: cur.api, url: cur.url, model: cur.model, api_key: null, allow_private: cur.allow_private,
+  })
   const [test, setTest] = useState<{ ok: boolean; ms: number; detail: string } | null>(null)
   const [busy, setBusy] = useState('')
-  const dirty = draft.api !== cur.api || draft.url !== cur.url || draft.model !== cur.model || draft.api_key !== null
+  const dirty = draft.api !== cur.api || draft.url !== cur.url || draft.model !== cur.model ||
+    draft.api_key !== null || draft.allow_private !== cur.allow_private
 
   const save = async () => {
     setBusy('Saving…')
@@ -79,6 +82,11 @@ function EndpointEditor({ job, s, onSaved }: { job: Job; s: MemorySettings; onSa
           placeholder={cur.has_key ? 'Key saved (type to replace)' : 'API key, if it needs one'}
           onChange={e => setDraft({ ...draft, api_key: e.target.value })} style={{ ...inputStyle, flex: '1 1 160px', minHeight: 40 }} />
       </div>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, ...hint }}>
+        <input type="checkbox" checked={draft.allow_private}
+          onChange={e => setDraft({ ...draft, allow_private: e.target.checked })} />
+        Allow private or local network addresses for this endpoint
+      </label>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginTop: 8 }}>
         <button className="btn-secondary btn-small" onClick={runTest} disabled={!draft.url.trim()}>Test</button>
         {dirty && <button className="btn-primary btn-small" onClick={save}>Save</button>}

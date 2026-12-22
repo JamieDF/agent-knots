@@ -29,9 +29,10 @@ def _store() -> Any:
 class EndpointIn(BaseModel):
     api: str = "tei"
     url: str = ""
-    # None keeps the stored key; "" clears it.
+    # None keeps the stored key only for the same origin; "" clears it.
     api_key: str | None = None
     model: str = ""
+    allow_private: bool = False
 
 
 class SettingsIn(BaseModel):
@@ -106,11 +107,26 @@ def _settings_out(s: msettings.MemorySettings) -> dict[str, Any]:
 
 
 def _merge_endpoint(cur: msettings.Endpoint, new: EndpointIn, apis: tuple[str, ...]) -> msettings.Endpoint:
+    url = new.url.strip()
+    origin = models.endpoint_origin(cur.url)
+    same_origin = origin is not None and origin == models.endpoint_origin(url)
     return msettings.Endpoint(
-        api=new.api if new.api in apis else apis[0], url=new.url.strip(),
-        api_key=cur.api_key if new.api_key is None else new.api_key.strip(),
-        model=new.model.strip(),
+        api=new.api if new.api in apis else apis[0], url=url,
+        api_key=cur.api_key if new.api_key is None and same_origin
+        else ("" if new.api_key is None else new.api_key.strip()),
+        model=new.model.strip(), allow_private=new.allow_private,
     )
+
+
+def _validate_endpoint(ep: msettings.Endpoint, *, required: bool = False) -> None:
+    if not ep.url.strip():
+        if required:
+            raise HTTPException(status_code=400, detail="Endpoint URL is required")
+        return
+    try:
+        models.validate_endpoint_url(ep.url, allow_private=ep.allow_private, api_key=ep.api_key)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _session_labels(ids: list[str]) -> dict[str, dict[str, str]]:
@@ -155,8 +171,10 @@ def create_router() -> APIRouter:
             s.enabled = body.enabled
         if body.embeddings is not None:
             s.embeddings = _merge_endpoint(s.embeddings, body.embeddings, msettings.EMBED_APIS)
+            _validate_endpoint(s.embeddings)
         if body.reranker is not None:
             s.reranker = _merge_endpoint(s.reranker, body.reranker, msettings.RERANK_APIS)
+            _validate_endpoint(s.reranker)
         d = s.to_dict()
         for key in ("curator", "approval", "hints", "upkeep"):
             val = getattr(body, key)
@@ -175,6 +193,7 @@ def create_router() -> APIRouter:
         stored = getattr(msettings.load(), body.job)
         apis = msettings.EMBED_APIS if body.job == "embeddings" else msettings.RERANK_APIS
         ep = _merge_endpoint(stored, body.endpoint, apis)
+        _validate_endpoint(ep, required=True)
         r = await asyncio.to_thread(models.probe, body.job, ep)
         return asdict(r)
 

@@ -18,11 +18,13 @@ APPROVAL_CHOICES = ("use", "hold")
 class Endpoint:
     """One model endpoint. api picks the request shape: "tei" for
     text-embeddings-inference, "openai" for /v1/embeddings, "cohere" for
-    /v1/rerank. An empty url means the job is off."""
+    /v1/rerank. An empty url means the job is off; private destinations
+    require explicit permission."""
     api: str = "tei"
     url: str = ""
     api_key: str = ""
     model: str = ""
+    allow_private: bool = False
 
     @property
     def configured(self) -> bool:
@@ -91,7 +93,8 @@ def _endpoint(d: Any, apis: tuple[str, ...]) -> Endpoint:
         return Endpoint(api=apis[0])
     api = str(d.get("api", apis[0]))
     return Endpoint(api=api if api in apis else apis[0], url=str(d.get("url", "")),
-                    api_key=str(d.get("api_key", "")), model=str(d.get("model", "")))
+                    api_key=str(d.get("api_key", "")), model=str(d.get("model", "")),
+                    allow_private=d.get("allow_private") is True)
 
 
 def _sub(cls: type, d: Any) -> Any:

@@ -276,7 +276,7 @@ class TestAPI:
     @pytest.mark.asyncio
     async def test_settings_hide_keys(self, client, fake_models):
         r = await client.put("/api/memory/settings", json={
-            "embeddings": {"api": "openai", "url": "http://m/v1/embeddings", "api_key": "sk-1",
+            "embeddings": {"api": "openai", "url": "https://m/v1/embeddings", "api_key": "sk-1",
                            "model": "bge"},
             "hints": {"limit": 3}, "approval": {"curator": "hold"},
         })
@@ -286,11 +286,53 @@ class TestAPI:
         assert d["approval"]["curator"] == "hold"
         # A null key keeps the stored one.
         await client.put("/api/memory/settings", json={
-            "embeddings": {"api": "openai", "url": "http://m", "api_key": None, "model": "bge"}})
+            "embeddings": {"api": "openai", "url": "https://m", "api_key": None, "model": "bge"}})
         assert msettings.load().embeddings.api_key == "sk-1"
         t = (await client.post("/api/memory/test", json={
-            "job": "embeddings", "endpoint": {"api": "openai", "url": "http://m", "model": "bge"}})).json()
+            "job": "embeddings", "endpoint": {"api": "openai", "url": "https://m", "model": "bge"}})).json()
         assert t["ok"] and t["detail"] == "64 dimensions"
+
+    @pytest.mark.asyncio
+    async def test_saved_key_is_not_reused_for_a_different_origin(
+        self, client, monkeypatch,
+    ):
+        from agent_knots.memory import models
+
+        seen = []
+        monkeypatch.setattr(models, "_addresses", lambda host, port: ["8.8.8.8"])
+
+        def probe(job, endpoint):
+            seen.append(endpoint)
+            return models.ProbeResult(True, 1, "ok")
+
+        monkeypatch.setattr(models, "probe", probe)
+        await client.put("/api/memory/settings", json={
+            "embeddings": {"api": "openai", "url": "https://old.example/v1",
+                           "api_key": "stored-secret", "model": "bge"},
+        })
+        r = await client.post("/api/memory/test", json={
+            "job": "embeddings",
+            "endpoint": {"api": "openai", "url": "https://new.example", "model": "bge"},
+        })
+        assert r.status_code == 200 and seen[-1].api_key == ""
+        assert msettings.load().embeddings.api_key == "stored-secret"
+
+        await client.put("/api/memory/settings", json={
+            "embeddings": {"api": "openai", "url": "https://new.example", "model": "bge"},
+        })
+        assert msettings.load().embeddings.api_key == ""
+
+    @pytest.mark.asyncio
+    async def test_private_endpoint_requires_opt_in_on_save_and_test(self, client, fake_models):
+        endpoint = {"api": "tei", "url": "http://127.0.0.1:8090", "model": "local"}
+        r = await client.put("/api/memory/settings", json={"embeddings": endpoint})
+        assert r.status_code == 400
+
+        trusted = {**endpoint, "allow_private": True}
+        r = await client.put("/api/memory/settings", json={"embeddings": trusted})
+        assert r.status_code == 200 and r.json()["embeddings"]["allow_private"]
+        r = await client.post("/api/memory/test", json={"job": "embeddings", "endpoint": trusted})
+        assert r.status_code == 200 and r.json()["ok"]
 
     @pytest.mark.asyncio
     async def test_crud_search_and_actions(self, client, with_embeddings):

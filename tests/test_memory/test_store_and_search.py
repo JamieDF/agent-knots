@@ -278,3 +278,47 @@ class TestSave:
         assert s.hints.limit == 20 and s.hints.cutoff == 1.0
         assert s.approval["curator"] == "use" and s.embeddings.api == "tei"
         assert msettings.from_dict(s.to_dict()) == s
+
+
+class TestEndpointValidation:
+    def test_private_hosts_require_explicit_permission(self, monkeypatch):
+        from agent_knots.memory import models
+
+        monkeypatch.setattr(models, "_addresses", lambda host, port: ["192.168.1.20"])
+        with pytest.raises(ValueError, match="private or non-public"):
+            models.validate_endpoint_url("http://models.lan:8090")
+        models.validate_endpoint_url("http://models.lan:8090", allow_private=True)
+        models.validate_endpoint_url("http://100.64.1.2", allow_private=True)
+        with pytest.raises(ValueError, match="private or non-public"):
+            models.validate_endpoint_url("http://169.254.169.254", allow_private=True)
+
+    def test_endpoint_url_and_public_key_transport_are_restricted(self, monkeypatch):
+        from agent_knots.memory import models
+
+        monkeypatch.setattr(models, "_addresses", lambda host, port: ["8.8.8.8"])
+        with pytest.raises(ValueError, match="HTTP\\(S\\) URL"):
+            models.validate_endpoint_url("file:///etc/passwd")
+        with pytest.raises(ValueError, match="query or fragment"):
+            models.validate_endpoint_url("https://models.example?token=secret")
+        with pytest.raises(ValueError, match="HTTPS is required"):
+            models.validate_endpoint_url("http://models.example", api_key="secret")
+        models.validate_endpoint_url("https://models.example", api_key="secret")
+
+    def test_unresolvable_endpoint_is_rejected(self, monkeypatch):
+        import socket
+
+        from agent_knots.memory import models
+
+        def fail_resolution(host, port):
+            raise socket.gaierror("not found")
+
+        monkeypatch.setattr(models, "_addresses", fail_resolution)
+        with pytest.raises(ValueError, match="could not be resolved"):
+            models.validate_endpoint_url("https://missing.example")
+
+    def test_model_calls_revalidate_saved_endpoint(self):
+        from agent_knots.memory import models
+
+        endpoint = msettings.Endpoint(url="http://127.0.0.1:8090")
+        with pytest.raises(models.ModelError, match="private or non-public"):
+            models.embed(endpoint, ["test"])
