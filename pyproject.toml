@@ -17,8 +17,8 @@ dependencies = [
     "cryptography>=44.0",
     "argon2-cffi>=23.0",
     "pydantic>=2.0",
-    "strands-agents>=0.1",
-    "strands-agents-tools>=0.1",
+    "strands-agents>=1.70.0",
+    "strands-agents-tools>=0.8.12,<0.9",
     "strands-agents-sops>=0.1",
     "strands-shell>=0.1",
     "openai>=2.44.0",
@@ -52,6 +52,9 @@ select = ["E", "F", "I", "N", "W", "UP"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+
+[tool.uv]
+override-dependencies = ["pillow>=13.0.0"]
 
 [dependency-groups]
 dev = [

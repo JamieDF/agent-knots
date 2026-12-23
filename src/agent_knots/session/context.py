@@ -232,7 +232,9 @@ class LateCompaction(SummarizingConversationManager):
         except Exception:
             pass
 
-    def _generate_summary_with_model(self, messages: list[Message], agent: Any) -> Message:
+    def _generate_summary_with_model(
+        self, messages: list[Message], agent: Any, invocation_context: Any = None,
+    ) -> Message:
         from strands._async import run_async
 
         model = self._summary_model or agent.model
@@ -242,7 +244,9 @@ class LateCompaction(SummarizingConversationManager):
         if trimmed and (trimmed[0].get("role") != "user" or any(
                 "toolResult" in b for b in trimmed[0].get("content", []))):
             trimmed = [{"role": "user", "content": [{"text": "(earlier conversation)"}]}, *trimmed]
-        return run_async(lambda: generate_summary(trimmed, model, self.summarization_system_prompt))
+        return run_async(lambda: generate_summary(
+            trimmed, model, self.summarization_system_prompt, invocation_context,
+        ))
 
     def reduce_context(self, agent: Any, e: Exception | None = None, **kwargs: Any) -> None:
         before = len(agent.messages)

@@ -463,6 +463,10 @@ All notable changes to agent-knots are documented here.
   poll, instead of a bare "working…"/"idle" word with no content.
 
 ### Fixed
+- **Dependency security updates.** The frontend audit went from 6 findings
+  to 0. The Python audit went from 143 to 1 unpatched Pillow advisory.
+  Strands compaction accepts the new invocation context, and the AST-checked
+  calculator stays below tools 0.9 with an explicit Pillow override.
 - **Clean installs use one dependency set.** The global command now
   installs with constraints exported from `uv.lock`, matching the project
   venv. The installer prints the correct `agent-knots launch` command.
