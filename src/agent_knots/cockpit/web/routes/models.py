@@ -68,7 +68,11 @@ async def _probe(client: httpx.AsyncClient, p: dict) -> dict:
     started = time.monotonic()
     state = "offline"
     try:
-        r = await client.get(f"{base}/models", headers={"Authorization": f"Bearer {p['api_key']}"})
+        headers = {"Authorization": f"Bearer {p['api_key']}"}
+        r = await client.get(f"{base}/models", headers=headers)
+        parsed = urlparse(base)
+        if r.status_code == 404 and parsed.hostname == "api.mistral.ai" and parsed.path == "/openai/v1":
+            r = await client.get(f"{parsed.scheme}://{parsed.netloc}/v1/models", headers=headers)
         # Any answer from the server means it's up; a 401 means the key
         # is wrong, which is worth saying rather than calling it offline.
         state = "online" if r.status_code < 400 else ("key rejected" if r.status_code in (401, 403) else "error")

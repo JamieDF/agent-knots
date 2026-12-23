@@ -47,6 +47,27 @@ async def test_env_provider_reports_online_as_primary(monkeypatch):
     assert calls == ["http://llm.lan:8080/v1/models"]
 
 
+async def test_mistral_openai_base_uses_native_model_list(monkeypatch):
+    monkeypatch.setenv("AGENT_KNOTS_API_KEY", "sk-test")
+    monkeypatch.setenv("AGENT_KNOTS_MODEL", "mistral-5-0-nano")
+    monkeypatch.setenv("AGENT_KNOTS_BASE_URL", "https://api.mistral.ai/openai/v1")
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        if request.url.path == "/openai/v1/models":
+            return httpx.Response(404, json={"message": "no Route matched with those values"})
+        return httpx.Response(200, json={"data": []})
+
+    monkeypatch.setattr(models, "_transport", httpx.MockTransport(handler))
+    out = await models.check_models(force=True)
+    assert out[0]["state"] == "online"
+    assert calls == [
+        "https://api.mistral.ai/openai/v1/models",
+        "https://api.mistral.ai/v1/models",
+    ]
+
+
 async def test_profiles_default_first_with_offline_and_bad_key(monkeypatch):
     s = settings.load()
     s.providers = [

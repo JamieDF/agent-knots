@@ -385,6 +385,30 @@ class TestThinkingModels:
         assert llm.chat_json(self._provider(), "s", "u", max_tokens=20) == {"ok": True}
         assert seen["max_tokens"] == 20 + llm.REASONING_ALLOWANCE
 
+    def test_rejected_generation_options_are_removed_and_retried(self, monkeypatch):
+        import httpx
+
+        from agent_knots.memory import llm
+        bodies = []
+
+        def handler(request):
+            body = json.loads(request.content)
+            bodies.append(body)
+            if "temperature" in body:
+                return httpx.Response(400, json={"error": {"message": "temperature is controlled by reasoning_effort; omit it"}})
+            if "response_format" in body:
+                return httpx.Response(400, json={"error": {"message": "response_format is not supported"}})
+            return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": '{"ok": true}'}}]})
+
+        monkeypatch.setattr(llm, "_transport", httpx.MockTransport(handler))
+        assert llm.chat_json(self._provider(), "s", "u", max_tokens=20) == {"ok": True}
+        assert len(bodies) == 3
+        assert bodies[0]["temperature"] == 0
+        assert "temperature" not in bodies[1]
+        assert "response_format" in bodies[1]
+        assert "temperature" not in bodies[2]
+        assert "response_format" not in bodies[2]
+
     def test_out_of_tokens_while_thinking_says_so(self, monkeypatch):
         import httpx
 
