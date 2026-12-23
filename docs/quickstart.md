@@ -75,6 +75,29 @@ and every session's transcript and conversation) and subdirectories such
 as `vault/` and `worktrees/` (one git worktree per agent that writes) are
 created on first use.
 
+## Conversation compaction
+
+Settings → Runs controls how long conversations use their context. When a
+conversation approaches the model's context limit, `LateCompaction` replaces
+older messages with a summary while preserving the first message and the
+configured number of recent messages.
+
+If a conversation overflows and there is nothing old enough to summarise,
+the longest messages are cut down to their start and end so the model can
+still answer. The chat shows a notice when this happens.
+
+**Summary written by** selects an optional provider for that summary. Leave
+it on **The session's own model** to use the main model. The setting applies
+when each lead or subagent session is built. A smaller local model can write
+summaries if its context holds the input and it follows the summary
+instructions reliably.
+
+Memory curation and knowledge document summaries have separate provider
+selectors in Settings → Memory and Settings → Knowledge. **Helper model** is
+the proposed term for this kind of support model. The current selectors
+remain separate. See [architecture.md](architecture.md#models-and-context)
+for the current model roles.
+
 ## Initialize the vault
 
 ```bash
@@ -111,12 +134,11 @@ agent-knots vault template list github-work
 agent-knots vault template show github-work gh_cli_env
 ```
 
-> Templates are stored metadata today — there's no agent-callable
-> `vault_use` tool yet that spawns a command with the injection applied
-> and scrubs the output. That execution engine is on the
-> [roadmap](../roadmap.md). See
-> [`examples/templates/`](../examples/templates/) for a library of
-> starter templates.
+> Task create and edit forms omit `required_credentials`. Workspace and
+> playground manifest imports can populate the field, and sessions then apply
+> env-mode templates for those credentials. A general `vault_use` command
+> runner is still to come. See
+> [`examples/templates/`](../examples/templates/) for starter templates.
 
 ## Create a project
 
@@ -159,6 +181,18 @@ multiple sessions and monitor them without blocking your shell.)
 ```bash
 agent-knots session list
 ```
+
+## Scratch sessions and plain folders
+
+A session does not need a task, workspace, or git repo:
+
+```bash
+agent-knots session start --prompt "Help me think through an idea"
+```
+
+These scratch sessions get their own working directory and show "No repo
+attached" in the UI. A workspace can also be a plain folder without git.
+Review and task tracking work there too.
 
 ## Watch progress
 

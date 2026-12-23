@@ -1,8 +1,9 @@
 # Example: Bug-fix task
 #
-# Copy to ~/.agent-knots/tasks/<project>/<id>.yaml and customize.
-# This is a typical small bug fix — single root cause, verification is
-# "the failing test now passes".
+# Reference example only. Current agent-knots stores tasks in state.db and
+# does not import this file. Create the task through the CLI or the lead.
+# This is a typical small bug fix with one root cause and a failing test
+# that passes after the fix.
 
 id: T-2026-06-30-001
 project: my-app

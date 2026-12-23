@@ -370,6 +370,89 @@ def test_compaction_off_still_recovers_from_overflow():
     assert session.events[-1].data["reactive"] is True
 
 
+async def test_llama_cpp_overflow_is_recognised():
+    import httpx
+    import openai
+    from strands.models.openai import OpenAIModel
+    from strands.types.exceptions import ContextWindowOverflowException
+
+    body = {"error": {"code": 400, "type": "exceed_context_size_error",
+                      "message": "the request exceeds the available context size, try increasing it"}}
+    transport = httpx.MockTransport(lambda request: httpx.Response(400, json=body))
+    client = openai.AsyncOpenAI(api_key="k", base_url="http://llm.lan/v1",
+                                http_client=httpx.AsyncClient(transport=transport))
+    model = OpenAIModel(client=client, model_id="m")
+    with pytest.raises(ContextWindowOverflowException):
+        async for _ in model.stream([{"role": "user", "content": [{"text": "hi"}]}]):
+            pass
+
+
+class _SmallModel(ScriptedModel):
+    """Refuses any request over `limit` characters of text."""
+
+    def __init__(self, limit: int):
+        super().__init__(calls=0, context=200_000)
+        self.limit = limit
+
+    async def stream(self, messages, tool_specs=None, system_prompt=None, **kw):
+        from strands.types.exceptions import ContextWindowOverflowException
+
+        if sum(len(b.get("text", "")) for m in messages for b in m["content"]) > self.limit:
+            raise ContextWindowOverflowException("too long")
+        async for event in super().stream(messages, tool_specs, system_prompt, **kw):
+            yield event
+
+
+def _chat(*sizes: int):
+    session = _Session()
+    history = [
+        {"role": "user" if i % 2 == 0 else "assistant", "content": [{"text": "word " * (n // 5)}]}
+        for i, n in enumerate(sizes[:-1])
+    ]
+    agent = Agent(model=_SmallModel(30_000), messages=history, callback_handler=None,
+                  conversation_manager=LateCompaction(session, at_percent=80, keep_recent=6))
+    result = agent("word " * (sizes[-1] // 5))
+    notices = [e for e in session.events if (e.data or {}).get("kind") == "notice"]
+    return agent, result, notices
+
+
+def test_shortening_a_long_message_is_reported():
+    agent, result, notices = _chat(200, 200, 50_000)
+    assert "All done." in str(result)
+    assert len(agent.messages[2]["content"][0]["text"]) < 5_000
+    assert len(notices) == 1 and "shortened" in notices[0].message
+
+
+def test_shortening_is_reported_once_per_overflow():
+    # Three long messages: one retry isn't enough to fit.
+    agent, result, notices = _chat(200, 200, 40_000, 40_000, 40_000)
+    assert "All done." in str(result)
+    assert sum("chars removed" in m["content"][0]["text"] for m in agent.messages) == 3
+    assert len(notices) == 1
+
+
+def test_same_count_summary_is_counted_without_shortening_notice():
+    from strands.types.exceptions import ContextWindowOverflowException
+
+    session = _Session()
+    model = ScriptedModel(calls=0, context=200_000)
+    cm = LateCompaction(session, at_percent=80, keep_recent=6)
+    messages = [
+        {"role": "user" if i % 2 == 0 else "assistant",
+         "content": [{"text": f"message {i} " + ("detail " * 100)}]}
+        for i in range(8)
+    ]
+    agent = Agent(model=model, messages=messages, conversation_manager=cm, callback_handler=None)
+
+    cm.reduce_context(agent, ContextWindowOverflowException("overflow"))
+
+    assert len(agent.messages) == 8
+    assert model.summaries == 1
+    assert cm.compactions == 1
+    assert not [e for e in session.events if (e.data or {}).get("kind") == "notice"]
+    assert session.events[-1].data["reactive"] is True
+
+
 def test_summariser_sees_short_tool_results():
     long = {"role": "user", "content": [{"toolResult": {"toolUseId": "a", "status": "success",
                                                          "content": [{"text": "y" * 10000}]}}]}

@@ -29,30 +29,26 @@ from strands.agent.conversation_manager.compression.context_compression import g
 if TYPE_CHECKING:
     from strands.types.content import Message
 
-# Local servers word a context overflow their own way; Strands only
-# knows OpenAI's and a few others'. Added so an overflow on llama.cpp or
-# vLLM is compacted and retried rather than ending the run.
-_LOCAL_OVERFLOW_MESSAGES = (
-    "exceeds the available context size",  # llama.cpp server
-    "maximum context length",  # vLLM, and OpenAI-compatible proxies
-    "context length exceeded",
-    "context_length_exceeded",
-)
+# Local servers word a context overflow their own way, and Strands doesn't
+# know llama.cpp's. Added so an overflow there is compacted and retried
+# rather than ending the run. The list is private to Strands:
+# test_llama_cpp_overflow_is_recognised fails if an upgrade moves it.
+_LOCAL_OVERFLOW_PATTERNS = ("exceeds the available context size",)
 
 
-def _teach_overflow_messages() -> None:
+def _teach_overflow_patterns() -> None:
     try:
-        from strands.models import openai as _openai
+        from strands.models import _openai_errors
 
-        known = _openai._CONTEXT_OVERFLOW_MESSAGES
-        for m in _LOCAL_OVERFLOW_MESSAGES:
-            if m not in known:
-                known.append(m)
+        known = _openai_errors._CONTEXT_WINDOW_OVERFLOW_PATTERNS
+        _openai_errors._CONTEXT_WINDOW_OVERFLOW_PATTERNS = (
+            *known, *(p for p in _LOCAL_OVERFLOW_PATTERNS if p not in known),
+        )
     except Exception:
         pass
 
 
-_teach_overflow_messages()
+_teach_overflow_patterns()
 
 # A worker (a session another agent started) never starts tasks of its
 # own or looks through the task list: its lead does. The rest of the task
@@ -232,7 +228,9 @@ class LateCompaction(SummarizingConversationManager):
         except Exception:
             pass
 
-    def _generate_summary_with_model(self, messages: list[Message], agent: Any) -> Message:
+    def _generate_summary_with_model(
+        self, messages: list[Message], agent: Any, invocation_context: Any = None,
+    ) -> Message:
         from strands._async import run_async
 
         model = self._summary_model or agent.model
@@ -242,22 +240,31 @@ class LateCompaction(SummarizingConversationManager):
         if trimmed and (trimmed[0].get("role") != "user" or any(
                 "toolResult" in b for b in trimmed[0].get("content", []))):
             trimmed = [{"role": "user", "content": [{"text": "(earlier conversation)"}]}, *trimmed]
-        return run_async(lambda: generate_summary(trimmed, model, self.summarization_system_prompt))
+        return run_async(lambda: generate_summary(
+            trimmed, model, self.summarization_system_prompt, invocation_context,
+        ))
 
     def reduce_context(self, agent: Any, e: Exception | None = None, **kwargs: Any) -> None:
         before = len(agent.messages)
+        previous_summary = self._summary_message
+        previous_budget = self._truncation_budget
         t0 = time.monotonic()
         super().reduce_context(agent, e, **kwargs)
         after = len(agent.messages)
-        if after >= before:
-            return  # proactive summarising failed and was swallowed
-        self.compactions += 1
-        ms = int((time.monotonic() - t0) * 1000)
-        summary = _message_text(self._summary_message) if self._summary_message else ""
-        summary_tag = {"custom": {"compaction_summary": True}}
-        if self._summary_message is not None:
-            self._summary_message.setdefault("metadata", {}).update(summary_tag)
-        self._report(before, after, ms, summary, reactive=e is not None)
+        if self._summary_message is not previous_summary:
+            self.compactions += 1
+            ms = int((time.monotonic() - t0) * 1000)
+            summary = _message_text(self._summary_message) if self._summary_message else ""
+            summary_tag = {"custom": {"compaction_summary": True}}
+            if self._summary_message is not None:
+                self._summary_message.setdefault("metadata", {}).update(summary_tag)
+            self._report(before, after, ms, summary, reactive=e is not None)
+            return
+        if previous_budget == 1 and self._truncation_budget > previous_budget:
+            self._notice(
+                "Too long for this model's context, so the longest messages were "
+                "shortened. The agent now sees only their start and end."
+            )
 
     def _report(self, before: int, after: int, ms: int, summary: str, *, reactive: bool) -> None:
         from agent_knots import metrics

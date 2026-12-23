@@ -138,9 +138,9 @@ ask. See [`docs/quickstart.md`](docs/quickstart.md).
   merging locally suits a solo or local repo, a PR suits a team repo
   with a protected mainline. Either can be set to happen automatically
   as part of approving.
-- **Vault**: AES-256-GCM encrypted credential store. Agents can use a
-  credential in a tool call without the raw value ever appearing in their
-  context.
+- **Vault**: AES-256-GCM encrypted credential store. Manifest-imported tasks
+  can list credentials for env-mode shell injection, keeping raw values out
+  of the agent's context. Task create and edit forms omit that list.
 - **Providers**: OpenAI, Anthropic, Ollama, MiniMax, DeepSeek, or any
   OpenAI-compatible API (a local llama.cpp or vLLM server works),
   configurable per workspace. Models that stream their reasoning show it
@@ -253,10 +253,10 @@ agent-knots/
 ## Testing
 
 ```bash
-# Python unit tests (766)
+# Python unit tests
 uv run pytest -q
 
-# Playwright e2e tests (76) against a running server on :8090
+# Playwright e2e tests against a running server on :8090
 cd frontend && npx playwright test
 
 # End-to-end run of a real agent on the playground repo
@@ -265,20 +265,22 @@ uv run python scripts/e2e_playground_agent.py
 
 The Playwright tests that start agents need a real model configured. With
 a slow local model, raise the timeout (`--timeout=900000`) and the e2e
-script's `E2E_*_TIMEOUT` variables. Against a configured server, 74 pass
-and 2 are skipped: the setup-wizard tests only run on an unconfigured
-install. CI runs ruff, pytest, and the frontend build and lint on every
-pull request.
+script's `E2E_*_TIMEOUT` variables. The setup-wizard tests only run on an
+unconfigured install. Before opening a pull request, run ruff, pytest, and
+the frontend build and lint locally.
 
 ---
 
 ## Status
 
 **Alpha.** The conversation-first core (lead, subagents, worktrees,
-persistence) works end to end and has been tested against a local
-OpenAI-compatible model as well as MiniMax M2.7 and DeepSeek. Next up:
-scheduled routines, and pluggable memory backends. See
-[`roadmap.md`](roadmap.md).
+persistence) is covered by automated tests and has been used with a local
+OpenAI-compatible model, MiniMax M2.7, and DeepSeek. One complete run
+through lead chat, planning, task creation, building, review, approval, and
+merge with a real model is the next verification step.
+See [`docs/next-steps.md`](docs/next-steps.md) for the verification and
+Strands follow-up plan, and [`roadmap.md`](roadmap.md) for substantial
+features.
 
 ---
 
@@ -286,8 +288,9 @@ scheduled routines, and pluggable memory backends. See
 
 Contributions welcome. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for dev
 setup, coding conventions, and the PR process. [`roadmap.md`](roadmap.md)
-tracks what's shipped and what's next. [`CHANGELOG.md`](CHANGELOG.md) has
-the full history.
+tracks what's shipped and what's next. [`docs/next-steps.md`](docs/next-steps.md)
+records recommendations from the recent cockpit evaluation.
+[`CHANGELOG.md`](CHANGELOG.md) has the full history.
 
 ---
 

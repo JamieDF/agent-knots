@@ -130,9 +130,10 @@ docstring that just repeats its name.
 6. **One logical change per commit.** Squash fixup commits. Write commit
    messages in the imperative mood ("Add vault credential import", not
    "Added").
-7. **Open a PR** against `main`. CI (`.github/workflows/ci.yml`) runs
-   ruff, pytest, and the frontend build and lint on every PR. Long lines
-   (E501) are ignored for now while the existing ones are cleaned up.
+7. **Open a PR** against `main`. Recent pull requests have reported no CI
+   checks, so run ruff, pytest, and the frontend build and lint locally first.
+   The workflow definition is `.github/workflows/ci.yml`. Long lines (E501)
+   are ignored for now while the existing ones are cleaned up.
 
 ## Release process
 
@@ -144,8 +145,8 @@ git tag -a v0.2.0 -m "Release v0.2.0"
 git push origin v0.2.0
 ```
 
-There's no packaged release/installer yet — see the
-[roadmap](roadmap.md).
+The repository provides `install.sh` for a global editable install. Packaged
+release artifacts are not published yet; see the [roadmap](roadmap.md).
 
 ## License
 

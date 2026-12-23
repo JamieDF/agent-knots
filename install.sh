@@ -57,7 +57,12 @@ fi
 # ── CLI command ──────────────────────────────────────────────────────
 
 info "Installing the agent-knots command (uv tool install)..."
-uv tool install --editable . --reinstall
+constraints="$(mktemp)"
+trap 'rm -f "$constraints"' EXIT
+uv export --frozen --no-dev --no-emit-project --no-hashes --output-file "$constraints"
+uv tool install --editable . --reinstall --constraints "$constraints"
+rm -f "$constraints"
+trap - EXIT
 ok "agent-knots command installed"
 
 # ── done ─────────────────────────────────────────────────────────────
@@ -73,7 +78,7 @@ else
 fi
 echo ""
 echo "Next:"
-echo "  agent-knots cockpit launch --web"
+echo "  agent-knots launch"
 echo ""
 echo "First launch opens a setup wizard to configure your model provider"
 echo "(API key, model, base URL) in the browser."
