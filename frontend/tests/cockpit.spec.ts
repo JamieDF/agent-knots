@@ -1329,6 +1329,32 @@ test.describe('session-task assignment', () => {
     }
   })
 
+  test('task workspace selection waits for the workspace list', async ({ page }) => {
+    let task = ''
+    try {
+      for (const id of ['scope-a', 'scope-b']) {
+        await page.request.post(`${BASE}/api/workspaces`, { data: { id, name: id } })
+      }
+      const res = await page.request.post(`${BASE}/api/tasks`, {
+        data: { title: 'Delayed workspace list', status: 'open', project: 'scope-a' },
+      })
+      task = (await res.json()).id
+      await page.route('**/api/workspaces', async route => {
+        await new Promise(resolve => setTimeout(resolve, 1000))
+        await route.continue()
+      })
+
+      await page.goto(`${BASE}/agents?ws=scope-b`)
+      await page.getByRole('button', { name: 'New agent' }).click()
+      await page.getByLabel('Attach to task').selectOption(task)
+      await expect(page.getByRole('combobox', { name: 'Workspace', exact: true })).toHaveValue('scope-a')
+    } finally {
+      await page.unroute('**/api/workspaces')
+      if (task) await page.request.delete(`${BASE}/api/tasks/${task}`).catch(() => {})
+      for (const id of ['scope-a', 'scope-b']) await page.request.delete(`${BASE}/api/workspaces/${id}`).catch(() => {})
+    }
+  })
+
 })
 
 // ── full task workflow ──────────────────────────────────────────────────────

@@ -475,8 +475,8 @@ All notable changes to agent-knots are documented here.
   the agent lands in the task's repo or folder. Naming a different
   workspace returns a 400, unless the task's own was deleted. The task page
   no longer sends the sidebar's workspace, and picking a task in the New
-  agent dialog selects its workspace. Scratch sessions with no task and no
-  workspace still start.
+  agent dialog selects its workspace once the workspace list has loaded.
+  Scratch sessions with no task and no workspace still start.
 - **A missing repo reads as a choice.** Session events say "No repo
   attached." for scratch sessions and plain folder workspaces. The task
   and session pickers use the same words, and a new task defaults to the

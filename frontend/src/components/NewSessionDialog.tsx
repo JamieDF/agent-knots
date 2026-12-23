@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { fetchTasks, fetchWorkspaces, fetchWorkspace, createSession, type TaskSummary, type Workspace } from '../lib/api'
 import { Dialog, Field, inputStyle } from './primitives'
@@ -40,27 +40,7 @@ function NewSessionDialog({ open, onClose, defaultWorkspace }: Props) {
     }
   }, [open, defaultWorkspace])
 
-  // A task's workspace, or '' if it has none or it was deleted.
-  const workspaceOf = (id: string) => {
-    const project = tasks.find(t => t.id === id)?.project
-    return project && workspaces.some(w => w.id === project) ? project : ''
-  }
-
-  // A task runs in its own workspace, so picking one selects it.
-  const handleTaskChange = (id: string) => {
-    setTaskId(id)
-    const own = workspaceOf(id)
-    if (own && own !== workspace) selectWorkspace(own)
-  }
-
-  // Moving to another workspace drops a task that belongs elsewhere.
-  const handleWorkspaceChange = (wsId: string) => {
-    const own = workspaceOf(taskId)
-    if (own && own !== wsId) setTaskId('')
-    selectWorkspace(wsId)
-  }
-
-  const selectWorkspace = async (wsId: string) => {
+  const selectWorkspace = useCallback(async (wsId: string) => {
     setWorkspace(wsId)
     if (wsId) {
       try {
@@ -70,6 +50,24 @@ function NewSessionDialog({ open, onClose, defaultWorkspace }: Props) {
     } else {
       setLocation('')
     }
+  }, [])
+
+  const workspaceOf = useCallback((id: string) => {
+    const project = tasks.find(t => t.id === id)?.project
+    return project && workspaces.some(w => w.id === project) ? project : ''
+  }, [tasks, workspaces])
+
+  useEffect(() => {
+    const own = workspaceOf(taskId)
+    if (own && own !== workspace) selectWorkspace(own)
+  }, [taskId, workspace, workspaceOf, selectWorkspace])
+
+  const handleTaskChange = (id: string) => setTaskId(id)
+
+  const handleWorkspaceChange = (wsId: string) => {
+    const own = workspaceOf(taskId)
+    if (own && own !== wsId) setTaskId('')
+    selectWorkspace(wsId)
   }
 
   // Attaching a task implies the agent should self-direct — auto-switch
