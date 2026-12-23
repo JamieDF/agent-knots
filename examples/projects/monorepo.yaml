@@ -1,7 +1,7 @@
 # Example: Monorepo project (single git repo with sub-packages)
 #
-# This file goes in ~/.agent-knots/projects/<project-id>.yaml.
-# Use `agent-knots project edit` to open in $EDITOR, or copy this file directly.
+# Legacy format reference only. Current agent-knots does not read this
+# file. Create a workspace with `agent-knots project create` or the UI.
 
 id: monorepo-app
 name: "Monorepo App"

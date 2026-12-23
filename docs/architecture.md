@@ -73,6 +73,8 @@ agent-knots/
 │   │   └── features.py            # memory injection, steering
 │   ├── task/                      # Task model, SQLite store, Strands tools for agents
 │   ├── project/                   # Workspace model + SQLite store
+│   ├── memory/                    # Memory store, curator, search, hints, provenance
+│   ├── knowledge/                 # Knowledge source ingestion, chunking, search
 │   ├── storage/                   # state.db schema and store factories
 │   ├── vault/                     # AES-256-GCM crypto + file store
 │   ├── tools/                     # Tool registry, defaults, custom tools
@@ -93,7 +95,7 @@ agent-knots/
 │   ├── mcp_servers.py             # MCP server registry (config-only, hidden in the UI)
 │   └── usage.py                   # Token/cost usage ledger (SQLite)
 ├── tests/                         # Python unit tests
-├── docs/                          # Architecture, quickstart
+├── docs/                          # Architecture, quickstart, next steps
 └── pyproject.toml
 ```
 
@@ -225,10 +227,11 @@ feedback all go through `deliver()`.
 
 Stores credentials encrypted at rest (`vault/crypto.py`, `vault/store.py`,
 ported from the original Go implementation). AES-256-GCM encryption, keys
-derived via argon2id. Injection templates control how credentials are
-exposed to shell commands the agent runs, so raw values don't need to pass
-through the agent's context. Every use is recorded to an append-only audit
-log.
+derived via argon2id. Env-mode injection templates render credentials into
+shell environment variables for tasks that list them in
+`required_credentials`, so raw values don't need to pass through the
+agent's context. Other template types are stored metadata. Every use is
+recorded to an append-only audit log.
 
 ### Task
 
@@ -260,6 +263,21 @@ hook's keyword-match against tool output is advisory only — it suggests a
 criterion might be met, it never marks one itself — so a fuzzy match can't
 quietly satisfy the gate.
 
+### Memory and knowledge
+
+Memory is built in (`memory/`). Agents write with `remember` and read with
+`search_memory` and `recall_memory`. Search combines SQLite FTS5 keywords
+with embeddings and reciprocal rank fusion, weighted by confidence, pins,
+and workspace. Agents receive short hints rather than whole records. A
+background curator reviews idle sessions, and provenance tracks whether a
+memory came from the user or an unchecked agent note.
+
+Knowledge bases (`knowledge/`) hold documents from folders, workspace
+repos, crawled web pages, and uploads. Documents are split into chunks and
+attached globally, to a workspace, to a workflow role, or to the lead.
+Agents get related-document hints and the `list_kb`, `search_kb`, `read_kb`,
+and `add_to_kb` tools. Agent-contributed notes wait for approval by default.
+
 ### Project
 
 A workspace record (`project/models.py`, `project/store.py`) bundling one
@@ -271,6 +289,11 @@ block (`SessionManager._build_workspace_context`) naming the workspace,
 its description, and repository — without this, a session had no way to
 know which workspace it was in at all beyond whatever it could infer
 from files already sitting in its own working directory.
+
+A session can also start with no task and no workspace. These scratch
+sessions get a per-session working directory and no git branch, and the UI
+reports "No repo attached." Starting a session for a task uses that task's
+workspace when the request does not name one.
 
 ### Managed workspaces
 
@@ -492,8 +515,9 @@ is copied aside. Afterwards, anything the command changed outside ignored
 files is put back: changed or removed work is restored, clean tracked
 files are checked out again, and new files are removed. Caches and build
 output (ignored files) stay. `run_check` refuses while the writer session
-is mid-turn, so it can't undo an edit made at the same time. It doesn't
-undo commits or branch switches; it reports them instead.
+is mid-turn, so it can't undo an edit made at the same time. HEAD, refs,
+the index, and the exec bit are restored too, so a command that commits or
+switches branch doesn't move the writer's checkout.
 
 ### WorkspaceSandbox
 
@@ -659,10 +683,10 @@ assistant. Threats:
 1. **Credential leakage:** vault injection templates keep raw values out of
    the agent's context; values are only exposed to the shell command they're
    injected into.
-2. **Destructive actions:** `WorkspaceSandbox` confines the sandboxed
-   shell/editor tools to the session's workspace directory and rejects path
-   traversal, and each writer works in its own worktree rather than the
-   user's checkout. With the "No sudo" policy on, any shell command using
+2. **Destructive actions:** `WorkspaceSandbox` confines editor tools to the
+   session's workspace directory and rejects path traversal. Shell tools get
+   a confined cwd and resource limits, and each writer works in its own
+   worktree rather than the user's checkout. With the "No sudo" policy on, any shell command using
    `sudo` is refused (`sandbox_tools._policy_refusal`), checked on every
    call. Full container isolation is planned but not yet built.
 3. **Cross-project contamination:** projects are separate records in
@@ -732,4 +756,5 @@ compatible SDK.
 ## Future work
 
 See [`roadmap.md`](../roadmap.md) at the repo root for what's done and
-what's next.
+what's next, and [`next-steps.md`](next-steps.md) for recommendations from
+the recent cockpit evaluation.

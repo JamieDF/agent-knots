@@ -1,8 +1,6 @@
-# Sample session event stream from an agent working a task.
-#
-# This is what the cockpit sees: a stream of typed events from the
-# agent driver. Each event is a JSON object with a type discriminator.
-# One event per line (JSONL = JSON Lines).
+# Legacy session event example, retained for historical reference.
+# Current agent-knots does not import this file. The current event schema
+# lives in src/agent_knots/events.py.
 
 {"type":"session.created","session_id":"oc-1234567890","timestamp":"2026-06-30T10:00:00Z"}
 {"type":"message","session_id":"oc-1234567890","timestamp":"2026-06-30T10:00:05Z","message":"I'll start by reading the existing settings page to understand the structure."}

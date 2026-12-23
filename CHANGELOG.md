@@ -463,6 +463,12 @@ All notable changes to agent-knots are documented here.
   poll, instead of a bare "working…"/"idle" word with no content.
 
 ### Fixed
+- **Clean installs use one dependency set.** The global command now
+  installs with constraints exported from `uv.lock`, matching the project
+  venv. The installer prints the correct `agent-knots launch` command.
+- **Docs and examples match the current app.** Test counts and the install
+  command are corrected, architecture covers memory and knowledge, scratch
+  sessions are documented, and legacy example formats are labeled.
 - **The workspace count stays current.** The switcher now refreshes after
   workspace and playground changes instead of waiting for a reload.
 - **Setup Skip stays dismissed.** Skipping the provider wizard lasts across

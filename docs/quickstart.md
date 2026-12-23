@@ -111,12 +111,11 @@ agent-knots vault template list github-work
 agent-knots vault template show github-work gh_cli_env
 ```
 
-> Templates are stored metadata today — there's no agent-callable
-> `vault_use` tool yet that spawns a command with the injection applied
-> and scrubs the output. That execution engine is on the
-> [roadmap](../roadmap.md). See
-> [`examples/templates/`](../examples/templates/) for a library of
-> starter templates.
+> Env-mode templates are applied to shell tool calls for credentials
+> listed in a task's `required_credentials`. Other template types are
+> stored metadata, and a general agent-callable `vault_use` command runner
+> is still on the [roadmap](../roadmap.md). See
+> [`examples/templates/`](../examples/templates/) for starter templates.
 
 ## Create a project
 
@@ -159,6 +158,18 @@ multiple sessions and monitor them without blocking your shell.)
 ```bash
 agent-knots session list
 ```
+
+## Scratch sessions and plain folders
+
+A session does not need a task, workspace, or git repo:
+
+```bash
+agent-knots session start --prompt "Help me think through an idea"
+```
+
+These scratch sessions get their own working directory and show "No repo
+attached" in the UI. A workspace can also be a plain folder without git.
+Review and task tracking work there too.
 
 ## Watch progress
 

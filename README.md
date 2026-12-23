@@ -253,10 +253,10 @@ agent-knots/
 ## Testing
 
 ```bash
-# Python unit tests (766)
+# Python unit tests
 uv run pytest -q
 
-# Playwright e2e tests (76) against a running server on :8090
+# Playwright e2e tests against a running server on :8090
 cd frontend && npx playwright test
 
 # End-to-end run of a real agent on the playground repo
@@ -265,10 +265,9 @@ uv run python scripts/e2e_playground_agent.py
 
 The Playwright tests that start agents need a real model configured. With
 a slow local model, raise the timeout (`--timeout=900000`) and the e2e
-script's `E2E_*_TIMEOUT` variables. Against a configured server, 74 pass
-and 2 are skipped: the setup-wizard tests only run on an unconfigured
-install. CI runs ruff, pytest, and the frontend build and lint on every
-pull request.
+script's `E2E_*_TIMEOUT` variables. The setup-wizard tests only run on an
+unconfigured install. CI runs ruff, pytest, and the frontend build and
+lint on every pull request.
 
 ---
 
@@ -286,8 +285,9 @@ scheduled routines, and pluggable memory backends. See
 
 Contributions welcome. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for dev
 setup, coding conventions, and the PR process. [`roadmap.md`](roadmap.md)
-tracks what's shipped and what's next. [`CHANGELOG.md`](CHANGELOG.md) has
-the full history.
+tracks what's shipped and what's next. [`docs/next-steps.md`](docs/next-steps.md)
+records recommendations from the recent cockpit evaluation.
+[`CHANGELOG.md`](CHANGELOG.md) has the full history.
 
 ---
 
