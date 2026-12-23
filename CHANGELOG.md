@@ -471,8 +471,12 @@ All notable changes to agent-knots are documented here.
   installs with constraints exported from `uv.lock`, matching the project
   venv. The installer prints the correct `agent-knots launch` command.
 - **Docs and examples match the current app.** Test counts and the install
-  command are corrected, architecture covers memory and knowledge, scratch
-  sessions are documented, and legacy example formats are labeled.
+  command are corrected, architecture covers memory, knowledge, and
+  compaction, scratch sessions are documented, and legacy example formats
+  are labeled. The roadmap now records the remaining full real-provider
+  verification. `docs/strands-features.md`
+  records current model roles, the planned Helper model terminology, and the
+  prioritized Strands follow-up work.
 - **The workspace count stays current.** The switcher now refreshes after
   workspace and playground changes instead of waiting for a reload.
 - **Setup Skip stays dismissed.** Skipping the provider wizard lasts across

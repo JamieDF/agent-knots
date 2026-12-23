@@ -19,9 +19,10 @@
 - [x] Session persistence — sessions, transcripts and model conversations
   in `state.db`; interrupted sessions listed with their transcripts after
   a restart; leads resume
-- [x] Tested against a real local model (OpenAI-compatible endpoint): the
-  e2e script, the Playwright suite, lead chat, restart/resume,
-  concurrency, policies
+- [x] Late context compaction: `LateCompaction` summarises older messages
+  near the context limit or after an overflow, preserves the first and
+  recent messages, and supports a separate provider in Settings → Runs for
+  lead and subagent sessions
 - [x] No sudo policy enforced; policies, cost display, spend cap,
   checkpoint/revert, phone push and the MCP section that didn't actually
   do anything were removed or hidden
@@ -85,8 +86,8 @@
 - [x] Agent Thread chat UI — Left/right chat bubbles, markdown rendering
   of agent responses, replay scrubber over the session's event history
 - [x] Install script — `./install.sh`: installs uv, syncs deps, builds frontend, installs the `agent-knots` command globally
-- [x] Playwright e2e tests — 76 browser tests covering full UI flows (74 passing, 2 skipped on a configured server; the live-agent ones need a model)
-- [x] Python unit tests — 766 tests across vault, session, task, web, sandbox, auth, git
+- [x] Playwright e2e tests — browser tests covering full UI flows; the live-agent ones need a model
+- [x] Python unit tests — coverage across vault, session, task, web, sandbox, auth, and git
 - [x] Task dependencies — Tasks can depend on other tasks; blocked from
   starting (in the UI and via a `POST /api/sessions` pre-flight check)
   until every dependency is done
@@ -178,6 +179,14 @@
 
 ## Next
 
+- [ ] Real-provider end-to-end verification: run lead chat, planning, task
+  creation, a builder agent, review, approval, and merge against a real test
+  model. Automated tests and cockpit checks do not cover the complete current
+  workflow
+- [ ] Strands follow-ups: Helper model cleanup, cancellation, context
+  offloading and archiving, local model failover, run limits, retries, and
+  caching. See `docs/strands-features.md` for the proposed order and
+  compatibility constraints
 - [ ] Scheduler + routines — user-configurable routines (a news digest, a
   repo check) on cron, one-shot or git-poll triggers, with an optional
   agent step and results sent to a lead or to memory
@@ -185,8 +194,6 @@
   Hindsight as an optional alternative to the built-in store
 - [ ] Workflow stage gates — per-stage entry rules (tests pass, deps
   done, branch up to date) and on-enter actions beyond starting a role
-- [ ] Lead context compaction — long lead conversations use Strands'
-  sliding window today (old turns drop off); summarise them instead
 - [ ] Container runtime — Podman/Docker isolation with full filesystem +
   network sandboxing. Managed workspaces are the enabling step: agent-knots
   owns the directory, so mounting it into a container is a bind-mount of our

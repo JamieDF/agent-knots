@@ -75,6 +75,25 @@ and every session's transcript and conversation) and subdirectories such
 as `vault/` and `worktrees/` (one git worktree per agent that writes) are
 created on first use.
 
+## Conversation compaction
+
+Settings → Runs controls how long conversations use their context. When a
+conversation approaches the model's context limit, `LateCompaction` replaces
+older messages with a summary while preserving the first message and the
+configured number of recent messages.
+
+**Summary written by** selects an optional provider for that summary. Leave
+it on **The session's own model** to use the main model. The setting applies
+when each lead or subagent session is built. A smaller local model can write
+summaries if its context holds the input and it follows the summary
+instructions reliably.
+
+Memory curation and knowledge document summaries have separate provider
+selectors in Settings → Memory and Settings → Knowledge. **Helper model** is
+the proposed term for this kind of support model. The current selectors
+remain separate. See [architecture.md](architecture.md#models-and-context)
+for the current model roles.
+
 ## Initialize the vault
 
 ```bash

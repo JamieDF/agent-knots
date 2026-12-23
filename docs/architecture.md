@@ -95,7 +95,7 @@ agent-knots/
 │   ├── mcp_servers.py             # MCP server registry (config-only, hidden in the UI)
 │   └── usage.py                   # Token/cost usage ledger (SQLite)
 ├── tests/                         # Python unit tests
-├── docs/                          # Architecture, quickstart, next steps
+├── docs/                          # Architecture, quickstart, next steps, Strands review
 └── pyproject.toml
 ```
 
@@ -157,6 +157,34 @@ integration — talks to sessions through this interface regardless of
 which runtime is backing them. Adding a new runtime (e.g. a container-based
 one, see [Roadmap](../roadmap.md)) means implementing `SessionRuntime`; nothing
 else changes.
+
+### Models and context
+
+Each session has a main model from its resolved provider. Lead and subagent
+sessions are independent, so they can use different main models. A subagent
+has its own task, tools, conversation, and usually its own branch and
+worktree.
+
+`LateCompaction` (`session/context.py`) summarises older messages when a
+conversation approaches the configured context threshold or the provider
+reports an overflow. It preserves the first message and the configured
+number of recent messages. Settings → Runs currently calls the optional
+separate provider **Summary written by**. The stored `compaction_provider`
+setting selects that provider, and an empty selection uses the session's main
+model. The manager is built for every session, including leads and
+subagents.
+
+Memory curation and task summaries use the Settings → Memory curator provider
+through direct HTTP calls. Knowledge document summaries use Settings →
+Knowledge and fall back to the curator provider. These custom calls do not
+use Strands `aux_model`, and `SessionManager.start()` does not currently pass
+`aux_model` to `Agent`.
+
+**Helper model** is the agreed term for this kind of support model. Using
+that name across compaction, memory, and knowledge is proposed follow-up.
+The current selectors remain separate. See
+[strands-features.md](strands-features.md) for the API limits and proposed
+adoption order.
 
 ### Persistence and restart recovery
 

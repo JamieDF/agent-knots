@@ -274,10 +274,12 @@ lint on every pull request.
 ## Status
 
 **Alpha.** The conversation-first core (lead, subagents, worktrees,
-persistence) works end to end and has been tested against a local
-OpenAI-compatible model as well as MiniMax M2.7 and DeepSeek. Next up:
-scheduled routines, and pluggable memory backends. See
-[`roadmap.md`](roadmap.md).
+persistence) is covered by automated tests and cockpit checks. A complete
+real-provider run through lead chat, planning, task creation, building,
+review, approval, and merge remains the next verification step.
+See [`docs/next-steps.md`](docs/next-steps.md) for the verification and
+Strands follow-up plan, and [`roadmap.md`](roadmap.md) for substantial
+features.
 
 ---
 

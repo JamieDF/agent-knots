@@ -26,4 +26,8 @@ The 0.8 tools releases cap Pillow below 13. `tool.uv.override-dependencies` ther
 
 `LateCompaction._generate_summary_with_model` now accepts and forwards the invocation context added by Strands 1.70. The minimum Strands versions in `pyproject.toml` match the tested releases.
 
+The wider SDK API review and proposed adoption order are recorded in
+[strands-features.md](strands-features.md). Those features remain proposals
+until their own implementation and verification passes land.
+
 Other outdated direct dependencies are left for a separate compatibility pass. Review them with `uv tree --outdated --depth 1` and `cd frontend && npm outdated` rather than upgrading every major version at once.

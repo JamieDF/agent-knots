@@ -144,8 +144,8 @@ git tag -a v0.2.0 -m "Release v0.2.0"
 git push origin v0.2.0
 ```
 
-There's no packaged release/installer yet — see the
-[roadmap](roadmap.md).
+The repository provides `install.sh` for a global editable install. Packaged
+release artifacts are not published yet; see the [roadmap](roadmap.md).
 
 ## License
 
