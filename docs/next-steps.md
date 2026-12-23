@@ -40,10 +40,6 @@ session. A subagent is a separate worker session.
 
 ## Current verification notes
 
-- PR #31 is merged. PR #32 remains a draft for the docs, clean-install, and
-  dependency updates.
-- The last full run had 1088 passing Python tests and 1 skip. Ruff, the
-  frontend build, lint, and targeted Playwright tests passed.
 - A complete real-provider workflow remains unverified.
 - One Pillow advisory remains open with no fixed release. See
   [package-audit.md](package-audit.md).

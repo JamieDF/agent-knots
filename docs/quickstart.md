@@ -82,6 +82,10 @@ conversation approaches the model's context limit, `LateCompaction` replaces
 older messages with a summary while preserving the first message and the
 configured number of recent messages.
 
+If a conversation overflows and there is nothing old enough to summarise,
+the longest messages are cut down to their start and end so the model can
+still answer. The chat shows a notice when this happens.
+
 **Summary written by** selects an optional provider for that summary. Leave
 it on **The session's own model** to use the main model. The setting applies
 when each lead or subagent session is built. A smaller local model can write
@@ -130,10 +134,10 @@ agent-knots vault template list github-work
 agent-knots vault template show github-work gh_cli_env
 ```
 
-> Env-mode templates are applied to shell tool calls for credentials
-> listed in a task's `required_credentials`. Other template types are
-> stored metadata, and a general agent-callable `vault_use` command runner
-> is still on the [roadmap](../roadmap.md). See
+> Agents don't receive vault credentials yet. Sessions can apply env-mode
+> templates for the credentials in a task's `required_credentials`, but the
+> UI, API, and CLI have no way to set that field. That and a general
+> `vault_use` command runner are still to come. See
 > [`examples/templates/`](../examples/templates/) for starter templates.
 
 ## Create a project

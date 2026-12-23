@@ -48,9 +48,8 @@ agent-knots vault template add github/personal --name gh_cli_env \
     --env "$(jq -c '.templates.gh_cli_env.injection.env' examples/templates/github.json)"
 ```
 
-Env-mode templates are applied to shell tool calls for credentials listed
-in a task's `required_credentials`. Other template types are stored
-metadata.
+Agents don't receive vault credentials yet: nothing in the UI, API, or CLI
+sets a task's `required_credentials`.
 
 See [`docs/quickstart.md`](../docs/quickstart.md) for the full CLI
 walkthrough, and [`templates/README.md`](templates/README.md) for what

@@ -19,6 +19,9 @@
 - [x] Session persistence — sessions, transcripts and model conversations
   in `state.db`; interrupted sessions listed with their transcripts after
   a restart; leads resume
+- [x] Tested against a real local model (OpenAI-compatible endpoint): the
+  e2e script, the Playwright suite, lead chat, restart/resume,
+  concurrency, policies
 - [x] Late context compaction: `LateCompaction` summarises older messages
   near the context limit or after an overflow, preserves the first and
   recent messages, and supports a separate provider in Settings → Runs for
@@ -26,9 +29,9 @@
 - [x] No sudo policy enforced; policies, cost display, spend cap,
   checkpoint/revert, phone push and the MCP section that didn't actually
   do anything were removed or hidden
-- [x] CI — GitHub Actions on every PR and push to main: ruff (all rules but
-  long lines, which are still being cleaned up) + pytest, and the frontend
-  build + oxlint
+- [x] CI workflow (`.github/workflows/ci.yml`, not turned on): ruff (all
+  rules but long lines, which are still being cleaned up) + pytest, and the
+  frontend build + oxlint
 - [x] Git worktree integration — every writer session gets its own worktree
   under `~/.agent-knots/worktrees`, on a readable branch stored on the task.
   The user's checkout never moves; agents on different tasks never share files
@@ -179,6 +182,9 @@
 
 ## Next
 
+- [ ] Setting a task's `required_credentials` — sessions already apply
+  env-mode vault templates for the credentials a task lists, but the UI, API,
+  and CLI have no way to list them
 - [ ] Real-provider end-to-end verification: run lead chat, planning, task
   creation, a builder agent, review, approval, and merge against a real test
   model. Automated tests and cockpit checks do not cover the complete current

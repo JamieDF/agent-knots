@@ -266,17 +266,18 @@ uv run python scripts/e2e_playground_agent.py
 The Playwright tests that start agents need a real model configured. With
 a slow local model, raise the timeout (`--timeout=900000`) and the e2e
 script's `E2E_*_TIMEOUT` variables. The setup-wizard tests only run on an
-unconfigured install. CI runs ruff, pytest, and the frontend build and
-lint on every pull request.
+unconfigured install. Before opening a pull request, run ruff, pytest, and
+the frontend build and lint locally.
 
 ---
 
 ## Status
 
 **Alpha.** The conversation-first core (lead, subagents, worktrees,
-persistence) is covered by automated tests and cockpit checks. A complete
-real-provider run through lead chat, planning, task creation, building,
-review, approval, and merge remains the next verification step.
+persistence) is covered by automated tests and has been used with a local
+OpenAI-compatible model, MiniMax M2.7, and DeepSeek. One complete run
+through lead chat, planning, task creation, building, review, approval, and
+merge with a real model is the next verification step.
 See [`docs/next-steps.md`](docs/next-steps.md) for the verification and
 Strands follow-up plan, and [`roadmap.md`](roadmap.md) for substantial
 features.

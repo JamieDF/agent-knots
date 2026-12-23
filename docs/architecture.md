@@ -255,11 +255,12 @@ feedback all go through `deliver()`.
 
 Stores credentials encrypted at rest (`vault/crypto.py`, `vault/store.py`,
 ported from the original Go implementation). AES-256-GCM encryption, keys
-derived via argon2id. Env-mode injection templates render credentials into
-shell environment variables for tasks that list them in
-`required_credentials`, so raw values don't need to pass through the
-agent's context. Other template types are stored metadata. Every use is
-recorded to an append-only audit log.
+derived via argon2id. A session can render env-mode injection templates into
+shell environment variables for the credentials in its task's
+`required_credentials`, which keeps raw values out of the agent's context.
+Nothing in the UI, API, or CLI sets that field yet, so agents don't receive
+vault credentials today. Other template types are stored metadata. Every use
+is recorded to an append-only audit log.
 
 ### Task
 

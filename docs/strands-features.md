@@ -88,6 +88,4 @@ session overrides is one design option under consideration.
 
 The APIs in this document were inspected in the installed SDK. The
 recommended features have not been implemented by this documentation pass.
-The last full run had 1088 passing Python tests and 1 skip, with Ruff,
-frontend build, and lint passing. A complete real-provider workflow remains
-unverified.
+A complete real-provider workflow remains unverified.

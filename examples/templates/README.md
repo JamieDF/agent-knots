@@ -20,10 +20,10 @@ agent-knots vault template list github/work
 agent-knots vault template show github/work gh_cli_env
 ```
 
-> **Note:** env-mode templates are applied to shell tool calls for
-> credentials listed in a task's `required_credentials`. Other template
-> types are stored metadata, and a general agent-callable `vault_use`
-> command runner is still on the [roadmap](../../roadmap.md).
+> **Note:** agents don't receive vault credentials yet. Sessions can apply
+> env-mode templates for the credentials in a task's `required_credentials`,
+> but the UI, API, and CLI have no way to set that field. Other template
+> types are stored metadata.
 
 ## Files
 
@@ -43,8 +43,8 @@ flags for `agent-knots vault template add`.
 
 Templates use `$value` as the substitution marker and (for command
 wrapper templates) `{original}` for the agent's original command +
-arguments. Env-mode substitution is active for task credentials. Command
-wrapper execution remains future work, as described above.
+arguments. See the note above for what works
+today. Command wrapper execution remains future work.
 
 ## Adding custom templates
 
