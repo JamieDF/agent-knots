@@ -3,6 +3,7 @@ import { Card, Chip, Field, inputStyle } from './primitives'
 import { fetchSettings, saveSettings, type SettingsResponse } from '../lib/api'
 import { PROVIDER_PRESETS } from '../lib/providerPresets'
 import { useTheme } from '../theme/ThemeContext'
+import { resetSetupWizardSkip, skipSetupWizard } from '../lib/setup'
 
 interface Props {
   onComplete: () => void
@@ -58,6 +59,7 @@ function SetupWizard({ onComplete, onSkip }: Props) {
     setSaving(true)
     try {
       await saveSettings({ default_model: model, api_key: apiKey, base_url: baseUrl, default_mode: 'agent' })
+      resetSetupWizardSkip()
       onComplete()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Save failed')
@@ -119,7 +121,7 @@ function SetupWizard({ onComplete, onSkip }: Props) {
           </div>
 
           <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-            <button onClick={onSkip} style={{ flex: 1, padding: '9px 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)' }}>
+            <button onClick={() => { skipSetupWizard(); onSkip() }} style={{ flex: 1, padding: '9px 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600, color: 'var(--ink2)', background: 'var(--card2)' }}>
               Skip
             </button>
             <button

@@ -2045,7 +2045,7 @@ test.describe('setup wizard', () => {
     await expect(page.getByLabel('Model ID')).toHaveValue('minimax-m2.7')
   })
 
-  test('Skip dismisses the wizard for this view without marking configured', async ({ page }) => {
+  test('Skip stays dismissed across views and reloads without marking configured', async ({ page }) => {
     const settings = await (await page.request.get(`${BASE}/api/settings`)).json()
     test.skip(settings.configured, 'server is configured — wizard would not show')
 
@@ -2056,11 +2056,18 @@ test.describe('setup wizard', () => {
     await page.locator('button:has-text("Skip")').click()
     await page.waitForTimeout(300)
     await expect(page.locator('text=Welcome to agent-knots')).not.toBeVisible()
+    await expect(page.locator('text=No model provider is configured')).toBeVisible()
 
-    // Not persisted — a fresh load still shows the wizard.
     await page.reload()
     await page.waitForTimeout(600)
-    await expect(page.locator('text=Welcome to agent-knots')).toBeVisible()
+    await expect(page.locator('text=Welcome to agent-knots')).not.toBeVisible()
+
+    await page.goto(`${BASE}/agents`)
+    await page.waitForTimeout(600)
+    await expect(page.locator('text=Welcome to agent-knots')).not.toBeVisible()
+
+    const after = await (await page.request.get(`${BASE}/api/settings`)).json()
+    expect(after.configured).toBe(false)
   })
 
 })

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import DeskLayout from '../components/DeskLayout'
 import NewSessionDialog from '../components/NewSessionDialog'
 import SetupWizard from '../components/SetupWizard'
+import { isSetupWizardSkipped } from '../lib/setup'
 import WorkspaceDialog from '../components/WorkspaceDialog'
 import { Badge, Card, Progress, Seg, type Tone } from '../components/primitives'
 import {
@@ -83,7 +84,7 @@ function Agents() {
   const [playground, setPlayground] = useState<{ busy: boolean; error: string }>({ busy: false, error: '' })
 
   useEffect(() => {
-    fetchSettings().then(s => { if (!s.configured) setShowWizard(true) }).catch(() => {})
+    fetchSettings().then(s => { if (!s.configured && !isSetupWizardSkipped()) setShowWizard(true) }).catch(() => {})
     fetchModelHealth().then(d => setModels(d.models)).catch(() => {})
   }, [])
 

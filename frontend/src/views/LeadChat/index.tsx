@@ -18,6 +18,7 @@ import { ProviderChip } from '../../components/ProviderChip'
 import { reduceEvent, type EventItem } from '../AgentThread/types'
 import { useClickOutside } from '../../lib/useClickOutside'
 import { timeAgo } from '../../lib/format'
+import { isSetupWizardSkipped } from '../../lib/setup'
 
 const RAIL_BREAKPOINT = 1100
 const TURN_MARKERS = new Set(['Agent started.', 'Agent finished.'])
@@ -32,7 +33,7 @@ const STARTERS_GLOBAL = [
   'Which workspaces have work waiting for review?',
 ]
 
-type Phase = 'loading' | 'ready' | 'setup' | 'error'
+type Phase = 'loading' | 'ready' | 'setup' | 'skipped' | 'error'
 
 interface Pending { id: number; text: string }
 
@@ -81,7 +82,7 @@ export default function LeadChat() {
     counterRef.current = 0
     try {
       const s = await fetchSettings()
-      if (!s.configured) { setPhase('setup'); return }
+      if (!s.configured) { setPhase(isSetupWizardSkipped() ? 'skipped' : 'setup'); return }
       const res = await openLead(workspace)
       leadIdRef.current = res.lead.id
       setLead(res.lead)
@@ -197,7 +198,7 @@ export default function LeadChat() {
   if (phase === 'setup') {
     return (
       <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
-        <SetupWizard onComplete={() => open()} onSkip={() => setPhase('error')} />
+        <SetupWizard onComplete={() => open()} onSkip={() => setPhase('skipped')} />
       </div>
     )
   }
@@ -236,9 +237,16 @@ export default function LeadChat() {
         <div style={{ flex: 1, overflowY: 'auto' }}>
           <div className="lead-thread" style={{ maxWidth: 780, margin: '0 auto', padding: '18px 24px 24px' }}>
             {phase === 'loading' && <div style={muted}>Opening the lead…</div>}
+            {phase === 'skipped' && (
+              <div role="status" style={muted}>
+                No model provider is configured. Chat is paused until you add one.{' '}
+                <button onClick={() => setPhase('setup')} style={{ color: 'var(--acc)', fontWeight: 600 }}>Set up a provider</button>
+                {' '}or check <Link to="/settings" style={{ color: 'var(--acc)' }}>Settings</Link>.
+              </div>
+            )}
             {phase === 'error' && (
               <div role="alert" style={{ ...muted, color: 'var(--err)' }}>
-                Couldn't open the lead: {error || 'unknown error'}.{' '}
+                Couldn't open the lead. {error || 'The server did not give a reason.'}{' '}
                 <button onClick={() => open()} style={{ color: 'var(--acc)', fontWeight: 600 }}>Try again</button>
                 {' '}or check <Link to="/settings" style={{ color: 'var(--acc)' }}>Settings</Link>.
               </div>

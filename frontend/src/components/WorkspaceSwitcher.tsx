@@ -3,6 +3,7 @@ import { fetchWorkspaces, type Workspace } from '../lib/api'
 import { shortPath } from '../lib/format'
 import { useClickOutside } from '../lib/useClickOutside'
 import { useWorkspaceScope } from '../lib/workspaceContext'
+import { WORKSPACES_CHANGED_EVENT } from '../lib/workspace'
 
 type Variant = 'block' | 'pill'
 
@@ -18,7 +19,10 @@ function WorkspaceSwitcher({ variant = 'pill' }: { variant?: Variant }) {
   // Refetch whenever the dropdown opens too, so a workspace created
   // elsewhere (Settings) shows up without a reload.
   useEffect(() => {
-    fetchWorkspaces().then(d => setWorkspaces(d.workspaces)).catch(() => {})
+    const refresh = () => { fetchWorkspaces().then(d => setWorkspaces(d.workspaces)).catch(() => {}) }
+    refresh()
+    window.addEventListener(WORKSPACES_CHANGED_EVENT, refresh)
+    return () => window.removeEventListener(WORKSPACES_CHANGED_EVENT, refresh)
   }, [open])
 
   useClickOutside(ref, open, () => setOpen(false))

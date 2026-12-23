@@ -1,5 +1,6 @@
 /** API client for the agent-knots backend. */
 import type { Appearance } from '../theme/appearance'
+import { notifyWorkspacesChanged } from './workspace'
 
 // ── fetch helpers ─────────────────────────────────────────────────────────────
 // Every route below used to hand-roll its own error handling, and had
@@ -20,6 +21,9 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     const body = await res.json().catch(() => null)
     throw new Error(body?.detail || `HTTP ${res.status}`)
+  }
+  if (init?.method && /^(POST|PUT|PATCH|DELETE)$/.test(init.method) && /^\/api\/(workspaces|playground)(\/|$)/.test(url)) {
+    notifyWorkspacesChanged()
   }
   return res.json()
 }
