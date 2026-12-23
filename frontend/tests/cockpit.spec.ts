@@ -847,6 +847,11 @@ test.describe('board view', () => {
     await expect(page.locator('text=In progress')).toBeVisible()
     await expect(page.locator('text=Done')).toBeVisible()
 
+    const scrollCue = page.getByText('Scroll for more columns')
+    await expect(scrollCue).toBeVisible()
+    await page.locator('.ak-board-scroll').evaluate(el => { el.scrollLeft = el.scrollWidth })
+    await expect(scrollCue).toHaveCount(0)
+
     // Should see task cards.
     await expect(page.locator('text=Board task A')).toBeVisible()
     await expect(page.locator('text=Board task B')).toBeVisible()
@@ -2105,6 +2110,7 @@ test.describe('workspace creation UI', () => {
     const created = listed.workspaces.find((w: any) => w.name === 'Dashboard E2E')
     expect(created).toBeTruthy()
     expect(created.id).toBe('dashboard-e2e')
+    await expect(page.locator('button:has-text("1 workspace")')).toBeVisible()
 
     // The Agents page doesn't list workspaces; the empty-state prompt
     // just goes away once one exists.
