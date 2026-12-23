@@ -470,6 +470,9 @@ All notable changes to agent-knots are documented here.
 - **Shortened messages are reported.** When a chat overflows and there is
   nothing to summarise, Strands 1.70 cuts the longest messages to their
   start and end instead of failing. The chat now shows a notice.
+- **Compaction reporting handles same-count summaries.** Successful summaries
+  count even when the message total stays unchanged. Shortening notices fire
+  only after actual truncation, and chat labels these events as notices.
 - **llama.cpp overflows are still compacted.** Strands 1.70 moved its list of
   overflow messages, so llama.cpp's wording was no longer recognised and an
   overflow ended the run.
@@ -482,7 +485,9 @@ All notable changes to agent-knots are documented here.
   are labeled. The roadmap now records the remaining full real-provider
   verification. `docs/strands-features.md`
   records current model roles, the planned Helper model terminology, and the
-  prioritized Strands follow-up work.
+  prioritized Strands follow-up work. Vault docs cover manifest imports, and
+  CI docs describe recent empty check rollups without claiming the repository
+  setting.
 - **The workspace count stays current.** The switcher now refreshes after
   workspace and playground changes instead of waiting for a reload.
 - **Setup Skip stays dismissed.** Skipping the provider wizard lasts across

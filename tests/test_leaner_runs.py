@@ -431,6 +431,28 @@ def test_shortening_is_reported_once_per_overflow():
     assert len(notices) == 1
 
 
+def test_same_count_summary_is_counted_without_shortening_notice():
+    from strands.types.exceptions import ContextWindowOverflowException
+
+    session = _Session()
+    model = ScriptedModel(calls=0, context=200_000)
+    cm = LateCompaction(session, at_percent=80, keep_recent=6)
+    messages = [
+        {"role": "user" if i % 2 == 0 else "assistant",
+         "content": [{"text": f"message {i} " + ("detail " * 100)}]}
+        for i in range(8)
+    ]
+    agent = Agent(model=model, messages=messages, conversation_manager=cm, callback_handler=None)
+
+    cm.reduce_context(agent, ContextWindowOverflowException("overflow"))
+
+    assert len(agent.messages) == 8
+    assert model.summaries == 1
+    assert cm.compactions == 1
+    assert not [e for e in session.events if (e.data or {}).get("kind") == "notice"]
+    assert session.events[-1].data["reactive"] is True
+
+
 def test_summariser_sees_short_tool_results():
     long = {"role": "user", "content": [{"toolResult": {"toolUseId": "a", "status": "success",
                                                          "content": [{"text": "y" * 10000}]}}]}

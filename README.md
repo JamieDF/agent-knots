@@ -138,9 +138,9 @@ ask. See [`docs/quickstart.md`](docs/quickstart.md).
   merging locally suits a solo or local repo, a PR suits a team repo
   with a protected mainline. Either can be set to happen automatically
   as part of approving.
-- **Vault**: AES-256-GCM encrypted credential store. Agents can use a
-  credential in a tool call without the raw value ever appearing in their
-  context.
+- **Vault**: AES-256-GCM encrypted credential store. Manifest-imported tasks
+  can list credentials for env-mode shell injection, keeping raw values out
+  of the agent's context. Task create and edit forms omit that list.
 - **Providers**: OpenAI, Anthropic, Ollama, MiniMax, DeepSeek, or any
   OpenAI-compatible API (a local llama.cpp or vLLM server works),
   configurable per workspace. Models that stream their reasoning show it

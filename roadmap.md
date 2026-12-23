@@ -29,9 +29,10 @@
 - [x] No sudo policy enforced; policies, cost display, spend cap,
   checkpoint/revert, phone push and the MCP section that didn't actually
   do anything were removed or hidden
-- [x] CI workflow (`.github/workflows/ci.yml`, not turned on): ruff (all
-  rules but long lines, which are still being cleaned up) + pytest, and the
-  frontend build + oxlint
+- [x] CI workflow definition (`.github/workflows/ci.yml`): ruff (all rules
+  but long lines, which are still being cleaned up) + pytest, and the
+  frontend build + oxlint. Recent pull requests have reported no checks, so
+  local verification is required
 - [x] Git worktree integration — every writer session gets its own worktree
   under `~/.agent-knots/worktrees`, on a readable branch stored on the task.
   The user's checkout never moves; agents on different tasks never share files
@@ -182,9 +183,10 @@
 
 ## Next
 
-- [ ] Setting a task's `required_credentials` — sessions already apply
-  env-mode vault templates for the credentials a task lists, but the UI, API,
-  and CLI have no way to list them
+- [ ] Editing a task's `required_credentials`: task create and update
+  requests and CLI task commands omit the field. Workspace and playground
+  manifest imports can populate it, and sessions apply env-mode templates for
+  imported credentials
 - [ ] Real-provider end-to-end verification: run lead chat, planning, task
   creation, a builder agent, review, approval, and merge against a real test
   model. Automated tests and cockpit checks do not cover the complete current

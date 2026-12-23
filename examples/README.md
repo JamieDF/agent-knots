@@ -48,8 +48,9 @@ agent-knots vault template add github/personal --name gh_cli_env \
     --env "$(jq -c '.templates.gh_cli_env.injection.env' examples/templates/github.json)"
 ```
 
-Agents don't receive vault credentials yet: nothing in the UI, API, or CLI
-sets a task's `required_credentials`.
+Task create and edit forms omit `required_credentials`. Workspace and
+playground manifest imports can populate the field, and sessions then apply
+env-mode templates for those credentials.
 
 See [`docs/quickstart.md`](../docs/quickstart.md) for the full CLI
 walkthrough, and [`templates/README.md`](templates/README.md) for what

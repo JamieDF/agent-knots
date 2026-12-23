@@ -246,31 +246,25 @@ class LateCompaction(SummarizingConversationManager):
 
     def reduce_context(self, agent: Any, e: Exception | None = None, **kwargs: Any) -> None:
         before = len(agent.messages)
-        chars = _chars(agent.messages)
-        # Strands doubles this on each retry of one overflow, and resets it
-        # once a call gets through, so 1 means a new overflow.
-        first_try = self._truncation_budget == 1
+        previous_summary = self._summary_message
+        previous_budget = self._truncation_budget
         t0 = time.monotonic()
         super().reduce_context(agent, e, **kwargs)
         after = len(agent.messages)
-        if after >= before:
-            # Either proactive summarising failed and was swallowed, or
-            # there was nothing to summarise after an overflow and Strands
-            # cut the longest texts down to their start and end. Say so,
-            # once per overflow: the model no longer sees the whole text.
-            if first_try and _chars(agent.messages) < chars:
-                self._notice(
-                    "Too long for this model's context, so the longest messages were "
-                    "shortened. The agent now sees only their start and end."
-                )
+        if self._summary_message is not previous_summary:
+            self.compactions += 1
+            ms = int((time.monotonic() - t0) * 1000)
+            summary = _message_text(self._summary_message) if self._summary_message else ""
+            summary_tag = {"custom": {"compaction_summary": True}}
+            if self._summary_message is not None:
+                self._summary_message.setdefault("metadata", {}).update(summary_tag)
+            self._report(before, after, ms, summary, reactive=e is not None)
             return
-        self.compactions += 1
-        ms = int((time.monotonic() - t0) * 1000)
-        summary = _message_text(self._summary_message) if self._summary_message else ""
-        summary_tag = {"custom": {"compaction_summary": True}}
-        if self._summary_message is not None:
-            self._summary_message.setdefault("metadata", {}).update(summary_tag)
-        self._report(before, after, ms, summary, reactive=e is not None)
+        if previous_budget == 1 and self._truncation_budget > previous_budget:
+            self._notice(
+                "Too long for this model's context, so the longest messages were "
+                "shortened. The agent now sees only their start and end."
+            )
 
     def _report(self, before: int, after: int, ms: int, summary: str, *, reactive: bool) -> None:
         from agent_knots import metrics

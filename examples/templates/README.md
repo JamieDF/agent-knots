@@ -20,10 +20,10 @@ agent-knots vault template list github/work
 agent-knots vault template show github/work gh_cli_env
 ```
 
-> **Note:** agents don't receive vault credentials yet. Sessions can apply
-> env-mode templates for the credentials in a task's `required_credentials`,
-> but the UI, API, and CLI have no way to set that field. Other template
-> types are stored metadata.
+> **Note:** task create and edit forms omit `required_credentials`.
+> Workspace and playground manifest imports can populate the field, and
+> sessions then apply env-mode templates for those credentials. Other
+> template types are stored metadata.
 
 ## Files
 

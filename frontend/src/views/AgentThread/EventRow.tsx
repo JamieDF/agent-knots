@@ -379,12 +379,13 @@ function DelegateSubThread({ sessionId }: { sessionId: string }) {
 function CompactedRow({ evt }: { evt: EventItem }) {
   const [open, setOpen] = useState(false)
   const summary = (evt.data?.summary as string | undefined) ?? ''
+  const label = evt.data?.kind === 'notice' ? 'notice ·' : '⇣ compacted ·'
   return (
     <div style={{ margin: '10px 0', paddingTop: 10, borderTop: 'var(--bw) dashed var(--line2)' }}>
       <button onClick={() => setOpen(o => !o)} aria-expanded={open} disabled={!summary}
         style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--mut)', textAlign: 'left' }}>
         {summary && <span style={{ fontSize: 10 }}>{open ? '▾' : '▸'}</span>}
-        <span>⇣ compacted · {evt.message}</span>
+        <span>{label} {evt.message}</span>
       </button>
       {open && summary && (
         <div style={{ marginTop: 8, padding: '8px 12px', background: 'var(--card2)', borderRadius: 'var(--r-sm)', fontSize: 12.5 }}>
