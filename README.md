@@ -277,7 +277,7 @@ pull request.
 **Alpha.** The conversation-first core (lead, subagents, worktrees,
 persistence) works end to end and has been tested against a local
 OpenAI-compatible model as well as MiniMax M2.7 and DeepSeek. Next up:
-scheduled routines, and a pluggable memory module. See
+scheduled routines, and pluggable memory backends. See
 [`roadmap.md`](roadmap.md).
 
 ---

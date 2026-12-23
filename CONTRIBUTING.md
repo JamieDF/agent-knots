@@ -31,7 +31,7 @@ You'll need Python 3.14+ and [`uv`](https://docs.astral.sh/uv/). For
 frontend work, you'll also need Node.js:
 
 ```bash
-cd frontend && npm install && npm run dev
+cd frontend && npm ci && npm run dev
 ```
 
 Run the CLI/cockpit against your local checkout with:

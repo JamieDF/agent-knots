@@ -463,6 +463,13 @@ All notable changes to agent-knots are documented here.
   poll, instead of a bare "working…"/"idle" word with no content.
 
 ### Fixed
+- **The workspace count stays current.** The switcher now refreshes after
+  workspace and playground changes instead of waiting for a reload.
+- **Setup Skip stays dismissed.** Skipping the provider wizard lasts across
+  views and reloads. Chat shows a paused state with a setup link instead of
+  an empty error.
+- **The task board keeps its scrollbar in view.** The Tasks layout fits the
+  available height, and a cue appears while more columns are offscreen.
 - **Sessions follow the task's workspace.** Starting a session for a task
   now uses that task's workspace when the request does not name one, so
   the agent lands in the task's repo or folder. Naming a different
