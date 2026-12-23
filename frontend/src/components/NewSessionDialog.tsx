@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { fetchTasks, fetchWorkspaces, fetchWorkspace, createSession, type TaskSummary, type Workspace } from '../lib/api'
 import { Dialog, Field, inputStyle } from './primitives'
@@ -40,7 +40,7 @@ function NewSessionDialog({ open, onClose, defaultWorkspace }: Props) {
     }
   }, [open, defaultWorkspace])
 
-  const handleWorkspaceChange = async (wsId: string) => {
+  const selectWorkspace = useCallback(async (wsId: string) => {
     setWorkspace(wsId)
     if (wsId) {
       try {
@@ -50,6 +50,24 @@ function NewSessionDialog({ open, onClose, defaultWorkspace }: Props) {
     } else {
       setLocation('')
     }
+  }, [])
+
+  const workspaceOf = useCallback((id: string) => {
+    const project = tasks.find(t => t.id === id)?.project
+    return project && workspaces.some(w => w.id === project) ? project : ''
+  }, [tasks, workspaces])
+
+  useEffect(() => {
+    const own = workspaceOf(taskId)
+    if (own && own !== workspace) selectWorkspace(own)
+  }, [taskId, workspace, workspaceOf, selectWorkspace])
+
+  const handleTaskChange = (id: string) => setTaskId(id)
+
+  const handleWorkspaceChange = (wsId: string) => {
+    const own = workspaceOf(taskId)
+    if (own && own !== wsId) setTaskId('')
+    selectWorkspace(wsId)
   }
 
   // Attaching a task implies the agent should self-direct — auto-switch
@@ -99,7 +117,7 @@ function NewSessionDialog({ open, onClose, defaultWorkspace }: Props) {
 
         <Field label="Workspace">
           <select aria-label="Workspace" value={workspace} onChange={e => handleWorkspaceChange(e.target.value)} style={inputStyle}>
-            <option value="">None</option>
+            <option value="">No repo attached</option>
             {workspaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
           </select>
         </Field>
@@ -114,7 +132,7 @@ function NewSessionDialog({ open, onClose, defaultWorkspace }: Props) {
         )}
 
         <Field label="Attach to task">
-          <select aria-label="Attach to task" value={taskId} onChange={e => setTaskId(e.target.value)} style={inputStyle}>
+          <select aria-label="Attach to task" value={taskId} onChange={e => handleTaskChange(e.target.value)} style={inputStyle}>
             <option value="">No task — just start</option>
             {tasks.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}
           </select>

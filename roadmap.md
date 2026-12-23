@@ -2,6 +2,9 @@
 
 ## Done
 
+- [x] Memory module — built-in SQLite store with hybrid keyword and
+  embedding search, agent tools and hints, provenance and approval flow,
+  and a background curator that reviews idle sessions
 - [x] Screen redesign — Settings → Appearance (4 themes × 4 palettes ×
   fonts, light/dark/system, every combination contrast-checked),
   Settings split into pages, task list / page / new / edit-with-change-
@@ -178,9 +181,8 @@
 - [ ] Scheduler + routines — user-configurable routines (a news digest, a
   repo check) on cron, one-shot or git-poll triggers, with an optional
   agent step and results sent to a lead or to memory
-- [ ] Memory module — a pluggable `MemoryBackend` (none by default,
-  Hindsight optional), a background curator, and recalled memories
-  injected into agents' prompts
+- [ ] Pluggable memory backends — a `MemoryBackend` interface with
+  Hindsight as an optional alternative to the built-in store
 - [ ] Workflow stage gates — per-stage entry rules (tests pass, deps
   done, branch up to date) and on-enter actions beyond starting a role
 - [ ] Lead context compaction — long lead conversations use Strands'

@@ -17,6 +17,7 @@ const SCALE_MULTIPLIER: Record<Scale, number> = {
 interface Props {
   children: ReactNode
   scale?: Scale
+  fill?: boolean
 }
 
 /** The dotted-grid "desk" background + page scaffold used by every
@@ -25,7 +26,7 @@ interface Props {
  * variable (responsive + customizable) times a per-view scale factor.
  * Forwards a ref to the scrollable outer div so pages with in-page
  * navigation (Settings) can scroll-spy / scrollIntoView within it. */
-const DeskLayout = forwardRef<HTMLDivElement, Props>(function DeskLayout({ children, scale = 'normal' }, ref) {
+const DeskLayout = forwardRef<HTMLDivElement, Props>(function DeskLayout({ children, scale = 'normal', fill = false }, ref) {
   const maxWidth = SCALE_MULTIPLIER[scale] === 0 ? 'none' : `calc(var(--content-width) * ${SCALE_MULTIPLIER[scale]})`
   return (
     <div
@@ -44,6 +45,7 @@ const DeskLayout = forwardRef<HTMLDivElement, Props>(function DeskLayout({ child
         style={{
           maxWidth,
           padding: 'var(--page-pad-y) var(--page-pad-x) 60px',
+          ...(fill ? { display: 'flex', flexDirection: 'column', height: '100%', boxSizing: 'border-box' } : {}),
         }}
       >
         {children}

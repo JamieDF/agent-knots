@@ -463,6 +463,24 @@ All notable changes to agent-knots are documented here.
   poll, instead of a bare "working…"/"idle" word with no content.
 
 ### Fixed
+- **The workspace count stays current.** The switcher now refreshes after
+  workspace and playground changes instead of waiting for a reload.
+- **Setup Skip stays dismissed.** Skipping the provider wizard lasts across
+  views and reloads. Chat shows a paused state with a setup link instead of
+  an empty error.
+- **The task board keeps its scrollbar in view.** The Tasks layout fits the
+  available height, and a cue appears while more columns are offscreen.
+- **Sessions follow the task's workspace.** Starting a session for a task
+  now uses that task's workspace when the request does not name one, so
+  the agent lands in the task's repo or folder. Naming a different
+  workspace returns a 400, unless the task's own was deleted. The task page
+  no longer sends the sidebar's workspace, and picking a task in the New
+  agent dialog selects its workspace once the workspace list has loaded.
+  Scratch sessions with no task and no workspace still start.
+- **A missing repo reads as a choice.** Session events say "No repo
+  attached." for scratch sessions and plain folder workspaces. The task
+  and session pickers use the same words, and a new task defaults to the
+  only workspace when one exists.
 - **Parallel task tools could crash or lose updates.** Every thread shares
   one SQLite connection, and agents call tools in parallel: two
   `mark_criterion_met` calls at once failed with "bad parameter or other

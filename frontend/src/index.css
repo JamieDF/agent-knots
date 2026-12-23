@@ -279,6 +279,10 @@ code {
 }
 .ak-hscroll { overflow-x: auto; scrollbar-width: none; }
 .ak-hscroll::-webkit-scrollbar { display: none; }
+.ak-board-scroll { scrollbar-width: thin; scrollbar-color: var(--line2) transparent; }
+.ak-board-scroll::-webkit-scrollbar { height: 8px; }
+.ak-board-scroll::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 4px; }
+.ak-board-scroll::-webkit-scrollbar-track { background: transparent; }
 @media (max-width: 1099px) {
   .ak-side { display: none; }
   .ak-tbar { display: flex; }

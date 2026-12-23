@@ -46,12 +46,12 @@ ok "Python dependencies installed"
 
 if command -v npm &>/dev/null; then
     info "Building the web cockpit frontend..."
-    ( cd frontend && npm install && npm run build )
+    ( cd frontend && npm ci && npm run build )
     ok "Frontend built"
 else
     warn "npm not found — skipping the web cockpit frontend build."
     warn "The web cockpit will fall back to a minimal shell with no setup wizard."
-    warn "Install Node.js (https://nodejs.org), then run: cd frontend && npm install && npm run build"
+    warn "Install Node.js (https://nodejs.org), then run: cd frontend && npm ci && npm run build"
 fi
 
 # ── CLI command ──────────────────────────────────────────────────────

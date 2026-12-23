@@ -30,8 +30,8 @@ from agent_knots.cockpit.web.models import (
 from agent_knots.events import serialize_event
 from agent_knots.policies.store import PolicyStore
 from agent_knots.session.manager import SessionManager
+from agent_knots.storage import project_store, wastebin_store
 from agent_knots.storage import task_store as get_task_store
-from agent_knots.storage import wastebin_store
 
 
 def _summarize_last_activity(session) -> str:
@@ -530,10 +530,21 @@ def create_router(session_manager: SessionManager, auth: Auth) -> APIRouter:
         if not provider_module.resolve_provider().is_configured:
             raise HTTPException(status_code=400, detail="Settings not configured. Run setup first.")
 
+        project_id = body.project_id or ""
         if body.task_id:
             ts = get_task_store()
             task = ts.get(body.task_id)
             if task is not None:
+                task_project = task.project or ""
+                if task_project and project_store().get(task_project) is None:
+                    # Its workspace was deleted, so any other one will do.
+                    task_project = ""
+                if project_id and task_project and project_id != task_project:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Task {task.id} is in workspace '{task_project}'."
+                    )
+                project_id = project_id or task_project
                 unmet = ts.unmet_dependencies(task)
                 if unmet:
                     blockers = ", ".join(f"{t.id} ({t.title})" for t in unmet)
@@ -575,7 +586,7 @@ def create_router(session_manager: SessionManager, auth: Auth) -> APIRouter:
             session = await session_manager.start(
                 mode=body.mode,
                 task_id=body.task_id,
-                project_id=body.project_id,
+                project_id=project_id or None,
                 task_description=body.prompt,
             )
         except RuntimeError as e:

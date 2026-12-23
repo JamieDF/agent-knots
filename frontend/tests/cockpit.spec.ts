@@ -847,6 +847,11 @@ test.describe('board view', () => {
     await expect(page.locator('text=In progress')).toBeVisible()
     await expect(page.locator('text=Done')).toBeVisible()
 
+    const scrollCue = page.getByText('Scroll for more columns')
+    await expect(scrollCue).toBeVisible()
+    await page.locator('.ak-board-scroll').evaluate(el => { el.scrollLeft = el.scrollWidth })
+    await expect(scrollCue).toHaveCount(0)
+
     // Should see task cards.
     await expect(page.locator('text=Board task A')).toBeVisible()
     await expect(page.locator('text=Board task B')).toBeVisible()
@@ -1276,6 +1281,78 @@ test.describe('session-task assignment', () => {
     // Cleanup.
     await page.request.delete(`${BASE}/api/tasks/${id1}`)
     await page.request.delete(`${BASE}/api/tasks/${id2}`)
+  })
+
+  test('a task starts in its own workspace, whatever the sidebar shows', async ({ page }) => {
+    const tasks: string[] = []
+    const sessions: string[] = []
+    const isStart = (r: any) => r.url().endsWith('/api/sessions') && r.request().method() === 'POST'
+    try {
+      for (const id of ['scope-a', 'scope-b']) {
+        await page.request.post(`${BASE}/api/workspaces`, { data: { id, name: id } })
+      }
+      for (const [title, project] of [['Scope page task', 'scope-a'], ['Scope dialog task', 'scope-a'], ['Other task', 'scope-b']]) {
+        const res = await page.request.post(`${BASE}/api/tasks`, { data: { title, status: 'open', project } })
+        tasks.push((await res.json()).id)
+      }
+
+      await page.goto(`${BASE}/tasks/${tasks[0]}?ws=scope-b`)
+      let started = page.waitForResponse(isStart)
+      await page.getByRole('button', { name: 'Start an agent' }).click()
+      let res = await started
+      expect(res.status()).toBe(200)
+      sessions.push((await res.json()).id)
+
+      await page.goto(`${BASE}/agents?ws=scope-b`)
+      await page.getByRole('button', { name: 'New agent' }).click()
+      const workspaceSelect = page.getByRole('combobox', { name: 'Workspace', exact: true })
+      const taskSelect = page.getByLabel('Attach to task')
+      await expect(workspaceSelect).toHaveValue('scope-b')
+      await taskSelect.selectOption(tasks[1])
+      await expect(workspaceSelect).toHaveValue('scope-a')
+      await workspaceSelect.selectOption('scope-b')
+      await expect(taskSelect).toHaveValue('')
+      // Straight from one workspace's task to another's keeps the pick.
+      await taskSelect.selectOption(tasks[2])
+      await taskSelect.selectOption(tasks[1])
+      await expect(taskSelect).toHaveValue(tasks[1])
+      await expect(workspaceSelect).toHaveValue('scope-a')
+      started = page.waitForResponse(isStart)
+      await page.getByRole('button', { name: 'Create', exact: true }).click()
+      res = await started
+      expect(res.status()).toBe(200)
+      sessions.push((await res.json()).id)
+    } finally {
+      for (const id of sessions) await page.request.delete(`${BASE}/api/agent/${id}`).catch(() => {})
+      for (const id of tasks) await page.request.delete(`${BASE}/api/tasks/${id}`).catch(() => {})
+      for (const id of ['scope-a', 'scope-b']) await page.request.delete(`${BASE}/api/workspaces/${id}`).catch(() => {})
+    }
+  })
+
+  test('task workspace selection waits for the workspace list', async ({ page }) => {
+    let task = ''
+    try {
+      for (const id of ['scope-a', 'scope-b']) {
+        await page.request.post(`${BASE}/api/workspaces`, { data: { id, name: id } })
+      }
+      const res = await page.request.post(`${BASE}/api/tasks`, {
+        data: { title: 'Delayed workspace list', status: 'open', project: 'scope-a' },
+      })
+      task = (await res.json()).id
+      await page.route('**/api/workspaces', async route => {
+        await new Promise(resolve => setTimeout(resolve, 1000))
+        await route.continue()
+      })
+
+      await page.goto(`${BASE}/agents?ws=scope-b`)
+      await page.getByRole('button', { name: 'New agent' }).click()
+      await page.getByLabel('Attach to task').selectOption(task)
+      await expect(page.getByRole('combobox', { name: 'Workspace', exact: true })).toHaveValue('scope-a')
+    } finally {
+      await page.unroute('**/api/workspaces')
+      if (task) await page.request.delete(`${BASE}/api/tasks/${task}`).catch(() => {})
+      for (const id of ['scope-a', 'scope-b']) await page.request.delete(`${BASE}/api/workspaces/${id}`).catch(() => {})
+    }
   })
 
 })
@@ -2045,7 +2122,7 @@ test.describe('setup wizard', () => {
     await expect(page.getByLabel('Model ID')).toHaveValue('minimax-m2.7')
   })
 
-  test('Skip dismisses the wizard for this view without marking configured', async ({ page }) => {
+  test('Skip stays dismissed across views and reloads without marking configured', async ({ page }) => {
     const settings = await (await page.request.get(`${BASE}/api/settings`)).json()
     test.skip(settings.configured, 'server is configured — wizard would not show')
 
@@ -2056,11 +2133,18 @@ test.describe('setup wizard', () => {
     await page.locator('button:has-text("Skip")').click()
     await page.waitForTimeout(300)
     await expect(page.locator('text=Welcome to agent-knots')).not.toBeVisible()
+    await expect(page.locator('text=No model provider is configured')).toBeVisible()
 
-    // Not persisted — a fresh load still shows the wizard.
     await page.reload()
     await page.waitForTimeout(600)
-    await expect(page.locator('text=Welcome to agent-knots')).toBeVisible()
+    await expect(page.locator('text=Welcome to agent-knots')).not.toBeVisible()
+
+    await page.goto(`${BASE}/agents`)
+    await page.waitForTimeout(600)
+    await expect(page.locator('text=Welcome to agent-knots')).not.toBeVisible()
+
+    const after = await (await page.request.get(`${BASE}/api/settings`)).json()
+    expect(after.configured).toBe(false)
   })
 
 })
@@ -2098,6 +2182,7 @@ test.describe('workspace creation UI', () => {
     const created = listed.workspaces.find((w: any) => w.name === 'Dashboard E2E')
     expect(created).toBeTruthy()
     expect(created.id).toBe('dashboard-e2e')
+    await expect(page.locator('button:has-text("1 workspace")')).toBeVisible()
 
     // The Agents page doesn't list workspaces; the empty-state prompt
     // just goes away once one exists.
