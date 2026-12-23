@@ -20,7 +20,7 @@ from agent_knots.health import create_health_probe
 CACHE_SECONDS = 30
 PROBE_TIMEOUT = 4.0
 
-_cache: dict[str, object] = {"at": 0.0, "models": []}
+_cache: dict[str, object] = {"at": None, "models": []}
 # Tests swap in an httpx.MockTransport; None means real network.
 _transport: httpx.AsyncBaseTransport | None = None
 _lock = asyncio.Lock()
@@ -88,7 +88,12 @@ async def _probe(client: httpx.AsyncClient, p: dict) -> dict:
 
 async def check_models(force: bool = False) -> list[dict]:
     async with _lock:
-        if not force and time.monotonic() - float(_cache["at"]) < CACHE_SECONDS:
+        cached_at = _cache["at"]
+        if (
+            not force
+            and cached_at is not None
+            and time.monotonic() - float(cached_at) < CACHE_SECONDS
+        ):
             return list(_cache["models"])  # type: ignore[arg-type]
         providers = configured_providers()
         async with httpx.AsyncClient(timeout=PROBE_TIMEOUT, transport=_transport) as client:

@@ -78,9 +78,19 @@ def chat_json(provider: ProviderConfig, system: str, user: str, *, max_tokens: i
     try:
         with httpx.Client(timeout=TIMEOUT, transport=_transport) as client:
             r = client.post(f"{base}/chat/completions", json=body, headers=headers)
-            for option in ("temperature", "response_format"):
-                if r.status_code not in (400, 422) or option not in body or option not in r.text:
-                    continue
+            for _ in range(2):
+                if r.status_code not in (400, 422):
+                    break
+                option = next(
+                    (
+                        name
+                        for name in ("temperature", "response_format")
+                        if name in body and name in r.text
+                    ),
+                    None,
+                )
+                if option is None:
+                    break
                 body.pop(option)
                 r = client.post(f"{base}/chat/completions", json=body, headers=headers)
             r.raise_for_status()

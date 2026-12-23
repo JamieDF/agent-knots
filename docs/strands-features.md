@@ -39,27 +39,24 @@ session overrides is one design option under consideration.
 
 ## Recommended order
 
-1. **Real-provider verification.** Exercise lead chat, planning, task
-   creation, a builder agent, review, approval, and merge with a real test
-   model before changing context behavior.
-2. **Helper model cleanup.** Rename the current compaction setting in the UI
+1. **Helper model cleanup.** Rename the current compaction setting in the UI
    and docs, preserve stored settings, and cover lead and subagent sessions
    with tests. Add `aux_model` only for SDK side calls we actually enable.
-3. **Cancellation.** Cover Stop, disconnected clients, shell commands, and
+2. **Cancellation.** Cover Stop, disconnected clients, shell commands, and
    background tasks. Evaluate external cancel signals and
    `agent.cancel(cancel_background_tasks=True)`.
-4. **Context management.** Spike context offloading and archiving alongside
+3. **Context management.** Spike context offloading and archiving alongside
    `LateCompaction`. Preserve transcripts, task context, and lead dormancy
    before replacing any current behavior. Dynamic tool loading and
    `model_info` can reduce context pressure.
-5. **Local model failover.** Evaluate `ModelRouter` for fallback between
+4. **Local model failover.** Evaluate `ModelRouter` for fallback between
    local models and providers. Use candidates with similar context windows
    and account for its streaming and structured-output limitations.
-6. **Run limits and usage.** Evaluate turn and token limits across lead and
+5. **Run limits and usage.** Evaluate turn and token limits across lead and
    nested subagent calls to stop runaway work. Usage reporting can help with
    diagnostics and budgeting. Cost tracking remains optional for local
    models.
-7. **Retries and caching.** Evaluate configurable backoff with jitter and
+6. **Retries and caching.** Evaluate configurable backoff with jitter and
    prompt caching where the provider supports them.
 
 ## Later evaluations
@@ -88,4 +85,5 @@ session overrides is one design option under consideration.
 
 The APIs in this document were inspected in the installed SDK. The
 recommended features have not been implemented by this documentation pass.
-A complete real-provider workflow remains unverified.
+A complete `mistral-5-0-nano` run covered lead chat, planning, task creation,
+building, review, approval, and local merge.

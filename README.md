@@ -141,6 +141,8 @@ ask. See [`docs/quickstart.md`](docs/quickstart.md).
 - **Vault**: AES-256-GCM encrypted credential store. Manifest-imported tasks
   can list credentials for env-mode shell injection, keeping raw values out
   of the agent's context. Task create and edit forms omit that list.
+  Importing a manifest into your own workspace only works through the API with
+  `seed_tasks: true`. The UI has no option for it.
 - **Providers**: OpenAI, Anthropic, Ollama, MiniMax, DeepSeek, or any
   OpenAI-compatible API (a local llama.cpp or vLLM server works),
   configurable per workspace. Models that stream their reasoning show it
@@ -275,9 +277,9 @@ the frontend build and lint locally.
 
 **Alpha.** The conversation-first core (lead, subagents, worktrees,
 persistence) is covered by automated tests and has been used with a local
-OpenAI-compatible model, MiniMax M2.7, and DeepSeek. One complete run
-through lead chat, planning, task creation, building, review, approval, and
-merge with a real model is the next verification step.
+OpenAI-compatible model, MiniMax M2.7, and DeepSeek. A complete run covered
+lead chat, planning, task creation, building, review, approval, and local
+merge with `mistral-5-0-nano`.
 See [`docs/next-steps.md`](docs/next-steps.md) for the verification and
 Strands follow-up plan, and [`roadmap.md`](roadmap.md) for substantial
 features.
