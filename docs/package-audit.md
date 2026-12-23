@@ -5,6 +5,7 @@
 - Frontend: `npm audit` reports 0 vulnerabilities after `npm update` within the existing semver ranges. The initial audit found 6, including 1 critical.
 - Python: `uv audit` reports 1 open advisory after targeted security updates. The initial audit found 143.
 - Full verification after the updates: 1088 Python tests passed and 1 skipped. Ruff, the frontend build, and lint passed.
+- A clean worktree install completed successfully. The installed command reported `agent-knots 0.2.0`, used the locked Strands and Pillow versions, and served the web UI with HTTP 200.
 
 Run the audits with:
 
