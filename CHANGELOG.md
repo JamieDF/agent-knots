@@ -467,6 +467,12 @@ All notable changes to agent-knots are documented here.
   to 0. The Python audit went from 143 to 1 unpatched Pillow advisory.
   Strands compaction accepts the new invocation context, and the AST-checked
   calculator stays below tools 0.9 with an explicit Pillow override.
+- **Shortened messages are reported.** When a chat overflows and there is
+  nothing to summarise, Strands 1.70 cuts the longest messages to their
+  start and end instead of failing. The chat now shows a notice.
+- **llama.cpp overflows are still compacted.** Strands 1.70 moved its list of
+  overflow messages, so llama.cpp's wording was no longer recognised and an
+  overflow ended the run.
 - **Clean installs use one dependency set.** The global command now
   installs with constraints exported from `uv.lock`, matching the project
   venv. The installer prints the correct `agent-knots launch` command.

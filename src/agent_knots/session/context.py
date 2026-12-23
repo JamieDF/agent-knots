@@ -29,30 +29,26 @@ from strands.agent.conversation_manager.compression.context_compression import g
 if TYPE_CHECKING:
     from strands.types.content import Message
 
-# Local servers word a context overflow their own way; Strands only
-# knows OpenAI's and a few others'. Added so an overflow on llama.cpp or
-# vLLM is compacted and retried rather than ending the run.
-_LOCAL_OVERFLOW_MESSAGES = (
-    "exceeds the available context size",  # llama.cpp server
-    "maximum context length",  # vLLM, and OpenAI-compatible proxies
-    "context length exceeded",
-    "context_length_exceeded",
-)
+# Local servers word a context overflow their own way, and Strands doesn't
+# know llama.cpp's. Added so an overflow there is compacted and retried
+# rather than ending the run. The list is private to Strands:
+# test_llama_cpp_overflow_is_recognised fails if an upgrade moves it.
+_LOCAL_OVERFLOW_PATTERNS = ("exceeds the available context size",)
 
 
-def _teach_overflow_messages() -> None:
+def _teach_overflow_patterns() -> None:
     try:
-        from strands.models import openai as _openai
+        from strands.models import _openai_errors
 
-        known = _openai._CONTEXT_OVERFLOW_MESSAGES
-        for m in _LOCAL_OVERFLOW_MESSAGES:
-            if m not in known:
-                known.append(m)
+        known = _openai_errors._CONTEXT_WINDOW_OVERFLOW_PATTERNS
+        _openai_errors._CONTEXT_WINDOW_OVERFLOW_PATTERNS = (
+            *known, *(p for p in _LOCAL_OVERFLOW_PATTERNS if p not in known),
+        )
     except Exception:
         pass
 
 
-_teach_overflow_messages()
+_teach_overflow_patterns()
 
 # A worker (a session another agent started) never starts tasks of its
 # own or looks through the task list: its lead does. The rest of the task
@@ -250,11 +246,24 @@ class LateCompaction(SummarizingConversationManager):
 
     def reduce_context(self, agent: Any, e: Exception | None = None, **kwargs: Any) -> None:
         before = len(agent.messages)
+        chars = _chars(agent.messages)
+        # Strands doubles this on each retry of one overflow, and resets it
+        # once a call gets through, so 1 means a new overflow.
+        first_try = self._truncation_budget == 1
         t0 = time.monotonic()
         super().reduce_context(agent, e, **kwargs)
         after = len(agent.messages)
         if after >= before:
-            return  # proactive summarising failed and was swallowed
+            # Either proactive summarising failed and was swallowed, or
+            # there was nothing to summarise after an overflow and Strands
+            # cut the longest texts down to their start and end. Say so,
+            # once per overflow: the model no longer sees the whole text.
+            if first_try and _chars(agent.messages) < chars:
+                self._notice(
+                    "Too long for this model's context, so the longest messages were "
+                    "shortened. The agent now sees only their start and end."
+                )
+            return
         self.compactions += 1
         ms = int((time.monotonic() - t0) * 1000)
         summary = _message_text(self._summary_message) if self._summary_message else ""
