@@ -3882,6 +3882,32 @@ class TestSessionWorkspaceAttachment:
         assert session_manager.active == []
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("chosen", ["ws-b", None])
+    async def test_task_from_a_deleted_workspace_can_still_start(
+        self, authed_client, session_manager, tmp_path, monkeypatch, chosen,
+    ):
+        self._fake_model(monkeypatch)
+        for ws_id in ("ws-a", "ws-b"):
+            workspace_dir = tmp_path / ws_id
+            workspace_dir.mkdir()
+            await authed_client.post(
+                "/api/workspaces",
+                json={"id": ws_id, "name": ws_id, "repository": str(workspace_dir)},
+            )
+        task_id = (await authed_client.post(
+            "/api/tasks", json={"title": "Orphan", "project": "ws-a"},
+        )).json()["id"]
+        await authed_client.delete("/api/workspaces/ws-a")
+
+        resp = await authed_client.post(
+            "/api/sessions",
+            json={"prompt": "", "mode": "agent", "task_id": task_id, "project_id": chosen},
+        )
+
+        assert resp.status_code == 200, resp.text
+        assert session_manager.get(resp.json()["id"]).project_id == chosen
+
+    @pytest.mark.asyncio
     async def test_scratch_session_without_a_task_or_workspace_still_starts(
         self, authed_client, session_manager, monkeypatch,
     ):

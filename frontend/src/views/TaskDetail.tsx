@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import {
   fetchTask, updateTask, deleteTask, toggleCriterion, createSession, fetchTaskAgents, fetchTaskHistory, answerAgent,
-  mergeTask, openTaskPullRequest, pushWorkspaceBranch, fetchWorkflows,
+  mergeTask, openTaskPullRequest, pushWorkspaceBranch, fetchWorkflows, fetchWorkspaces,
   type TaskDetail as TDetail, type WorkflowInfo, type AgentInfo, type PastSession,
 } from '../lib/api'
 import { useWorkspaceScope } from '../lib/workspaceContext'
@@ -96,7 +96,11 @@ function TaskDetail() {
     if (!id) return
     setError('')
     try {
-      const session = await createSession({ prompt: '', mode: 'agent', task_id: id, project_id: workspace || undefined })
+      // The server uses the task's own workspace. The sidebar's only
+      // fills in when the task has none, or its own was deleted.
+      const own = task?.project
+        && (await fetchWorkspaces()).workspaces.some(w => w.id === task.project)
+      const session = await createSession({ prompt: '', mode: 'agent', task_id: id, project_id: own ? undefined : workspace || undefined })
       if (headless) load() // refresh so the "Agent active" link appears
       else navigate(`/agent/${session.id}`)
     } catch (e) {

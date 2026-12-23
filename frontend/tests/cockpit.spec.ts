@@ -1283,6 +1283,52 @@ test.describe('session-task assignment', () => {
     await page.request.delete(`${BASE}/api/tasks/${id2}`)
   })
 
+  test('a task starts in its own workspace, whatever the sidebar shows', async ({ page }) => {
+    const tasks: string[] = []
+    const sessions: string[] = []
+    const isStart = (r: any) => r.url().endsWith('/api/sessions') && r.request().method() === 'POST'
+    try {
+      for (const id of ['scope-a', 'scope-b']) {
+        await page.request.post(`${BASE}/api/workspaces`, { data: { id, name: id } })
+      }
+      for (const [title, project] of [['Scope page task', 'scope-a'], ['Scope dialog task', 'scope-a'], ['Other task', 'scope-b']]) {
+        const res = await page.request.post(`${BASE}/api/tasks`, { data: { title, status: 'open', project } })
+        tasks.push((await res.json()).id)
+      }
+
+      await page.goto(`${BASE}/tasks/${tasks[0]}?ws=scope-b`)
+      let started = page.waitForResponse(isStart)
+      await page.getByRole('button', { name: 'Start an agent' }).click()
+      let res = await started
+      expect(res.status()).toBe(200)
+      sessions.push((await res.json()).id)
+
+      await page.goto(`${BASE}/agents?ws=scope-b`)
+      await page.getByRole('button', { name: 'New agent' }).click()
+      const workspaceSelect = page.getByRole('combobox', { name: 'Workspace', exact: true })
+      const taskSelect = page.getByLabel('Attach to task')
+      await expect(workspaceSelect).toHaveValue('scope-b')
+      await taskSelect.selectOption(tasks[1])
+      await expect(workspaceSelect).toHaveValue('scope-a')
+      await workspaceSelect.selectOption('scope-b')
+      await expect(taskSelect).toHaveValue('')
+      // Straight from one workspace's task to another's keeps the pick.
+      await taskSelect.selectOption(tasks[2])
+      await taskSelect.selectOption(tasks[1])
+      await expect(taskSelect).toHaveValue(tasks[1])
+      await expect(workspaceSelect).toHaveValue('scope-a')
+      started = page.waitForResponse(isStart)
+      await page.getByRole('button', { name: 'Create', exact: true }).click()
+      res = await started
+      expect(res.status()).toBe(200)
+      sessions.push((await res.json()).id)
+    } finally {
+      for (const id of sessions) await page.request.delete(`${BASE}/api/agent/${id}`).catch(() => {})
+      for (const id of tasks) await page.request.delete(`${BASE}/api/tasks/${id}`).catch(() => {})
+      for (const id of ['scope-a', 'scope-b']) await page.request.delete(`${BASE}/api/workspaces/${id}`).catch(() => {})
+    }
+  })
+
 })
 
 // ── full task workflow ──────────────────────────────────────────────────────

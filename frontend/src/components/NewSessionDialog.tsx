@@ -40,7 +40,27 @@ function NewSessionDialog({ open, onClose, defaultWorkspace }: Props) {
     }
   }, [open, defaultWorkspace])
 
-  const handleWorkspaceChange = async (wsId: string) => {
+  // A task's workspace, or '' if it has none or it was deleted.
+  const workspaceOf = (id: string) => {
+    const project = tasks.find(t => t.id === id)?.project
+    return project && workspaces.some(w => w.id === project) ? project : ''
+  }
+
+  // A task runs in its own workspace, so picking one selects it.
+  const handleTaskChange = (id: string) => {
+    setTaskId(id)
+    const own = workspaceOf(id)
+    if (own && own !== workspace) selectWorkspace(own)
+  }
+
+  // Moving to another workspace drops a task that belongs elsewhere.
+  const handleWorkspaceChange = (wsId: string) => {
+    const own = workspaceOf(taskId)
+    if (own && own !== wsId) setTaskId('')
+    selectWorkspace(wsId)
+  }
+
+  const selectWorkspace = async (wsId: string) => {
     setWorkspace(wsId)
     if (wsId) {
       try {
@@ -114,7 +134,7 @@ function NewSessionDialog({ open, onClose, defaultWorkspace }: Props) {
         )}
 
         <Field label="Attach to task">
-          <select aria-label="Attach to task" value={taskId} onChange={e => setTaskId(e.target.value)} style={inputStyle}>
+          <select aria-label="Attach to task" value={taskId} onChange={e => handleTaskChange(e.target.value)} style={inputStyle}>
             <option value="">No task — just start</option>
             {tasks.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}
           </select>
