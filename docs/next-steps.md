@@ -5,51 +5,48 @@ review.
 
 ## Recommended order
 
-1. **Real-provider end-to-end verification.** Start with a small Mistral 5
-   Nano tool-calling smoke test, then exercise lead chat, planning, task
-   creation, a builder agent, review, approval, and merge. Automated tests do
-   not close this verification gap.
-2. **Helper model cleanup and cancellation.** Rename **Summary written by** to
+1. **Helper model cleanup and cancellation.** Rename **Summary written by** to
    **Helper model**, preserve the stored `compaction_provider` setting, cover
    lead and subagent sessions, and improve Stop, disconnect, shell, and
    background-task cleanup. Evaluate Nano for compaction, memory curation,
-   task summaries, and knowledge summaries after the smoke test.
-3. **Context offloading and archiving.** Spike these alongside
+   task summaries, and knowledge summaries.
+2. **Context offloading and archiving.** Spike these alongside
    `LateCompaction`. Preserve transcripts, task context, and lead dormancy
    before replacing current behavior.
-4. **Local model failover, run limits, retries, and caching.** Evaluate
+3. **Local model failover, run limits, retries, and caching.** Evaluate
    `ModelRouter`, request-wide limits and usage, backoff with jitter, and
    prompt caching where providers support them.
-5. **Chat first, attach later, and roadmap features.** Keep scratch
+4. **Chat first, attach later, and roadmap features.** Keep scratch
    conversations lightweight and allow metadata attachment later. Use a new
    workspace session when repo work is needed because working directories and
    worktrees are bound at session start. Scheduler routines and container
-   isolation remain the next substantial features after verification.
+   isolation remain the next substantial features.
 
 See [strands-features.md](strands-features.md) for current behavior, API
 details, and security constraints.
 
-## Mistral Nano candidate
+## Mistral Nano
 
-[Mistral 5 Nano](https://docs.mistral.ai/models/mistral-5-nano) is a candidate
-for step 1 and the Helper model evaluation in step 2. It is in Public Preview
-and supports function calling, structured outputs, and a 1M-token context
-window. Its API model IDs are `mistral-5-nano` and `mistral-5-0-nano`. Use
-`mistral-5-0-nano` to pin the major and minor version during testing.
+[Mistral 5 Nano](https://docs.mistral.ai/models/mistral-5-nano) completed the
+real-provider workflow with `mistral-5-0-nano`. It remains a candidate for the
+Helper model evaluation in step 1. It is in Public Preview and supports
+function calling, structured outputs, and a 1M-token context window. Its API
+model IDs are `mistral-5-nano` and `mistral-5-0-nano`. Use `mistral-5-0-nano`
+to pin the major and minor version.
 
 For the current OpenAI-compatible provider path, use these settings:
 
 - **Base URL:** `https://api.mistral.ai/openai/v1`
 - **Model ID:** `mistral-5-0-nano`
-- **Context size:** `1000000` tokens in Settings → Models. Set this explicitly
-  so compaction uses Nano's full window rather than the default when the
-  provider response has no recognised context field.
+- **Context size:** `1000000` tokens. Mistral reports this as
+  `max_context_length`. Agent Knots reads this value through its native
+  model-list fallback. You can also set it explicitly in the Models settings.
 - **API key:** a Mistral API key with access to this model
 
 The [OpenAI-compatible endpoint](https://docs.mistral.ai/inference/conversations/chat-completion)
-is also in Public Preview. Verify streaming, tool calls, structured outputs,
-and error responses with a small live request before starting the full
-workflow. Preview models and endpoints can change silently.
+is also in Public Preview. Recheck streaming, tool calls, structured outputs,
+and error responses after configuration changes. Preview models and endpoints
+can change silently.
 
 ## Terminology
 
@@ -71,6 +68,7 @@ session. A subagent is a separate worker session.
 
 ## Current verification notes
 
-- A complete real-provider workflow remains unverified.
+- A complete `mistral-5-0-nano` run covered lead chat, planning, and task
+  creation. It also covered building, review, approval, and local merge.
 - One Pillow advisory remains open with no fixed release. See
   [package-audit.md](package-audit.md).
