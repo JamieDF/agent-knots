@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { updateTask, createSession, type TaskSummary } from '../../lib/api'
 import { enabledStages, stageForStatus } from '../../lib/stages'
@@ -16,6 +16,8 @@ function Board({ reloadSignal }: { reloadSignal?: number } = {}) {
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [dragOverStage, setDragOverStage] = useState<string | null>(null)
   const [moveError, setMoveError] = useState<string | null>(null)
+  const [moreColumns, setMoreColumns] = useState(false)
+  const scrollRef = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
   const { tasks, setTasks, load, loading, workspace, allStages } = useTaskList(reloadSignal)
 
@@ -36,6 +38,15 @@ function Board({ reloadSignal }: { reloadSignal?: number } = {}) {
   }
 
   const stages = enabledStages(allStages)
+  const checkOverflow = useCallback(() => {
+    const el = scrollRef.current
+    if (el) setMoreColumns(el.scrollWidth - el.clientWidth - el.scrollLeft > 8)
+  }, [])
+  useEffect(() => {
+    checkOverflow()
+    window.addEventListener('resize', checkOverflow)
+    return () => window.removeEventListener('resize', checkOverflow)
+  }, [checkOverflow, loading, tasks.length, stages.length])
   const tasksForStage = (stageKey: string) =>
     tasks.filter(t => stageForStatus(allStages, t.status)?.key === stageKey)
   // A workflow can turn a stage off, or a workspace can switch workflow:
@@ -57,7 +68,13 @@ function Board({ reloadSignal }: { reloadSignal?: number } = {}) {
   }
 
   return (
-	    <div style={{ display: 'flex', gap: 12, overflowX: 'auto', paddingBottom: 12, flex: 1, minHeight: 0 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+      {moreColumns && (
+        <div role="status" style={{ flexShrink: 0, padding: '0 4px 6px', fontSize: 12, color: 'var(--mut)', textAlign: 'right' }}>
+          Scroll for more columns
+        </div>
+      )}
+	    <div ref={scrollRef} onScroll={checkOverflow} className="ak-board-scroll" style={{ display: 'flex', gap: 12, overflowX: 'auto', paddingBottom: 12, flex: 1, minHeight: 0 }}>
 	      {stages.map(stage => {
 	        const items = tasksForStage(stage.key)
 	        return (
@@ -160,6 +177,7 @@ function Board({ reloadSignal }: { reloadSignal?: number } = {}) {
           {moveError}
         </div>
       )}
+    </div>
     </div>
   )
 }

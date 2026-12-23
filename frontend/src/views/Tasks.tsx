@@ -27,7 +27,7 @@ function Tasks() {
   const waiting = tasks.filter(t => t.waiting_on_you).length
 
   return (
-    <DeskLayout scale="full">
+    <DeskLayout scale="full" fill>
       <div className="page-head">
         <div style={{ flex: 1, minWidth: 0 }}>
           <h1 className="page-title">Tasks</h1>
