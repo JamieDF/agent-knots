@@ -1251,7 +1251,11 @@ class SessionManager:
                 prompt, cancel_signal=session._cancel_signal,
             ):
                 if session._cancel_kind is not CancelKind.NONE:
-                    break
+                    # Show nothing more, but let the SDK end the stream
+                    # itself. Leaving it early closes the generator from
+                    # another context, which logs a traceback on each Stop.
+                    # cancel() forces the task if this takes too long.
+                    continue
 
                 result = self._chunk_to_event(session.id, chunk, chunk_state)
                 if result is not None:

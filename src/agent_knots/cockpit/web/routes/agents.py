@@ -426,10 +426,6 @@ def create_router(session_manager: SessionManager, auth: Auth) -> APIRouter:
             loop.remove_reader(fd)
             pump_task.cancel()
             try:
-                await pump_task
-            except asyncio.CancelledError:
-                pass
-            try:
                 os.killpg(os.getpgid(pid), signal.SIGTERM)
             except (ProcessLookupError, PermissionError, OSError):
                 pass
@@ -437,6 +433,10 @@ def create_router(session_manager: SessionManager, auth: Auth) -> APIRouter:
                 os.close(fd)
             except OSError:
                 pass
+            # Last, and never raising: the pump may have failed already (a
+            # send to a client that's gone), and that must not skip
+            # stopping the shell.
+            await asyncio.gather(pump_task, return_exceptions=True)
 
     @router.post("/api/agent/{agent_id}/assume")
     async def agent_assume(agent_id: str):

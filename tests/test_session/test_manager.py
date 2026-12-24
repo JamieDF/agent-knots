@@ -618,6 +618,36 @@ class TestSessionManager:
         assert not any(e.type == EventType.ENDED for e in s._history)
 
     @pytest.mark.asyncio
+    async def test_interrupt_lets_the_sdk_end_its_own_stream(self, sessions_dir):
+        """Leaving the stream early closed it from another context, which
+        logged OpenTelemetry tracebacks on every Stop."""
+        mgr = SessionManager(sessions_dir)
+        ended = []
+
+        class ChattyAgent:
+            async def stream_async(self, prompt, **kwargs):
+                try:
+                    while not kwargs["cancel_signal"].is_set():
+                        await asyncio.sleep(0.01)
+                    yield {"data": "late", "delta": {"text": "late"}}
+                    ended.append("cleanly")
+                except GeneratorExit:
+                    ended.append("closed early")
+                    raise
+
+        session = Session(_agent=ChattyAgent())
+        mgr._sessions[session.id] = session
+        session._task = asyncio.create_task(
+            mgr._run_agent(session, session._agent, "go"),
+        )
+        await asyncio.sleep(0.02)
+
+        await mgr.interrupt(session.id)
+
+        assert ended == ["cleanly"]
+        assert not any(e.message == "late" for e in session._history)
+
+    @pytest.mark.asyncio
     async def test_cooperative_interrupt_finishes_cleanup_without_forcing_the_task(
         self, sessions_dir,
     ):

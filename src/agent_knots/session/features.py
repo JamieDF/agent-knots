@@ -257,7 +257,10 @@ def make_propose_plan_tool(session_manager: Any, session_id: str) -> Any:
         event.wait()
         pending = session._pending_question or {}
         raw = pending.get("answer") or ""
+        cancelled = bool(pending.get("cancelled"))
         session._pending_question = None
+        if cancelled:
+            return {"error": "Cancelled"}
         return interpret_plan_answer(raw, clean)
 
     return propose_plan

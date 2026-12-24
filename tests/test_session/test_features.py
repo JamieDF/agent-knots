@@ -357,6 +357,29 @@ class TestReportingBack:
         assert "cancelled" in result["error"].lower()
         assert session._pending_question is None
 
+    @pytest.mark.asyncio
+    async def test_cancelling_a_plan_is_not_a_request_for_changes(self, sessions_dir):
+        from agent_knots.session.features import make_propose_plan_tool
+
+        mgr = SessionManager(sessions_dir)
+        session = Session()
+        mgr._sessions[session.id] = session
+        propose = make_propose_plan_tool(mgr, session.id)
+        propose_fn = getattr(propose, "_tool_func", propose)
+        proposing = asyncio.ensure_future(
+            asyncio.to_thread(propose_fn, summary="Plan", tasks=[{"title": "A"}]),
+        )
+        for _ in range(100):
+            if session._pending_question:
+                break
+            await asyncio.sleep(0.02)
+        assert session._pending_question is not None
+
+        await session.cancel(end_session=False)
+
+        assert await asyncio.wait_for(proposing, 2) == {"error": "Cancelled"}
+        assert session._pending_question is None
+
 
 class TestResultHelpers:
     def test_final_text_is_the_latest_turn_only(self):
