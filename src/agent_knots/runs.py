@@ -30,6 +30,7 @@ from typing import Any
 
 import httpx
 
+from agent_knots.health import mistral_native_base_url
 from agent_knots.storage.blobs import KEY_RUNS, get_blob, set_blob
 
 
@@ -157,14 +158,21 @@ def reported_context(base_url: str | None, api_key: str, model_id: str, timeout:
         # httpx, as the model health check uses: some servers' front ends
         # refuse urllib's default user agent (a 403 from Cloudflare).
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-        data = httpx.get(key[0] + "/models", headers=headers, timeout=timeout).json()
+        response = httpx.get(key[0] + "/models", headers=headers, timeout=timeout)
+        if response.status_code == 404:
+            native_base_url = mistral_native_base_url(key[0])
+            if native_base_url is not None:
+                response = httpx.get(
+                    f"{native_base_url}/models", headers=headers, timeout=timeout
+                )
+        data = response.json()
         rows = data.get("data") if isinstance(data, dict) else None
         for row in rows or []:
             if not isinstance(row, dict) or bare_model(str(row.get("id", ""))) != key[1]:
                 continue
             meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
-            for v in (row.get("context_length"), row.get("max_model_len"),
-                      meta.get("n_ctx"), meta.get("n_ctx_train")):
+            for v in (row.get("context_length"), row.get("max_context_length"),
+                      row.get("max_model_len"), meta.get("n_ctx"), meta.get("n_ctx_train")):
                 if isinstance(v, int) and v > 0:
                     tokens = v
                     break

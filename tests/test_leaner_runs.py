@@ -56,6 +56,8 @@ def test_reported_context_reads_llama_cpp_models(monkeypatch):
     seen = []
 
     class R:
+        status_code = 200
+
         def json(self):
             return body
 
@@ -70,6 +72,35 @@ def test_reported_context_reads_llama_cpp_models(monkeypatch):
     assert runs.reported_context("http://box/v1", "k", "vllm-model") == 32768
     assert runs.reported_context("http://box/v1", "k", "missing") == 0
     assert runs.reported_context(None, "k", "Qwen-Flash.gguf") == 0
+
+
+def test_reported_context_uses_mistral_native_fallback_and_max_context_length(monkeypatch):
+    seen = []
+
+    class R:
+        def __init__(self, status_code, body):
+            self.status_code = status_code
+            self.body = body
+
+        def json(self):
+            return self.body
+
+    def get(url, headers, timeout):
+        seen.append(url)
+        if url == "https://api.mistral.ai/openai/v1/models":
+            return R(404, {})
+        return R(200, {"data": [{"id": "mistral-5-0-nano", "max_context_length": 1000000}]})
+
+    monkeypatch.setattr(runs.httpx, "get", get)
+    runs._reported.clear()
+    settings = runs.from_dict({})
+    assert runs.context_tokens(
+        "mistral-5-0-nano", "https://api.mistral.ai/openai/v1", "k", settings=settings
+    ) == (1000000, "reported")
+    assert seen == [
+        "https://api.mistral.ai/openai/v1/models",
+        "https://api.mistral.ai/v1/models",
+    ]
 
 
 def test_cost_only_with_a_price():

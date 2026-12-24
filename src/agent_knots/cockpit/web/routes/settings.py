@@ -22,6 +22,7 @@ from agent_knots.cockpit.web.models import (
 )
 from agent_knots.config import workspaces_root
 from agent_knots.gitutil import gh_available
+from agent_knots.health import mistral_native_base_url
 from agent_knots.policies.store import PolicyStore
 
 
@@ -331,12 +332,19 @@ def create_router() -> APIRouter:
         if not profile.api_key:
             raise HTTPException(status_code=400, detail="Provider has no API key set")
 
-        from openai import AsyncOpenAI
+        from openai import APIStatusError, AsyncOpenAI
 
         base_url = profile.base_url or "https://api.openai.com/v1"
         client = AsyncOpenAI(api_key=profile.api_key, base_url=base_url)
         try:
-            response = await client.models.list()
+            try:
+                response = await client.models.list()
+            except APIStatusError as e:
+                native_base_url = mistral_native_base_url(base_url)
+                if e.status_code != 404 or native_base_url is None:
+                    raise
+                client = AsyncOpenAI(api_key=profile.api_key, base_url=native_base_url)
+                response = await client.models.list()
             return {"models": [{"id": m.id, "owned_by": m.owned_by} for m in response.data]}
         except Exception as e:
             raise HTTPException(

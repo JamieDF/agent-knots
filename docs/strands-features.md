@@ -39,8 +39,8 @@ session overrides is one design option under consideration.
 
 ## Recommended order
 
-Follow the five-step order in [next-steps.md](next-steps.md#recommended-order).
-The SDK evaluations below expand steps 2 through 4.
+Follow the four-step order in [next-steps.md](next-steps.md#recommended-order).
+The SDK evaluations below expand steps 1 through 3.
 
 - **Helper model cleanup:** Rename the current compaction setting in the UI
   and docs, preserve stored settings, and cover lead and subagent sessions
@@ -87,4 +87,5 @@ The SDK evaluations below expand steps 2 through 4.
 
 The APIs in this document were inspected in the installed SDK. The
 recommended features have not been implemented by this documentation pass.
-A complete real-provider workflow remains unverified.
+A complete `mistral-5-0-nano` run covered lead chat, planning, task creation,
+building, review, approval, and local merge.

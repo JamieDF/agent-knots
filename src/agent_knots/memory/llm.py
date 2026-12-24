@@ -64,9 +64,8 @@ def _parse(text: str) -> dict[str, Any]:
 
 
 def chat_json(provider: ProviderConfig, system: str, user: str, *, max_tokens: int = 2000) -> dict[str, Any]:
-    """Ask for a JSON object. Asks for JSON mode first and, if the server
-    refuses that option, asks again without it (the prompt asks for JSON
-    either way)."""
+    """Ask for a JSON object, retrying without generation options the
+    server refuses (the prompt asks for JSON either way)."""
     base = (provider.base_url or DEFAULT_BASE).rstrip("/")
     headers = {"Authorization": f"Bearer {provider.api_key}"} if provider.api_key else {}
     body: dict[str, Any] = {
@@ -79,8 +78,20 @@ def chat_json(provider: ProviderConfig, system: str, user: str, *, max_tokens: i
     try:
         with httpx.Client(timeout=TIMEOUT, transport=_transport) as client:
             r = client.post(f"{base}/chat/completions", json=body, headers=headers)
-            if r.status_code in (400, 422) and "response_format" in r.text:
-                body.pop("response_format")
+            for _ in range(2):
+                if r.status_code not in (400, 422):
+                    break
+                option = next(
+                    (
+                        name
+                        for name in ("temperature", "response_format")
+                        if name in body and name in r.text
+                    ),
+                    None,
+                )
+                if option is None:
+                    break
+                body.pop(option)
                 r = client.post(f"{base}/chat/completions", json=body, headers=headers)
             r.raise_for_status()
             choice = r.json()["choices"][0]

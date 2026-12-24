@@ -1,9 +1,10 @@
 """Model health: is each configured model provider answering right now?
 
 The sidebar shows one row per provider. A provider counts as online
-when its OpenAI-compatible `GET /models` answers within a few seconds.
-Results are cached briefly so every open tab polling the sidebar
-doesn't turn into a stream of probes against someone's model box."""
+when its model-list endpoint answers within a few seconds. Provider-specific
+probes own any endpoint differences. Results are cached briefly so every open
+tab polling the sidebar doesn't turn into a stream of probes against someone's
+model box."""
 
 import asyncio
 import time
@@ -14,11 +15,12 @@ from fastapi import APIRouter
 
 from agent_knots import provider as provider_module
 from agent_knots import settings
+from agent_knots.health import create_health_probe
 
 CACHE_SECONDS = 30
 PROBE_TIMEOUT = 4.0
 
-_cache: dict[str, object] = {"at": 0.0, "models": []}
+_cache: dict[str, object] = {"at": None, "models": []}
 # Tests swap in an httpx.MockTransport; None means real network.
 _transport: httpx.AsyncBaseTransport | None = None
 _lock = asyncio.Lock()
@@ -64,11 +66,11 @@ def configured_providers() -> list[dict]:
 
 
 async def _probe(client: httpx.AsyncClient, p: dict) -> dict:
-    base = (p["base_url"] or "https://api.openai.com/v1").rstrip("/")
     started = time.monotonic()
     state = "offline"
     try:
-        r = await client.get(f"{base}/models", headers={"Authorization": f"Bearer {p['api_key']}"})
+        probe = create_health_probe(p["base_url"], p["api_key"])
+        r = await probe.get_models(client)
         # Any answer from the server means it's up; a 401 means the key
         # is wrong, which is worth saying rather than calling it offline.
         state = "online" if r.status_code < 400 else ("key rejected" if r.status_code in (401, 403) else "error")
@@ -86,7 +88,12 @@ async def _probe(client: httpx.AsyncClient, p: dict) -> dict:
 
 async def check_models(force: bool = False) -> list[dict]:
     async with _lock:
-        if not force and time.monotonic() - float(_cache["at"]) < CACHE_SECONDS:
+        cached_at = _cache["at"]
+        if (
+            not force
+            and cached_at is not None
+            and time.monotonic() - float(cached_at) < CACHE_SECONDS
+        ):
             return list(_cache["models"])  # type: ignore[arg-type]
         providers = configured_providers()
         async with httpx.AsyncClient(timeout=PROBE_TIMEOUT, transport=_transport) as client:

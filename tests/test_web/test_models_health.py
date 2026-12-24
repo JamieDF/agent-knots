@@ -9,7 +9,7 @@ from agent_knots.cockpit.web.routes import models
 
 @pytest.fixture(autouse=True)
 def _fresh_cache(monkeypatch):
-    monkeypatch.setattr(models, "_cache", {"at": 0.0, "models": []})
+    monkeypatch.setattr(models, "_cache", {"at": None, "models": []})
     for var in ("AGENT_KNOTS_API_KEY", "AGENT_KNOTS_MODEL", "AGENT_KNOTS_BASE_URL"):
         monkeypatch.delenv(var, raising=False)
     yield
@@ -47,6 +47,27 @@ async def test_env_provider_reports_online_as_primary(monkeypatch):
     assert calls == ["http://llm.lan:8080/v1/models"]
 
 
+async def test_mistral_openai_base_uses_native_model_list(monkeypatch):
+    monkeypatch.setenv("AGENT_KNOTS_API_KEY", "sk-test")
+    monkeypatch.setenv("AGENT_KNOTS_MODEL", "mistral-5-0-nano")
+    monkeypatch.setenv("AGENT_KNOTS_BASE_URL", "https://api.mistral.ai/openai/v1")
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        if request.url.path == "/openai/v1/models":
+            return httpx.Response(404, json={"message": "no Route matched with those values"})
+        return httpx.Response(200, json={"data": []})
+
+    monkeypatch.setattr(models, "_transport", httpx.MockTransport(handler))
+    out = await models.check_models(force=True)
+    assert out[0]["state"] == "online"
+    assert calls == [
+        "https://api.mistral.ai/openai/v1/models",
+        "https://api.mistral.ai/v1/models",
+    ]
+
+
 async def test_profiles_default_first_with_offline_and_bad_key(monkeypatch):
     s = settings.load()
     s.providers = [
@@ -60,6 +81,18 @@ async def test_profiles_default_first_with_offline_and_bad_key(monkeypatch):
     out = await models.check_models(force=True)
     assert [(m["name"], m["state"]) for m in out] == [
         ("primary", "online"), ("secondary", "offline"), ("cloud", "key rejected")]
+
+
+async def test_first_check_probes_when_monotonic_is_inside_cache_window(monkeypatch):
+    monkeypatch.setenv("AGENT_KNOTS_API_KEY", "sk-test")
+    monkeypatch.setenv("AGENT_KNOTS_BASE_URL", "http://llm.lan/v1")
+    calls: list[str] = []
+    monkeypatch.setattr(models, "_transport", _answer({"llm.lan": 200}, calls))
+    monkeypatch.setattr(models.time, "monotonic", lambda: 12)
+
+    await models.check_models()
+
+    assert calls == ["http://llm.lan/v1/models"]
 
 
 async def test_results_are_cached(monkeypatch):
