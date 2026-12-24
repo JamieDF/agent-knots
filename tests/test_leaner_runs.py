@@ -8,6 +8,8 @@ import json
 import time
 from typing import Any
 
+import httpx
+import openai
 import pytest
 from strands import Agent, tool
 from strands.models.model import Model
@@ -492,6 +494,63 @@ def test_late_compaction_keeps_the_brief_and_recent_turns():
     compacted = [e for e in session.events if e.type == EventType.COMPACTED and "summary" in (e.data or {})]
     assert len(compacted) == cm.compactions
     assert compacted[0].data["summary"].startswith("## Task")
+
+
+def test_compaction_retries_a_transient_summary_failure(monkeypatch):
+    from strands.models.openai import OpenAIModel
+    from strands.types.exceptions import ContextWindowOverflowException
+
+    monkeypatch.setattr(
+        "agent_knots.session.context.SUMMARY_RETRY_DELAYS_S", (0, 0),
+    )
+    calls = 0
+
+    def handler(request):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                503, request=request, json={"error": {"message": "temporary"}},
+            )
+        return httpx.Response(200, request=request, json={
+            "id": "chatcmpl-summary",
+            "object": "chat.completion",
+            "created": 0,
+            "model": "fake-model",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": "## Task\nRead the files."},
+                "finish_reason": "stop",
+            }],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        })
+
+    transport = httpx.MockTransport(handler)
+    client = openai.AsyncOpenAI(
+        api_key="fake", base_url="http://model.test/v1", max_retries=0,
+        http_client=httpx.AsyncClient(transport=transport),
+    )
+    model = OpenAIModel(client=client, model_id="fake-model")
+    model.update_config(stream=False)
+    session = _Session()
+    cm = LateCompaction(session, at_percent=80, keep_recent=6)
+    messages = [
+        {"role": "user" if i % 2 == 0 else "assistant",
+         "content": [{"text": f"message {i} " + ("detail " * 100)}]}
+        for i in range(8)
+    ]
+    agent = Agent(
+        model=model, messages=messages, conversation_manager=cm, callback_handler=None,
+    )
+
+    cm.reduce_context(agent, ContextWindowOverflowException("overflow"))
+
+    assert calls == 2
+    assert cm.compactions == 1
+    assert any(
+        "## Task" in block.get("text", "")
+        for message in agent.messages for block in message["content"]
+    )
 
 
 def test_no_compaction_on_every_call_when_the_context_is_tight():

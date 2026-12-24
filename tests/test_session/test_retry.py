@@ -6,8 +6,9 @@ import pytest
 from strands import Agent
 
 from agent_knots import runs
+from agent_knots.events import EventType
 from agent_knots.provider import ProviderConfig
-from agent_knots.session.manager import SessionManager
+from agent_knots.session.manager import Session, SessionManager
 
 
 def completion(request: httpx.Request) -> httpx.Response:
@@ -25,7 +26,7 @@ def completion(request: httpx.Request) -> httpx.Response:
     })
 
 
-def make_agent(monkeypatch, handler, settings):
+def make_agent(monkeypatch, handler, settings, *, retry_strategy=None):
     transport = httpx.MockTransport(handler)
     real_client = openai.AsyncOpenAI
     clients = []
@@ -46,7 +47,7 @@ def make_agent(monkeypatch, handler, settings):
     agent = Agent(
         model=model,
         callback_handler=None,
-        retry_strategy=settings.make_retry_strategy(),
+        retry_strategy=retry_strategy or settings.make_retry_strategy(),
     )
     return agent, clients
 
@@ -140,3 +141,96 @@ async def test_connection_failure_uses_the_same_budget(monkeypatch):
     assert calls == 2
     assert len(clients) == 2
     assert all(client["max_retries"] == 0 for client in clients)
+
+
+def record_retry_waits(monkeypatch):
+    waits = []
+
+    async def wait(delay, cancel_signal):
+        waits.append(delay)
+
+    monkeypatch.setattr(
+        "strands.retry.model_retry_strategy._wait_for_retry_delay", wait,
+    )
+    return waits
+
+
+@pytest.mark.asyncio
+async def test_connection_failure_is_bounded_and_visible(monkeypatch, tmp_path):
+    calls = 0
+
+    def handler(request):
+        nonlocal calls
+        calls += 1
+        raise httpx.ConnectError("offline", request=request)
+
+    waits = record_retry_waits(monkeypatch)
+    configured = runs.from_dict({
+        "retry_attempts": 6,
+        "retry_initial_delay_s": 4,
+        "retry_max_delay_s": 240,
+    })
+    runs.save(configured)
+    mgr = SessionManager(tmp_path, persist=False)
+    session = Session(id="retry")
+    mgr._sessions[session.id] = session
+    agent, _ = make_agent(
+        monkeypatch, handler, configured,
+        retry_strategy=mgr._make_retry_strategy(session.id),
+    )
+
+    await mgr._run_agent_turn(session, agent, "hello")
+
+    assert calls == 3
+    assert waits == [1, 2]
+    assert [
+        event.message for event in session._history if event.type == EventType.MESSAGE
+    ] == [
+        "Model not responding. Retrying in 1 second (attempt 2 of 3).",
+        "Model not responding. Retrying in 2 seconds (attempt 3 of 3).",
+    ]
+    assert any(event.type == EventType.ERROR for event in session._history)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [429, 500])
+async def test_http_retry_keeps_configured_backoff_and_is_visible(
+    monkeypatch, tmp_path, status,
+):
+    calls = 0
+
+    def handler(request):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                status, request=request, json={"error": {"message": "temporary"}},
+            )
+        return completion(request)
+
+    waits = record_retry_waits(monkeypatch)
+    configured = runs.from_dict({
+        "retry_attempts": 6,
+        "retry_initial_delay_s": 4,
+        "retry_max_delay_s": 240,
+    })
+    runs.save(configured)
+    mgr = SessionManager(tmp_path, persist=False)
+    session = Session(id="retry")
+    mgr._sessions[session.id] = session
+    agent, _ = make_agent(
+        monkeypatch, handler, configured,
+        retry_strategy=mgr._make_retry_strategy(session.id),
+    )
+
+    await mgr._run_agent_turn(session, agent, "hello")
+
+    assert calls == 2
+    assert waits == [4]
+    assert [
+        event.message for event in session._history if event.type == EventType.MESSAGE
+    ] == [
+        "Model not responding. Retrying in 4 seconds (attempt 2 of 6).",
+        "OK",
+    ]
+    assert session._last_error == ""

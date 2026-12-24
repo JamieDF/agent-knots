@@ -20,6 +20,7 @@ first file reads) were silently dropped, with no summary.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -109,6 +110,7 @@ reading files or running commands again. Do not add advice or commentary. Do not
 # summary needs what a result showed, not all of it, and the full text
 # is saved (tool_output.py).
 SUMMARY_TOOL_RESULT_CHARS = 1500
+SUMMARY_RETRY_DELAYS_S = (0.5, 1.0)
 
 
 def _shorten_tool_results(messages: list[Message]) -> list[Message]:
@@ -240,9 +242,25 @@ class LateCompaction(SummarizingConversationManager):
         if trimmed and (trimmed[0].get("role") != "user" or any(
                 "toolResult" in b for b in trimmed[0].get("content", []))):
             trimmed = [{"role": "user", "content": [{"text": "(earlier conversation)"}]}, *trimmed]
-        return run_async(lambda: generate_summary(
-            trimmed, model, self.summarization_system_prompt, invocation_context,
-        ))
+        from agent_knots.retry import is_transient_model_error
+
+        async def generate() -> Message:
+            attempt = 0
+            while True:
+                try:
+                    return await generate_summary(
+                        trimmed, model, self.summarization_system_prompt, invocation_context,
+                    )
+                except Exception as exc:
+                    if (
+                        attempt >= len(SUMMARY_RETRY_DELAYS_S)
+                        or not is_transient_model_error(exc)
+                    ):
+                        raise
+                    await asyncio.sleep(SUMMARY_RETRY_DELAYS_S[attempt])
+                    attempt += 1
+
+        return run_async(generate)
 
     def reduce_context(self, agent: Any, e: Exception | None = None, **kwargs: Any) -> None:
         before = len(agent.messages)

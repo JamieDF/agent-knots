@@ -600,7 +600,7 @@ class SessionManager:
             agent_id=session_id,
             interventions=[intervention_handler],
             conversation_manager=conversation_manager,
-            retry_strategy=runs.load().make_retry_strategy(),
+            retry_strategy=self._make_retry_strategy(session_id),
         )
 
         session = Session(
@@ -2082,6 +2082,25 @@ class SessionManager:
         if load_knowledge_settings().enabled:
             all_tools.extend(make_knowledge_tools(self, session_id, project_id, role))
         return all_tools
+
+    def _make_retry_strategy(self, session_id: str) -> Any:
+        from agent_knots import runs
+
+        def notify(attempt: int, max_attempts: int, delay: float) -> None:
+            session = self._sessions.get(session_id)
+            if session is None:
+                return
+            unit = "second" if delay == 1 else "seconds"
+            session._broadcast(Event(
+                type=EventType.MESSAGE,
+                session_id=session_id,
+                message=(
+                    f"Model not responding. Retrying in {delay:g} {unit} "
+                    f"(attempt {attempt} of {max_attempts})."
+                ),
+            ))
+
+        return runs.load().make_retry_strategy(on_retry=notify)
 
     @staticmethod
     def _build_model_instance(

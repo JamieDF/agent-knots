@@ -69,7 +69,9 @@ session overrides is one design option under consideration.
   jitter. Each agent gets a fresh strategy. Defaults are 6 attempts, 4 seconds
   initially, 240 seconds maximum, and no jitter. Connection failures and HTTP
   408, 409, 429, and 5xx are retryable. Client-side retries are disabled, so
-  the attempt setting is the total request budget.
+  the attempt setting is the total request budget. Retry waits appear in chat.
+  Connection failures stop after two quick retries. HTTP failures keep the
+  configured backoff. Direct compaction summary calls get two short retries.
 - **Prompt caching:** This is off by default. When enabled, the OpenAI-
   compatible path sends a stable `agent-knots-<session_id>` key. Retention can
   be the provider default, `in_memory`, or `24h`. Provider support varies.

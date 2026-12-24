@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -90,7 +91,9 @@ class RunSettings:
             if value > 0
         }
 
-    def make_retry_strategy(self) -> Any:
+    def make_retry_strategy(
+        self, on_retry: Callable[[int, int, float], None] | None = None,
+    ) -> Any:
         from strands import ExponentialBackoff
 
         from agent_knots.retry import ProviderRetryStrategy
@@ -103,6 +106,7 @@ class RunSettings:
         return ProviderRetryStrategy(
             max_attempts=self.retry_attempts,
             backoff=backoff,
+            on_retry=on_retry,
         )
 
     def model(self, model_id: str) -> ModelInfo:
