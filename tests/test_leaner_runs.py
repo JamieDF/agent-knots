@@ -3,6 +3,7 @@ briefs, late compaction and metrics."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from typing import Any
@@ -292,7 +293,11 @@ class ScriptedModel(Model):
 
     async def stream(self, messages, tool_specs=None, system_prompt=None, **kw):
         size = sum(len(json.dumps(m)) for m in messages) // 4 + self.base
-        if system_prompt == SUMMARY_PROMPT:
+        summary_request = (system_prompt and SUMMARY_PROMPT in system_prompt) or any(
+            SUMMARY_PROMPT in b.get("text", "")
+            for m in messages[-1:] for b in m.get("content", [])
+        )
+        if summary_request:
             self.summaries += 1
             text = "## Task\nRead the files.\n## Done so far\n- read files 1..n\n## Open\n- finish"
             yield {"messageStart": {"role": "assistant"}}
@@ -610,3 +615,62 @@ def test_calculator_and_think_definitions_are_short():
     assert set(calculator.tool_spec["inputSchema"]["json"]["properties"]) == set(
         original.calculator.tool_spec["inputSchema"]["json"]["properties"])
     assert calculator(expression="6*7")["content"][0]["text"] == "Result: 42"
+
+
+def test_context_spike_archives_the_original_tool_result(tmp_path):
+    from agent_knots.session.context_spike import build_context_manager
+
+    manager = build_context_manager(tmp_path, tool_result_tokens=100)
+    model = ScriptedModel(calls=1, context=200_000)
+    agent = Agent(
+        model=model, tools=[big_tool], context_manager=manager, callback_handler=None,
+    )
+
+    result = agent("BRIEF: keep this brief.")
+
+    assert "All done." in str(result)
+    assert "BRIEF: keep this brief." in agent.messages[0]["content"][0]["text"]
+    offloaded = [
+        item
+        for message in agent.messages
+        for block in message["content"]
+        for item in block.get("toolResult", {}).get("content", [])
+        if "offloaded" in item
+    ]
+    assert len(offloaded) == 1
+    ref = offloaded[0]["offloaded"]["ref"]
+    keys = asyncio.run(manager.archive.keys_of(ref))
+    original = asyncio.run(manager.archive.retrieve(keys[0]))
+    assert original["text"].startswith("result 0:")
+    assert len(original["text"]) > len(offloaded[0]["text"])
+    assert manager.archive_is_durable
+
+
+def test_context_spike_summarizes_late_and_preserves_the_brief(tmp_path):
+    from agent_knots.session.context_spike import build_context_manager
+
+    manager = build_context_manager(
+        tmp_path, tool_result_tokens=100_000, compact_at_percent=80, keep_recent=6,
+    )
+    model = ScriptedModel(calls=24, context=8_000)
+    agent = Agent(
+        model=model, tools=[big_tool], context_manager=manager, callback_handler=None,
+    )
+
+    result = agent("BRIEF: read every file, and never touch the tests.")
+
+    assert "All done." in str(result)
+    assert model.summaries >= 1
+    assert "BRIEF: read every file" in agent.messages[0]["content"][0]["text"]
+    summaries = [
+        block
+        for message in agent.messages
+        for block in message["content"]
+        if block.get("offloaded", {}).get("method") == "summarize"
+    ]
+    assert summaries
+    assert "## Done so far" in summaries[0]["text"]
+    ref = summaries[0]["offloaded"]["ref"]
+    keys = asyncio.run(manager.archive.keys_of(ref))
+    archived = asyncio.run(manager.archive.retrieve(keys[0]))
+    assert isinstance(archived, list) and archived
