@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import threading
 import time
@@ -1344,7 +1345,7 @@ class SessionManager:
                 if session.stop_reason.startswith("limit_"):
                     label = session.stop_reason.removeprefix("limit_").replace("_", " ")
                     session._broadcast(Event(
-                        type=EventType.MESSAGE,
+                        type=EventType.STATE_CHANGE,
                         session_id=session.id,
                         message=f"Run limit reached: {label}. Send another message to continue.",
                     ))
@@ -2090,9 +2091,10 @@ class SessionManager:
             session = self._sessions.get(session_id)
             if session is None:
                 return
+            delay = math.ceil(delay)
             unit = "second" if delay == 1 else "seconds"
             session._broadcast(Event(
-                type=EventType.MESSAGE,
+                type=EventType.STATE_CHANGE,
                 session_id=session_id,
                 message=(
                     f"Model not responding. Retrying in {delay:g} {unit} "

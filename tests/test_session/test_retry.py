@@ -4,11 +4,13 @@ import httpx
 import openai
 import pytest
 from strands import Agent
+from strands.retry.model_retry_strategy import AfterModelCallEvent
 
 from agent_knots import runs
 from agent_knots.events import EventType
 from agent_knots.provider import ProviderConfig
 from agent_knots.session.manager import Session, SessionManager
+from agent_knots.session.subagents import final_text
 
 
 def completion(request: httpx.Request) -> httpx.Response:
@@ -183,18 +185,21 @@ async def test_connection_failure_is_bounded_and_visible(monkeypatch, tmp_path):
 
     assert calls == 3
     assert waits == [1, 2]
-    assert [
-        event.message for event in session._history if event.type == EventType.MESSAGE
-    ] == [
+    notices = [
+        event for event in session._history
+        if event.message.startswith("Model not responding")
+    ]
+    assert [event.message for event in notices] == [
         "Model not responding. Retrying in 1 second (attempt 2 of 3).",
         "Model not responding. Retrying in 2 seconds (attempt 3 of 3).",
     ]
+    assert all(event.type == EventType.STATE_CHANGE for event in notices)
     assert any(event.type == EventType.ERROR for event in session._history)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", [429, 500])
-async def test_http_retry_keeps_configured_backoff_and_is_visible(
+async def test_http_retry_notice_is_visible_but_not_part_of_the_reply(
     monkeypatch, tmp_path, status,
 ):
     calls = 0
@@ -227,10 +232,51 @@ async def test_http_retry_keeps_configured_backoff_and_is_visible(
 
     assert calls == 2
     assert waits == [4]
+    notices = [
+        event for event in session._history
+        if event.message.startswith("Model not responding")
+    ]
+    assert [event.message for event in notices] == [
+        "Model not responding. Retrying in 4 seconds (attempt 2 of 6).",
+    ]
+    assert all(event.type == EventType.STATE_CHANGE for event in notices)
     assert [
         event.message for event in session._history if event.type == EventType.MESSAGE
-    ] == [
-        "Model not responding. Retrying in 4 seconds (attempt 2 of 6).",
-        "OK",
-    ]
+    ] == ["OK"]
+    assert final_text(session) == "OK"
     assert session._last_error == ""
+
+
+@pytest.mark.asyncio
+async def test_retry_notice_rounds_a_fractional_wait_up(monkeypatch, tmp_path):
+    configured = runs.from_dict({
+        "retry_attempts": 2,
+        "retry_initial_delay_s": 0.2821,
+        "retry_max_delay_s": 0.2821,
+    })
+    runs.save(configured)
+    mgr = SessionManager(tmp_path, persist=False)
+    session = Session(id="retry")
+    mgr._sessions[session.id] = session
+    strategy = mgr._make_retry_strategy(session.id)
+    request = httpx.Request("POST", "http://model.test/v1/chat/completions")
+    response = httpx.Response(
+        503, request=request, json={"error": {"message": "temporary"}},
+    )
+    event = AfterModelCallEvent(
+        agent=None,
+        exception=openai.APIStatusError(
+            "temporary", response=response, body=response.json(),
+        ),
+    )
+
+    decision = await strategy.compute_retry_decision(event)
+
+    assert decision.retry is True
+    assert decision.wait == pytest.approx(0.2821)
+    assert len(session._history) == 1
+    notice = session._history[0]
+    assert notice.type == EventType.STATE_CHANGE
+    assert notice.message == (
+        "Model not responding. Retrying in 1 second (attempt 2 of 2)."
+    )

@@ -666,17 +666,23 @@ class TestSessionManager:
         assert parent.stop_reason == "limit_turns"
         assert "worker reply" in json.dumps(parent_agent.messages)
         assert any(
-            event.type == EventType.MESSAGE and "Run limit reached" in event.message
+            event.type == EventType.STATE_CHANGE and "Run limit reached" in event.message
             for event in parent._history
         )
 
-        from agent_knots.session.subagents import build_result, child_state, format_result
+        from agent_knots.session.subagents import (
+            build_result,
+            child_state,
+            final_text,
+            format_result,
+        )
 
         assert child_state(child) == "limit"
         result = build_result(child)
         assert result["state"] == "limit"
         assert result["stop_reason"] == "limit_turns"
         assert "stopped at a run limit" in format_result(result)
+        assert "Run limit reached" not in final_text(parent)
 
         await mgr._run_agent(parent, parent_agent, "next user message")
         assert "worker reply" in json.dumps(parent_agent.model.seen[-1])
