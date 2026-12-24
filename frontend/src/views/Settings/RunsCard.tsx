@@ -45,6 +45,19 @@ export function RunsCard() {
         </Setting>
       </Card>
       <Card>
+        <div style={{ ...cardTitle, marginBottom: 6 }}>Run limits</div>
+        <div style={{ ...settingHint, marginBottom: 6 }}>Zero means no limit. Subagents share the lead's budget.</div>
+        <Setting name="Model turns" help="Stop after this many model turns across the request.">
+          <NumField label="Maximum turns" value={s.max_turns} width={120} onSave={v => save({ max_turns: v })} />
+        </Setting>
+        <Setting name="Total tokens" help="Input and output tokens across the lead, subagents, and SDK helper calls.">
+          <NumField label="Maximum total tokens" value={s.max_total_tokens} step={1000} width={140} onSave={v => save({ max_total_tokens: v })} />
+        </Setting>
+        <Setting name="Output tokens" help="Generated tokens across the same request.">
+          <NumField label="Maximum output tokens" value={s.max_output_tokens} step={1000} width={140} onSave={v => save({ max_output_tokens: v })} />
+        </Setting>
+      </Card>
+      <Card>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 6 }}>
           <div style={{ ...cardTitle, flex: 1 }}>Compaction</div>
           <Toggle checked={s.compaction} label="Compact late" onChange={v => save({ compaction: v })} />

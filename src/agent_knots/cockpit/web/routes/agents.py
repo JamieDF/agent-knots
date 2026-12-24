@@ -101,6 +101,8 @@ def _agent_to_response(session) -> dict:
         "project_id": session.project_id,
         "tokens_used": session.tokens_used,
         "cost_usd": session.cost_usd,
+        "stop_reason": session.stop_reason,
+        "request_usage": session.request_usage,
         "running": session.running,
         "error": session._last_error or "",
         "model": session.model,

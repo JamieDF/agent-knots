@@ -65,10 +65,24 @@ class RunSettings:
     compaction_provider: str = ""
     # For a model with no size here and none reported by its server.
     default_context_tokens: int = 32768
+    max_turns: int = 0
+    max_total_tokens: int = 0
+    max_output_tokens: int = 0
     models: dict[str, ModelInfo] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+    def request_limits(self) -> dict[str, int]:
+        return {
+            key: value
+            for key, value in (
+                ("turns", self.max_turns),
+                ("total_tokens", self.max_total_tokens),
+                ("output_tokens", self.max_output_tokens),
+            )
+            if value > 0
+        }
 
     def model(self, model_id: str) -> ModelInfo:
         return self.models.get(bare_model(model_id)) or ModelInfo()
@@ -120,6 +134,9 @@ def from_dict(d: Any) -> RunSettings:
     s.compact_at_percent = int(_clamp(s.compact_at_percent, 50, 95))
     s.keep_recent_messages = int(_clamp(s.keep_recent_messages, 4, 100))
     s.default_context_tokens = int(_clamp(s.default_context_tokens, 2048, 10_000_000))
+    s.max_turns = int(_clamp(s.max_turns, 0, 100_000))
+    s.max_total_tokens = int(_clamp(s.max_total_tokens, 0, 1_000_000_000))
+    s.max_output_tokens = int(_clamp(s.max_output_tokens, 0, 1_000_000_000))
     return s
 
 

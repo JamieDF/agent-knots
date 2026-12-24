@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -96,6 +97,64 @@ class TestSpawn:
         assert child.parent_id == parent.id
         assert child.task_id == info["task_id"]
         assert info["status"] == "started"
+        await _stop_all(mgr)
+
+    @pytest.mark.asyncio
+    async def test_spawn_forwards_the_tool_invocation_context(
+        self, home, sessions_dir, monkeypatch,
+    ):
+        mgr = SessionManager(sessions_dir)
+        parent = await _parent(mgr)
+        child = Session(id="child", parent_id=parent.id)
+        context = object()
+        seen = []
+
+        async def fake_start(**kwargs):
+            seen.append(kwargs.get("invocation_context"))
+            mgr._sessions[child.id] = child
+            return child
+
+        monkeypatch.setattr(mgr, "start", fake_start)
+        tools = make_subagent_tools(mgr, parent.id)
+        spawn_tool = next(t for t in tools if t.tool_name == "spawn_agent")
+        spawn = spawn_tool._tool_func
+
+        info = await asyncio.to_thread(
+            spawn, title="Write tests", instructions="Add tests for x",
+            tool_context=SimpleNamespace(invocation_context=context),
+        )
+
+        assert info["agent_id"] == child.id
+        assert seen == [context]
+        schema = spawn_tool.tool_spec["inputSchema"]["json"]["properties"]
+        assert "tool_context" not in schema
+        await _stop_all(mgr)
+
+    @pytest.mark.asyncio
+    async def test_message_forwards_the_tool_invocation_context(
+        self, home, sessions_dir, monkeypatch,
+    ):
+        mgr = SessionManager(sessions_dir)
+        parent = await _parent(mgr)
+        child = Session(id="child", parent_id=parent.id)
+        mgr._sessions[child.id] = child
+        context = object()
+        seen = []
+
+        async def fake_deliver(session_id, message, *, source, invocation_context=None):
+            seen.append((session_id, message, source, invocation_context))
+            return "sent"
+
+        monkeypatch.setattr(mgr, "deliver", fake_deliver)
+        message = _tools(mgr, parent.id)["message_agent"]
+
+        result = await asyncio.to_thread(
+            message, "child", "keep going",
+            tool_context=SimpleNamespace(invocation_context=context),
+        )
+
+        assert result == {"status": "sent"}
+        assert seen == [("child", "keep going", "parent", context)]
         await _stop_all(mgr)
 
     @pytest.mark.asyncio

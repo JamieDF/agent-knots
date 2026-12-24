@@ -34,6 +34,12 @@ function jsonInit(method: string, body?: unknown): RequestInit {
 
 // ── types ───────────────────────────────────────────────────────────────────
 
+export interface RequestUsage {
+  turns: number; input_tokens: number; output_tokens: number; total_tokens: number
+  cached_tokens: number; cache_write_tokens: number
+  models: { provider: string; model: string; input_tokens: number; output_tokens: number; total_tokens: number; cached_tokens: number; cache_write_tokens: number }[]
+}
+
 /** A plan the lead proposed with propose_plan, waiting on your decision. */
 export interface Plan {
   summary: string
@@ -43,6 +49,7 @@ export interface Plan {
 export interface AgentInfo {
   id: string; name: string; mode: string; task_id: string | null; project_id: string | null
   tokens_used: number; cost_usd: number; running: boolean; error: string
+  stop_reason?: string; request_usage?: RequestUsage
   model: string; started_at: number
   pending_question: { question: string; options: string[] | null; plan?: Plan | null } | null
   branch: string | null; advisory: boolean; role: string
@@ -1146,6 +1153,7 @@ export interface RunSettings {
   tool_output_chars: number
   command_timeout_s: number; command_timeout_max_s: number
   compaction: boolean; compact_at_percent: number; keep_recent_messages: number; compaction_provider: string
+  max_turns: number; max_total_tokens: number; max_output_tokens: number
   default_context_tokens: number
   models: Record<string, ModelInfo>
 }

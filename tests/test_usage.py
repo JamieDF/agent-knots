@@ -1,6 +1,7 @@
 """Tests for the token/cost usage ledger."""
 
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -31,6 +32,43 @@ class TestProviderOf:
 
     def test_other(self):
         assert usage.provider_of("some-custom-model") == "other"
+
+
+class TestRequestReport:
+    def test_totals_and_per_model_usage(self):
+        context = SimpleNamespace(
+            usage={
+                "turns_taken": 3,
+                "inputTokens": 100,
+                "outputTokens": 40,
+                "totalTokens": 140,
+                "cacheReadInputTokens": 60,
+                "cacheWriteInputTokens": 10,
+            },
+            usage_by_model=[SimpleNamespace(
+                provider_name="ollama",
+                model_id="qwen",
+                usage={"inputTokens": 100, "outputTokens": 40, "totalTokens": 140},
+            )],
+        )
+        assert usage.request_report(context) == {
+            "turns": 3,
+            "input_tokens": 100,
+            "output_tokens": 40,
+            "total_tokens": 140,
+            "cached_tokens": 60,
+            "cache_write_tokens": 10,
+            "models": [{
+                "provider": "ollama",
+                "model": "qwen",
+                "input_tokens": 100,
+                "output_tokens": 40,
+                "total_tokens": 140,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+            }],
+        }
+        assert usage.request_report(None) == {}
 
 
 class TestRecordAndSummary:

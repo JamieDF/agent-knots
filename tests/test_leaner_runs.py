@@ -42,6 +42,21 @@ def test_run_settings_defaults_and_clamps():
     assert runs.from_dict({"tool_output_chars": 0}).tool_output_chars == 0  # 0 = never cut
 
 
+def test_request_limits_are_opt_in_and_clamped():
+    assert runs.RunSettings().request_limits() == {}
+    s = runs.from_dict({
+        "max_turns": -2,
+        "max_total_tokens": 10**12,
+        "max_output_tokens": 500,
+    })
+    assert s.max_turns == 0
+    assert s.max_total_tokens == 1_000_000_000
+    assert s.request_limits() == {
+        "total_tokens": 1_000_000_000,
+        "output_tokens": 500,
+    }
+
+
 def test_context_tokens_precedence(monkeypatch):
     monkeypatch.setattr(runs, "reported_context", lambda *a, **k: 163840)
     s = runs.from_dict({"default_context_tokens": 32768, "models": {"a": {"context_tokens": 8192}}})

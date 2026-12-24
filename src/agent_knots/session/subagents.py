@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from strands.tools import tool as _tool_dec
+from strands.types.tools import ToolContext
 
 from agent_knots.events import Event, EventType
 
@@ -258,7 +259,7 @@ def make_subagent_tools(session_manager: Any, parent_id: str) -> list[Any]:
         "and (in a git repo) its own branch, so it can't disturb your files. By default "
         "this returns immediately and the agent's result is posted to you when it "
         "finishes; set wait=true to block until it does."
-    ))
+    ), context=True)
     def spawn_agent(
         title: str,
         instructions: str,
@@ -270,6 +271,7 @@ def make_subagent_tools(session_manager: Any, parent_id: str) -> list[Any]:
         wait_minutes: float = 10.0,
         workspace: str = "",
         provider: str = "",
+        tool_context: ToolContext | None = None,
     ) -> dict:
         """Start a subagent. It doesn't see your conversation: the brief
         you give here is all it knows besides the repo and the standing
@@ -348,6 +350,9 @@ def make_subagent_tools(session_manager: Any, parent_id: str) -> list[Any]:
                 working_dir=None if project_id else parent.working_dir,
                 parent_id=parent_id,
                 provider=provider,
+                invocation_context=(
+                    tool_context.invocation_context if tool_context is not None else None
+                ),
             ), cancel_on_timeout=False)
         except concurrent.futures.TimeoutError:
             return {
@@ -446,8 +451,10 @@ def make_subagent_tools(session_manager: Any, parent_id: str) -> list[Any]:
     @_tool_dec(description=(
         "Send one of your subagents a message: new instructions, feedback, or the answer "
         "to a question it asked. It's delivered when its current turn ends."
-    ))
-    def message_agent(agent_id: str, message: str) -> dict:
+    ), context=True)
+    def message_agent(
+        agent_id: str, message: str, tool_context: ToolContext | None = None,
+    ) -> dict:
         """Message a subagent.
 
         Args:
@@ -465,7 +472,16 @@ def make_subagent_tools(session_manager: Any, parent_id: str) -> list[Any]:
             pending["answer"] = message
             pending["event"].set()
             return {"status": "answered its question"}
-        status = _run(session_manager.deliver(agent_id, message, source="parent"))
+        invocation_context = (
+            tool_context.invocation_context if tool_context is not None else None
+        )
+        kwargs = (
+            {"invocation_context": invocation_context}
+            if invocation_context is not None else {}
+        )
+        status = _run(session_manager.deliver(
+            agent_id, message, source="parent", **kwargs,
+        ))
         return {"status": status}
 
     @_tool_dec(description="Stop one of your subagents. Its work stays on its branch.")

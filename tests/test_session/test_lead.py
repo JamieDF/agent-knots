@@ -458,7 +458,13 @@ class TestLeadMessages:
         lead, _ = await get_or_start_lead(mgr, "ws-a")
         spawn = {t.tool_name: _fn(t) for t in make_subagent_tools(mgr, lead.id)}["spawn_agent"]
         info = await asyncio.to_thread(spawn, title="t", instructions="i")
-        assert _agent_to_response(mgr.get(info["agent_id"]))["parent_id"] == lead.id
+        child = mgr.get(info["agent_id"])
+        child.stop_reason = "limit_turns"
+        child.request_usage = {"turns": 1, "total_tokens": 20}
+        response = _agent_to_response(child)
+        assert response["parent_id"] == lead.id
+        assert response["stop_reason"] == "limit_turns"
+        assert response["request_usage"] == {"turns": 1, "total_tokens": 20}
         assert _agent_to_response(lead)["parent_id"] is None
         await _stop_all(mgr)
 

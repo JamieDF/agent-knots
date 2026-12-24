@@ -228,16 +228,22 @@ function AgentThread() {
   const isAutonomous = !!task && agent?.mode === 'agent'
   const visibleEvents = replayPos !== null ? events.slice(0, replayPos) : events
   const uptime = agent ? formatUptime(Date.now() / 1000 - agent.started_at) : ''
+  const limited = agent?.stop_reason?.startsWith('limit_') ?? false
+  const limitLabel = agent?.stop_reason?.replace('limit_', '').replaceAll('_', ' ') || ''
 
   const state: [string, Tone] = ended ? (agent?.error ? ['✕ failed', 'err'] : ['✓ done', 'ok'])
     : agent?.pending_question ? ['▲ needs you', 'warn']
     : agent?.running ? ['● running', 'acc']
+    : limited ? [`■ ${limitLabel} limit`, 'warn']
     : agent?.error ? ['✕ failed', 'err'] : ['‖ idle', 'mut']
   const started = agent ? new Date(agent.started_at * 1000) : null
   const startedStr = started ? `${String(started.getHours()).padStart(2, '0')}:${String(started.getMinutes()).padStart(2, '0')}` : ''
   const name = agent?.name || id
   const lastAsk = [...events].reverse().find(e => e.type === 'blocker' || (e.type === 'tool_call' && e.tool_call?.name === 'ask_user'))
   const askedAt = lastAsk ? hhmm(lastAsk.timestamp) : ''
+  const usageTitle = agent?.request_usage
+    ? `${agent.request_usage.turns} turns · ${agent.request_usage.total_tokens.toLocaleString()} total tokens · ${agent.request_usage.output_tokens.toLocaleString()} output tokens`
+    : undefined
   const takeOver = async () => {
     if (isAutonomous) await handleToggleAutonomous(false)
     else if (agent?.running) await handleInterrupt()
@@ -256,7 +262,7 @@ function AgentThread() {
         </div>
         <Badge tone={state[1]}>{state[0]}</Badge>
         {agent?.model && <span className="hide-phone" style={{ display: 'inline-flex', minWidth: 0 }}><ProviderChipDefault name={agent.provider || 'model'} model={modelShort(agent.model)} isDefault={!agent.provider || agent.provider === 'primary' || agent.provider === defaultProvider} /></span>}
-        <span className="hide-phone" style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--mut)', whiteSpace: 'nowrap' }}>
+        <span className="hide-phone" title={usageTitle} style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--mut)', whiteSpace: 'nowrap' }}>
           {agent?.tokens_used.toLocaleString() ?? 0} tok · {uptime}
         </span>
         {/* Autonomous only means anything with a task to self-direct

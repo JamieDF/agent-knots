@@ -550,6 +550,83 @@ class TestSessionManager:
         assert agent.seen is session._cancel_signal
 
     @pytest.mark.asyncio
+    async def test_turn_passes_limits_and_invocation_context_to_the_sdk(self, sessions_dir):
+        from agent_knots import runs
+
+        runs.save(runs.from_dict({"max_turns": 3, "max_total_tokens": 4000}))
+        mgr = SessionManager(sessions_dir, persist=False)
+        context = object()
+
+        class OkAgent:
+            def __init__(self):
+                self.kwargs = None
+
+            async def stream_async(self, prompt, **kwargs):
+                self.kwargs = kwargs
+                return
+                yield {}
+
+        agent = OkAgent()
+        session = Session(_agent=agent)
+        mgr._sessions[session.id] = session
+
+        await mgr._run_agent(session, agent, "go", invocation_context=context)
+
+        assert agent.kwargs["limits"] == {"turns": 3, "total_tokens": 4000}
+        assert agent.kwargs["invocation_context"] is context
+
+    @pytest.mark.asyncio
+    async def test_sdk_turn_limit_is_enforced_and_reported(self, sessions_dir):
+        from strands import Agent
+
+        from agent_knots import runs
+        from tests.test_leaner_runs import ScriptedModel, big_tool
+
+        runs.save(runs.from_dict({"max_turns": 1}))
+        mgr = SessionManager(sessions_dir, persist=False)
+        model = ScriptedModel(calls=2, context=200_000)
+        agent = Agent(model=model, tools=[big_tool], callback_handler=None)
+        session = Session(_agent=agent)
+        mgr._sessions[session.id] = session
+
+        await mgr._run_agent(session, agent, "go")
+
+        assert session.stop_reason == "limit_turns"
+        assert session.request_usage["turns"] == 1
+        assert session.request_usage["models"]
+        assert len(model.seen) == 1
+        assert session._last_invocation_context is not None
+
+    @pytest.mark.asyncio
+    async def test_nested_turn_adds_usage_to_the_parent_context(self, sessions_dir):
+        from strands import Agent
+
+        from agent_knots import runs
+        from tests.test_leaner_runs import ScriptedModel
+
+        runs.save(runs.from_dict({"max_turns": 2}))
+        mgr = SessionManager(sessions_dir, persist=False)
+        parent_agent = Agent(
+            model=ScriptedModel(calls=0, context=200_000), callback_handler=None,
+        )
+        parent = Session(_agent=parent_agent)
+        mgr._sessions[parent.id] = parent
+        await mgr._run_agent(parent, parent_agent, "parent")
+        context = parent._last_invocation_context
+        assert context.usage["turns_taken"] == 1
+
+        child_agent = Agent(
+            model=ScriptedModel(calls=0, context=200_000), callback_handler=None,
+        )
+        child = Session(_agent=child_agent)
+        mgr._sessions[child.id] = child
+        await mgr._run_agent(child, child_agent, "child", invocation_context=context)
+
+        assert context.usage["turns_taken"] == 2
+        assert child.request_usage["turns"] == 1
+        assert child._last_invocation_context is not context
+
+    @pytest.mark.asyncio
     async def test_a_new_turn_clears_the_previous_cancel_signal(self, sessions_dir):
         mgr = SessionManager(sessions_dir)
 

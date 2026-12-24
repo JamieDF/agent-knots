@@ -3933,8 +3933,10 @@ class TestRunsAPI:
         r = await authed_client.get("/api/runs/settings")
         assert r.json()["tool_output_chars"] == 8000 and r.json()["command_timeout_s"] == 120
         r = await authed_client.put("/api/runs/settings", json={"values": {
-            "command_timeout_s": 300, "models": {"openai/qwen": {"context_tokens": 65536}}}})
+            "command_timeout_s": 300, "max_turns": 4,
+            "models": {"openai/qwen": {"context_tokens": 65536}}}})
         assert r.json()["command_timeout_s"] == 300
+        assert r.json()["max_turns"] == 4
         assert r.json()["models"]["qwen"]["context_tokens"] == 65536
         r = await authed_client.put("/api/runs/settings", json={"values": {
             "models": {"qwen": {"input_price": 0.2}}}})
