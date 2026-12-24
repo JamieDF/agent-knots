@@ -22,6 +22,9 @@
 - [x] Tested against a real local model (OpenAI-compatible endpoint): the
   e2e script, the Playwright suite, lead chat, restart/resume,
   concurrency, policies
+- [x] Real-provider end-to-end verification: lead chat, planning, task
+  creation, a builder agent, review, approval, and local merge completed
+  with `mistral-5-0-nano`
 - [x] Late context compaction: `LateCompaction` summarises older messages
   near the context limit or after an overflow, preserves the first and
   recent messages, and supports a separate provider in Settings → Runs for
@@ -187,10 +190,6 @@
   requests and CLI task commands omit the field. Workspace and playground
   manifest imports can populate it, and sessions apply env-mode templates for
   imported credentials
-- [ ] Real-provider end-to-end verification: run lead chat, planning, task
-  creation, a builder agent, review, approval, and merge against a real test
-  model. Automated tests and cockpit checks do not cover the complete current
-  workflow
 - [ ] Strands follow-ups: Helper model cleanup, cancellation, context
   offloading and archiving, local model failover, run limits, retries, and
   caching. See `docs/strands-features.md` for the proposed order and

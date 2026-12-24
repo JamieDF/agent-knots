@@ -4,9 +4,11 @@ import asyncio
 import subprocess
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, Request, Response
+from openai import APIStatusError
 
 from agent_knots.cockpit.web.server import create_app
 from agent_knots.events import Event, EventType, ToolCall, serialize_event
@@ -2788,6 +2790,53 @@ class TestProvidersAndIntegrationsAPI:
     async def test_delete_unknown_provider_404s(self, authed_client):
         resp = await authed_client.delete("/api/settings/providers/nonexistent")
         assert resp.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_provider_model_list_retries_mistral_404_only(self, authed_client, monkeypatch):
+        await authed_client.post("/api/settings/providers", json={
+            "name": "mistral",
+            "model": "mistral-5-0-nano",
+            "api_key": "k",
+            "base_url": "https://api.mistral.ai/openai/v1",
+        })
+        base_urls = []
+        statuses = iter([404, 200, 401])
+
+        class FakeModels:
+            def __init__(self, base_url):
+                self.base_url = base_url
+
+            async def list(self):
+                base_urls.append(self.base_url)
+                status = next(statuses)
+                if status != 200:
+                    request = Request("GET", f"{self.base_url}/models")
+                    raise APIStatusError(
+                        f"HTTP {status}", response=Response(status, request=request), body=None
+                    )
+                return SimpleNamespace(
+                    data=[SimpleNamespace(id="mistral-5-0-nano", owned_by="mistralai")]
+                )
+
+        class FakeClient:
+            def __init__(self, api_key, base_url):
+                self.models = FakeModels(base_url)
+
+        monkeypatch.setattr("openai.AsyncOpenAI", FakeClient)
+
+        first = await authed_client.get("/api/settings/providers/mistral/models")
+        assert first.status_code == 200
+        assert first.json() == {
+            "models": [{"id": "mistral-5-0-nano", "owned_by": "mistralai"}]
+        }
+
+        second = await authed_client.get("/api/settings/providers/mistral/models")
+        assert second.status_code == 400
+        assert base_urls == [
+            "https://api.mistral.ai/openai/v1",
+            "https://api.mistral.ai/v1",
+            "https://api.mistral.ai/openai/v1",
+        ]
 
     @pytest.mark.asyncio
     async def test_save_integrations_persists(self, authed_client):
