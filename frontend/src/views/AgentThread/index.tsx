@@ -241,8 +241,9 @@ function AgentThread() {
   const name = agent?.name || id
   const lastAsk = [...events].reverse().find(e => e.type === 'blocker' || (e.type === 'tool_call' && e.tool_call?.name === 'ask_user'))
   const askedAt = lastAsk ? hhmm(lastAsk.timestamp) : ''
-  const usageTitle = agent?.request_usage
-    ? `${agent.request_usage.turns} turns · ${agent.request_usage.total_tokens.toLocaleString()} total tokens · ${agent.request_usage.output_tokens.toLocaleString()} output tokens`
+  const requestUsage = agent?.request_usage
+  const usageTitle = requestUsage?.turns !== undefined
+    ? `${requestUsage.turns} turns · ${requestUsage.total_tokens.toLocaleString()} total tokens · ${requestUsage.output_tokens.toLocaleString()} output tokens`
     : undefined
   const takeOver = async () => {
     if (isAutonomous) await handleToggleAutonomous(false)

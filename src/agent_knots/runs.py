@@ -91,14 +91,16 @@ class RunSettings:
         }
 
     def make_retry_strategy(self) -> Any:
-        from strands import ExponentialBackoff, ModelRetryStrategy
+        from strands import ExponentialBackoff
+
+        from agent_knots.retry import ProviderRetryStrategy
 
         backoff = ExponentialBackoff(
             base_delay=self.retry_initial_delay_s,
             max_delay=self.retry_max_delay_s,
             jitter=self.retry_jitter,
         )
-        return ModelRetryStrategy(
+        return ProviderRetryStrategy(
             max_attempts=self.retry_attempts,
             backoff=backoff,
         )

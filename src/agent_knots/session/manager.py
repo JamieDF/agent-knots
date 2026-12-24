@@ -1279,6 +1279,7 @@ class SessionManager:
         session.stop_reason = ""
         session.request_usage = {}
         session._last_invocation_context = invocation_context
+        history_size = len(getattr(agent, "messages", []) or [])
         finished = False
         try:
             session._broadcast(Event(
@@ -1318,6 +1319,17 @@ class SessionManager:
                     for event in (result if isinstance(result, list) else [result]):
                         session._broadcast(event)
 
+            if (
+                prompt
+                and session.stop_reason.startswith("limit_")
+                and len(getattr(agent, "messages", []) or []) == history_size
+                and hasattr(agent, "_append_messages")
+            ):
+                await agent._append_messages(
+                    {"role": "user", "content": [{"text": prompt}]},
+                    invocation_context=session._last_invocation_context,
+                )
+
             if session._cancel_kind is CancelKind.NONE:
                 finished = True
                 # A clean finish clears any prior error — the indicator
@@ -1329,11 +1341,19 @@ class SessionManager:
                 # EventType.ENDED is reserved for stop()/cancellation, so
                 # the frontend's composer only locks into replay mode on
                 # a real end, not after every response.
-                session._broadcast(Event(
-                    type=EventType.STATE_CHANGE,
-                    session_id=session.id,
-                    message="Agent finished.",
-                ))
+                if session.stop_reason.startswith("limit_"):
+                    label = session.stop_reason.removeprefix("limit_").replace("_", " ")
+                    session._broadcast(Event(
+                        type=EventType.MESSAGE,
+                        session_id=session.id,
+                        message=f"Run limit reached: {label}. Send another message to continue.",
+                    ))
+                else:
+                    session._broadcast(Event(
+                        type=EventType.STATE_CHANGE,
+                        session_id=session.id,
+                        message="Agent finished.",
+                    ))
             elif session._cancel_kind is CancelKind.INTERRUPT:
                 session._broadcast(Event(
                     type=EventType.STATE_CHANGE,
@@ -2073,7 +2093,7 @@ class SessionManager:
         from strands.models.model import CacheConfig
         from strands.models.openai import OpenAIModel
 
-        client_args: dict[str, Any] = {}
+        client_args: dict[str, Any] = {"max_retries": 0}
         if provider.api_key:
             client_args["api_key"] = provider.api_key
         if provider.base_url:

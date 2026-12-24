@@ -1,8 +1,10 @@
 """Tests for SessionManager and Session."""
 
 import asyncio
+import json
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -625,6 +627,84 @@ class TestSessionManager:
         assert context.usage["turns_taken"] == 2
         assert child.request_usage["turns"] == 1
         assert child._last_invocation_context is not context
+
+    async def _spent_parent(self, mgr):
+        from strands import Agent
+
+        from agent_knots import runs
+        from tests.test_leaner_runs import ScriptedModel
+
+        runs.save(runs.from_dict({"max_turns": 1}))
+        parent_agent = Agent(
+            model=ScriptedModel(calls=0, context=200_000), callback_handler=None,
+        )
+        parent = Session(_agent=parent_agent, role="lead")
+        mgr._sessions[parent.id] = parent
+        await mgr._run_agent(parent, parent_agent, "start")
+        context = parent._last_invocation_context
+        assert context.usage["turns_taken"] == 1
+        return parent, parent_agent, context
+
+    @pytest.mark.asyncio
+    async def test_worker_result_survives_a_spent_budget_and_reports_the_limit(self, sessions_dir):
+        mgr = SessionManager(sessions_dir, persist=False)
+        parent, parent_agent, context = await self._spent_parent(mgr)
+        child = Session(
+            id="child",
+            parent_id=parent.id,
+            stop_reason="limit_turns",
+            _last_invocation_context=context,
+        )
+        child._history.append(Event(
+            type=EventType.MESSAGE, session_id=child.id, message="worker reply",
+        ))
+        mgr._sessions[child.id] = child
+
+        await mgr._report_to_parent(child)
+        await parent._task
+
+        assert parent.stop_reason == "limit_turns"
+        assert "worker reply" in json.dumps(parent_agent.messages)
+        assert any(
+            event.type == EventType.MESSAGE and "Run limit reached" in event.message
+            for event in parent._history
+        )
+
+        from agent_knots.session.subagents import build_result, child_state, format_result
+
+        assert child_state(child) == "limit"
+        result = build_result(child)
+        assert result["state"] == "limit"
+        assert result["stop_reason"] == "limit_turns"
+        assert "stopped at a run limit" in format_result(result)
+
+        await mgr._run_agent(parent, parent_agent, "next user message")
+        assert "worker reply" in json.dumps(parent_agent.model.seen[-1])
+
+    @pytest.mark.asyncio
+    async def test_message_agent_preserves_the_prompt_when_the_budget_is_spent(self, sessions_dir):
+        mgr = SessionManager(sessions_dir, persist=False)
+        owner = Session(id="owner")
+        mgr._sessions[owner.id] = owner
+        child, child_agent, context = await self._spent_parent(mgr)
+        child.parent_id = owner.id
+        from agent_knots.session.subagents import make_subagent_tools
+
+        tool = next(
+            tool for tool in make_subagent_tools(mgr, owner.id)
+            if tool.tool_name == "message_agent"
+        )
+        result = await asyncio.to_thread(
+            tool._tool_func,
+            child.id,
+            "new instruction",
+            tool_context=SimpleNamespace(invocation_context=context),
+        )
+        await child._task
+
+        assert result == {"status": "sent"}
+        assert child.stop_reason == "limit_turns"
+        assert "new instruction" in json.dumps(child_agent.messages)
 
     @pytest.mark.asyncio
     async def test_a_new_turn_clears_the_previous_cancel_signal(self, sessions_dir):

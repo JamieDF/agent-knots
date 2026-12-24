@@ -81,7 +81,7 @@ subagent is a separate worker session.
 - Runs settings now have turn, total-token, and output-token limits. Zero
   means unlimited. Subagents share the request budget and usage report.
 - Retry attempts, delays, and jitter are configurable. Each session gets its
-  own retry state. The defaults match the SDK behavior.
+  own retry state. The default attempt and delay values match the SDK.
 - Prompt caching is opt-in. It uses a stable session key and optional
   retention. Provider support varies.
 

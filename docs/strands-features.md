@@ -67,8 +67,9 @@ session overrides is one design option under consideration.
   reports the stop reason and request usage, split by model.
 - **Retries:** The Runs settings configure attempts, exponential delays, and
   jitter. Each agent gets a fresh strategy. Defaults are 6 attempts, 4 seconds
-  initially, 240 seconds maximum, and no jitter. Throttling and network errors
-  remain the retryable cases.
+  initially, 240 seconds maximum, and no jitter. Connection failures and HTTP
+  408, 409, 429, and 5xx are retryable. Client-side retries are disabled, so
+  the attempt setting is the total request budget.
 - **Prompt caching:** This is off by default. When enabled, the OpenAI-
   compatible path sends a stable `agent-knots-<session_id>` key. Retention can
   be the provider default, `in_memory`, or `24h`. Provider support varies.

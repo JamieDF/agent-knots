@@ -63,6 +63,8 @@ def child_state(session: Any) -> str:
         return "waiting"
     if session.running:
         return "running"
+    if session.stop_reason.startswith("limit_"):
+        return "limit"
     if session._last_error:
         return "error"
     return "idle"
@@ -77,6 +79,7 @@ def build_result(session: Any) -> dict[str, Any]:
         "task_id": session.task_id,
         "branch": session.branch,
         "tokens": session.tokens_used,
+        "stop_reason": session.stop_reason,
         "final_message": final_text(session),
     }
     if session._last_error:
@@ -127,12 +130,15 @@ _STATE_WORDS = {
     "running": "still running",
     "waiting": "waiting on a question",
     "error": "stopped on an error",
+    "limit": "stopped at a run limit",
 }
 
 
 def format_result(result: dict[str, Any], *, headline: str = "finished its turn") -> str:
     """The message posted into the parent's conversation."""
     title = result.get("title") or "its task"
+    if result.get("state") == "limit" and headline == "finished its turn":
+        headline = "stopped at a run limit"
     lines = [f'[subagent result] {result["name"]} {headline} on "{title}".']
     facts = [f"state: {_STATE_WORDS.get(result['state'], result['state'])}"]
     if "task_status" in result:
@@ -511,7 +517,7 @@ async def _wait_for_turn(child: Any) -> None:
     while child._task is None and time.monotonic() < deadline_start:
         await asyncio.sleep(0.05)
     while True:
-        if child_state(child) in ("idle", "error", "waiting"):
+        if child_state(child) in ("idle", "error", "waiting", "limit"):
             return
         await asyncio.sleep(0.1)
 
