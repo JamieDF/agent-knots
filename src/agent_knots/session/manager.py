@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import threading
 import time
 import uuid
 from collections.abc import Callable
@@ -42,6 +43,8 @@ from agent_knots.gitutil import (
 from agent_knots.vault.store import VaultStore
 
 logger = logging.getLogger(__name__)
+
+CANCEL_GRACE_SECONDS = 1.0
 
 
 class CancelKind(Enum):
@@ -183,6 +186,7 @@ class Session:
     # usable, a follow-up send() can start a new turn) or the session
     # actually ending (ENDED).
     _cancel_kind: CancelKind = field(default=CancelKind.NONE, repr=False)
+    _cancel_signal: threading.Event = field(default_factory=threading.Event, repr=False)
     # PIDs of background=true shell commands (dev servers, watchers) this
     # session's agent has started — these deliberately outlive any single
     # turn/interrupt, but SessionManager.stop() kills them so they don't
@@ -264,13 +268,28 @@ class Session:
         (see CancelKind.INTERRUPT).
         """
         self._cancel_kind = CancelKind.STOP if end_session else CancelKind.INTERRUPT
+        self._cancel_signal.set()
+        pending = self._pending_question
+        if pending is not None:
+            pending["cancelled"] = True
+            event = pending.get("event")
+            if event is not None:
+                event.set()
         if self._agent is not None and hasattr(self._agent, "cancel"):
             try:
-                await self._agent.cancel()
+                self._agent.cancel(cancel_background_tasks=end_session)
             except Exception:
                 pass
         if self._task is not None and not self._task.done():
-            self._task.cancel()
+            try:
+                await asyncio.wait_for(
+                    asyncio.shield(self._task), CANCEL_GRACE_SECONDS,
+                )
+            except TimeoutError:
+                self._task.cancel()
+            except asyncio.CancelledError:
+                self._task.cancel()
+                raise
             try:
                 await self._task
             except asyncio.CancelledError:
@@ -494,9 +513,10 @@ class SessionManager:
         # Custom (shell-command) tools are bound to resolved_working_dir here
         # since, unlike the built-in shell/editor tools below, they have no
         # separate sandboxed-swap step.
+        cancel_signal = threading.Event()
         all_tools = self._build_tools(
             tools, resolved_working_dir, session_id, project_id, is_child=bool(parent_id),
-            role=kb_role,
+            role=kb_role, cancel_signal_provider=lambda: cancel_signal,
         )
         if role == "lead":
             from agent_knots.session.lead import child_worktree, make_lead_tools
@@ -522,6 +542,7 @@ class SessionManager:
                 all_tools.append(make_run_check_tool(
                     wd, session_id,
                     writer_busy=lambda: self._writer_busy(wd, session_id),
+                    cancel_signal_provider=lambda: cancel_signal,
                 ))
         # The model's context size, which late compaction measures against
         # (Settings → Models, else what its server reports, else the
@@ -543,6 +564,7 @@ class SessionManager:
         all_tools = self._swap_sandboxed_tools(
             all_tools, ws_sandbox, session_id, background_pids,
             env_provider=cred_env.get_env if cred_env else None,
+            cancel_signal_provider=lambda: cancel_signal,
         )
         # Only the tools this session may call: a definition it can't use
         # is still sent (and paid for) on every model call.
@@ -600,6 +622,7 @@ class SessionManager:
             started_at=resume_started_at or time.time(),
             opening_prompt=task_description or "",
             _agent=agent,
+            _cancel_signal=cancel_signal,
             _background_pids=background_pids,
             _base_prompt=system_prompt,
             _task_context=task_context,
@@ -944,6 +967,7 @@ class SessionManager:
                 # instructions, AGENTS.md) made since the last turn.
                 self.refresh_prompt(session)
 
+                session._cancel_signal.clear()
                 session._task = asyncio.create_task(
                     self._run_agent(session, session._agent, agent_message)
                 )
@@ -1223,9 +1247,15 @@ class SessionManager:
 
             chunk_state: dict[str, Any] = {}
 
-            async for chunk in agent.stream_async(prompt):
+            async for chunk in agent.stream_async(
+                prompt, cancel_signal=session._cancel_signal,
+            ):
                 if session._cancel_kind is not CancelKind.NONE:
-                    break
+                    # Show nothing more, but let the SDK end the stream
+                    # itself. Leaving it early closes the generator from
+                    # another context, which logs a traceback on each Stop.
+                    # cancel() forces the task if this takes too long.
+                    continue
 
                 result = self._chunk_to_event(session.id, chunk, chunk_state)
                 if result is not None:
@@ -1247,6 +1277,18 @@ class SessionManager:
                     type=EventType.STATE_CHANGE,
                     session_id=session.id,
                     message="Agent finished.",
+                ))
+            elif session._cancel_kind is CancelKind.INTERRUPT:
+                session._broadcast(Event(
+                    type=EventType.STATE_CHANGE,
+                    session_id=session.id,
+                    message="Cancelled — send another message to continue.",
+                ))
+            else:
+                session._broadcast(Event(
+                    type=EventType.ENDED,
+                    session_id=session.id,
+                    message="Agent cancelled.",
                 ))
 
         except asyncio.CancelledError:
@@ -1911,6 +1953,7 @@ class SessionManager:
     def _build_tools(
         self, tools: list[Any] | None, resolved_working_dir: str | None, session_id: str,
         project_id: str | None = None, *, is_child: bool = False, role: str = "",
+        cancel_signal_provider: Any = None,
     ) -> list[Any]:
         """Default tools + enabled custom tools from the registry, plus
         the subagent tools (spawn_agent and friends) for top-level
@@ -1922,7 +1965,9 @@ class SessionManager:
 
         auto_approve_tools()
         registry = ToolRegistry()
-        all_tools = list(tools or []) + registry.list_enabled(cwd=resolved_working_dir)
+        all_tools = list(tools or []) + registry.list_enabled(
+            cwd=resolved_working_dir, cancel_signal_provider=cancel_signal_provider,
+        )
 
         # create_task/read_task/list_tasks/update_task_status/log_progress,
         # if enabled, get swapped for session-aware versions — same
@@ -2005,7 +2050,7 @@ class SessionManager:
     @staticmethod
     def _swap_sandboxed_tools(
         all_tools: list[Any], ws_sandbox: Any, session_id: str, background_pids: list[int],
-        env_provider: Any = None,
+        env_provider: Any = None, cancel_signal_provider: Any = None,
     ) -> list[Any]:
         """Swap in sandboxed shell/editor tools if we have a workspace."""
         if not (ws_sandbox and ws_sandbox.exists):
@@ -2016,7 +2061,7 @@ class SessionManager:
         sb_shell = make_sandboxed_shell(
             ws, max_output=ws_sandbox.max_output,
             session_id=session_id, background_pids=background_pids,
-            env_provider=env_provider,
+            env_provider=env_provider, cancel_signal_provider=cancel_signal_provider,
         )
         sb_editor = make_sandboxed_editor(ws, max_file_size=ws_sandbox.max_file_size)
         return [

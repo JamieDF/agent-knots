@@ -5,18 +5,13 @@ review.
 
 ## Recommended order
 
-1. **Helper model cleanup and cancellation.** Rename **Summary written by** to
-   **Helper model**, preserve the stored `compaction_provider` setting, cover
-   lead and subagent sessions, and improve Stop, disconnect, shell, and
-   background-task cleanup. Evaluate Nano for compaction, memory curation,
-   task summaries, and knowledge summaries.
-2. **Context offloading and archiving.** Spike these alongside
+1. **Context offloading and archiving.** Spike these alongside
    `LateCompaction`. Preserve transcripts, task context, and lead dormancy
    before replacing current behavior.
-3. **Local model failover, run limits, retries, and caching.** Evaluate
+2. **Local model failover, run limits, retries, and caching.** Evaluate
    `ModelRouter`, request-wide limits and usage, backoff with jitter, and
    prompt caching where providers support them.
-4. **Chat first, attach later, and roadmap features.** Keep scratch
+3. **Chat first, attach later, and roadmap features.** Keep scratch
    conversations lightweight and allow metadata attachment later. Use a new
    workspace session when repo work is needed because working directories and
    worktrees are bound at session start. Scheduler routines and container
@@ -28,8 +23,8 @@ details, and security constraints.
 ## Mistral Nano
 
 [Mistral 5 Nano](https://docs.mistral.ai/models/mistral-5-nano) completed the
-real-provider workflow with `mistral-5-0-nano`. It remains a candidate for the
-Helper model evaluation in step 1. It is in Public Preview and supports
+real-provider workflow with `mistral-5-0-nano`. It remains a candidate for
+wider Helper model evaluation. It is in Public Preview and supports
 function calling, structured outputs, and a 1M-token context window. Its API
 model IDs are `mistral-5-nano` and `mistral-5-0-nano`. Use `mistral-5-0-nano`
 to pin the major and minor version.
@@ -50,10 +45,10 @@ can change silently.
 
 ## Terminology
 
-**Helper model** is the agreed term for an optional model that handles
-support work such as compaction. The current UI still says **Summary written
-by** until the follow-up implementation lands. A helper model supports a
-session. A subagent is a separate worker session.
+**Helper model** is the term for an optional model that handles support work
+such as compaction. The Runs settings use this name now. Memory and knowledge
+summaries still have separate selectors. A helper model supports a session. A
+subagent is a separate worker session.
 
 ## Completed in the docs and install pass
 
@@ -65,6 +60,17 @@ session. A subagent is a separate worker session.
   [package-audit.md](package-audit.md).
 - The Strands API review and proposed adoption order are recorded in
   [strands-features.md](strands-features.md).
+
+## Completed in the Helper model and cancellation pass
+
+- The Runs settings now use **Helper model**. Existing `compaction_provider`
+  settings still work.
+- Stop cancels the current turn and leaves the session usable. Foreground
+  commands and pending questions are cancelled too.
+- Full session stop also cleans up SDK background tasks and tracked shell
+  processes.
+- Closing an event stream removes only that subscriber. It does not stop the
+  session.
 
 ## Current verification notes
 

@@ -34,6 +34,18 @@ def test_question_blocks_the_task_and_answer_unblocks_it(task):
     assert back.progress[-1].resolution == "A"
 
 
+def test_cancellation_unblocks_the_task_without_an_answer(task):
+    mark_waiting_on_user(_session(task.id), "Continue?", None)
+
+    clear_waiting_on_user(_session(task.id), "", cancelled=True)
+
+    back = task_store().get(task.id)
+    assert back.status == TaskStatus.IN_PROGRESS
+    assert back.progress[-1].entry == "Cancelled; back in progress."
+    assert back.progress[-1].resolution == ""
+    assert back.progress[-1].caller == "agent-knots"
+
+
 def test_advisory_agent_does_not_block_the_task(task):
     assert not mark_waiting_on_user(_session(task.id, advisory=True), "Looks fine?", None)
     assert task_store().get(task.id).status == TaskStatus.IN_PROGRESS

@@ -98,6 +98,41 @@ class TestWhoRunsWhat:
         assert SessionManager._resolve_provider_for_session("", "ws1")[0] == "s/model"
 
 
+class TestHelperModel:
+    @pytest.mark.asyncio
+    async def test_lead_and_subagent_use_the_configured_helper(self, home, sessions_dir):
+        from agent_knots import runs
+
+        _two_profiles(default_provider="primary")
+        runs.save(runs.from_dict({"compaction_provider": "secondary"}))
+        mgr = SessionManager(sessions_dir)
+        lead = await mgr.start(role="lead", runtime_override="inprocess")
+        child = await mgr.start(parent_id=lead.id, runtime_override="inprocess")
+
+        try:
+            for session in (lead, child):
+                manager = session._agent.conversation_manager
+                assert manager._summary_model is not None
+                assert manager._summary_model.config["model_id"] == "s/model"
+        finally:
+            await mgr.stop(child.id)
+            await mgr.stop(lead.id)
+
+    @pytest.mark.asyncio
+    async def test_empty_helper_selection_keeps_the_main_model_fallback(self, home, sessions_dir):
+        from agent_knots import runs
+
+        _two_profiles(default_provider="primary")
+        runs.save(runs.from_dict({"compaction_provider": ""}))
+        mgr = SessionManager(sessions_dir)
+        session = await mgr.start(runtime_override="inprocess")
+
+        try:
+            assert session._agent.conversation_manager._summary_model is None
+        finally:
+            await mgr.stop(session.id)
+
+
 class TestOfflinePolicy:
     def _health(self, monkeypatch, states):
         from agent_knots.cockpit.web.routes import models

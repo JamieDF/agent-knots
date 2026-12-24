@@ -86,17 +86,26 @@ If a conversation overflows and there is nothing old enough to summarise,
 the longest messages are cut down to their start and end so the model can
 still answer. The chat shows a notice when this happens.
 
-**Summary written by** selects an optional provider for that summary. Leave
-it on **The session's own model** to use the main model. The setting applies
-when each lead or subagent session is built. A smaller local model can write
-summaries if its context holds the input and it follows the summary
-instructions reliably.
+**Helper model** selects an optional provider for that summary. Leave it on
+**The session's own model** to use the main model. The setting applies when
+each lead or subagent session is built. Existing `compaction_provider`
+settings are unchanged. A smaller local model can write summaries if its
+context holds the input and it follows the summary instructions reliably.
 
 Memory curation and knowledge document summaries have separate provider
-selectors in Settings → Memory and Settings → Knowledge. **Helper model** is
-the proposed term for this kind of support model. The current selectors
+selectors in Settings → Memory and Settings → Knowledge. Those selectors
 remain separate. See [architecture.md](architecture.md#models-and-context)
 for the current model roles.
+
+## Stopping and disconnecting
+
+Stop cancels the current turn and leaves the session usable. Foreground
+commands and pending questions are cancelled too. SDK background tasks and
+tracked background shell processes survive Stop. Delete ends the session and
+cleans those up.
+
+Closing an event stream only removes that subscriber. It does not stop the
+session or other subscribers.
 
 ## Initialize the vault
 

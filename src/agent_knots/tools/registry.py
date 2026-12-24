@@ -6,7 +6,9 @@ They get wrapped as Strands tools at session creation time.
 
 from __future__ import annotations
 
+import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -50,13 +52,18 @@ class CustomTool:
     enabled: bool = True
     created_at: float = field(default_factory=time.time)
 
-    def to_strands_tool(self, cwd: str | None = None):
+    def to_strands_tool(
+        self, cwd: str | None = None,
+        cancel_signal_provider: Callable[[], threading.Event] | None = None,
+    ):
         """Convert to a Strands DecoratedFunctionTool.
 
         Args:
             cwd: Workspace directory to run the command in. Without this,
                 the command runs in the server process's own working
                 directory, which ignores any session workspace entirely.
+            cancel_signal_provider: Returns the current turn's cancellation
+                event, if the caller is a session.
         """
         from strands.tools import tool as _tool_dec
 
@@ -75,7 +82,8 @@ class CustomTool:
                 val = kwargs.get(key, "")
                 resolved = resolved.replace("{" + key + "}", str(val))
 
-            return run_confined(resolved, cwd=cwd)
+            cancel_signal = cancel_signal_provider() if cancel_signal_provider else None
+            return run_confined(resolved, cwd=cwd, cancel_signal=cancel_signal)
 
         _custom_tool.__name__ = self.name
         _custom_tool.__doc__ = desc
@@ -134,7 +142,10 @@ class ToolRegistry:
             builtins[name] = ct.to_info()
         return sorted(builtins.values(), key=lambda t: (not t.builtin, t.name))
 
-    def list_enabled(self, cwd: str | None = None) -> list[Any]:
+    def list_enabled(
+        self, cwd: str | None = None,
+        cancel_signal_provider: Callable[[], threading.Event] | None = None,
+    ) -> list[Any]:
         """Return the actual tool objects for all enabled tools.
 
         Args:
@@ -143,6 +154,8 @@ class ToolRegistry:
                 versions separately by the session manager once a
                 workspace is resolved; custom tools have no such swap
                 step, so their workspace binding happens here instead.
+            cancel_signal_provider: Returns the current turn's cancellation
+                event for custom commands, if the caller is a session.
         """
         auto_approve_tools()
         tools = []
@@ -156,7 +169,9 @@ class ToolRegistry:
         # Custom tools.
         for ct in self._custom.values():
             if ct.enabled:
-                tools.append(ct.to_strands_tool(cwd=cwd))
+                tools.append(ct.to_strands_tool(
+                    cwd=cwd, cancel_signal_provider=cancel_signal_provider,
+                ))
 
         return tools
 

@@ -770,6 +770,41 @@ class TestAgentDetailAPI:
         assert "idle" in session_manager._sessions
 
     @pytest.mark.asyncio
+    async def test_event_disconnect_only_removes_that_subscriber(self, session_manager):
+        from agent_knots.session.manager import CancelKind, Session
+
+        session = Session(id="events")
+        session_manager._sessions[session.id] = session
+        app = create_app(session_manager)
+
+        def flatten(routes):
+            for route in routes:
+                original = getattr(route, "original_router", None)
+                if original is not None:
+                    yield from flatten(original.routes)
+                else:
+                    yield route
+
+        route = next(
+            route for route in flatten(app.routes)
+            if getattr(route, "path", "") == "/api/agent/{agent_id}/events"
+        )
+
+        class DisconnectedRequest:
+            async def is_disconnected(self):
+                return True
+
+        response = await route.endpoint(session.id, DisconnectedRequest())
+        assert len(session._subscribers) == 1
+
+        async for _ in response.body_iterator:
+            pass
+
+        assert session._subscribers == []
+        assert session._cancel_kind is CancelKind.NONE
+        assert not session._cancel_signal.is_set()
+
+    @pytest.mark.asyncio
     async def test_autonomous_unknown_agent_404s(self, authed_client):
         resp = await authed_client.post("/api/agent/nonexistent/autonomous", json={"on": False})
         assert resp.status_code == 404
@@ -916,6 +951,59 @@ class TestTerminalWebSocket:
                     break
             assert "hello_from_pty" in output
             assert str(tmp_path) in output
+
+    @pytest.mark.asyncio
+    async def test_shell_stops_when_sending_to_the_client_failed(
+        self, session_manager, agent_knots_home, tmp_path, monkeypatch,
+    ):
+        import os
+        import pty
+
+        from fastapi import WebSocketDisconnect
+
+        from agent_knots.cockpit.web.routes import agents
+        from agent_knots.session.manager import Session
+
+        session_manager._sessions["term-gone"] = Session(id="term-gone", working_dir=str(tmp_path))
+        monkeypatch.setattr(agents, "verify_token", lambda *_: True)
+        router = agents.create_router(session_manager, SimpleNamespace(token="t"))
+        terminal = next(r.endpoint for r in router.routes if r.path.endswith("/terminal"))
+        pids = []
+        real_fork = pty.fork
+
+        def fork():
+            pid, fd = real_fork()
+            pids.append(pid)
+            return pid, fd
+
+        monkeypatch.setattr(agents.pty, "fork", fork)
+        send_failed = asyncio.Event()
+
+        class GoneClient:
+            cookies: dict = {}
+            query_params: dict = {}
+
+            async def accept(self):
+                pass
+
+            async def send_json(self, _):
+                send_failed.set()
+                raise WebSocketDisconnect(1006)
+
+            async def receive_json(self):
+                await asyncio.wait_for(send_failed.wait(), 10)
+                raise WebSocketDisconnect(1006)
+
+        await terminal(GoneClient(), "term-gone")
+
+        for _ in range(100):
+            if os.waitpid(pids[0], os.WNOHANG)[0]:
+                break
+            await asyncio.sleep(0.05)
+        else:
+            os.kill(pids[0], 9)
+            os.waitpid(pids[0], 0)
+            pytest.fail("the shell was left running")
 
 
 class TestDraftTaskAPI:

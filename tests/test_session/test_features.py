@@ -329,6 +329,57 @@ class TestReportingBack:
         assert (await asyncio.wait_for(asking, 2))["answer"] == "A"
         await _stop_all(mgr)
 
+    @pytest.mark.asyncio
+    async def test_cancellation_releases_a_pending_question(self, sessions_dir):
+        from agent_knots.session.features import make_ask_user_tool
+
+        mgr = SessionManager(sessions_dir)
+        session = Session()
+        mgr._sessions[session.id] = session
+        ask = make_ask_user_tool(mgr, session.id)
+        ask_fn = getattr(ask, "_tool_func", ask)
+        asking = asyncio.ensure_future(asyncio.to_thread(ask_fn, question="Continue?"))
+
+        for _ in range(100):
+            if session._pending_question:
+                break
+            await asyncio.sleep(0.02)
+        assert session._pending_question is not None
+
+        try:
+            await session.cancel(end_session=False)
+            result = await asyncio.wait_for(asking, 2)
+        finally:
+            pending = session._pending_question
+            if pending is not None:
+                pending["event"].set()
+
+        assert "cancelled" in result["error"].lower()
+        assert session._pending_question is None
+
+    @pytest.mark.asyncio
+    async def test_cancelling_a_plan_is_not_a_request_for_changes(self, sessions_dir):
+        from agent_knots.session.features import make_propose_plan_tool
+
+        mgr = SessionManager(sessions_dir)
+        session = Session()
+        mgr._sessions[session.id] = session
+        propose = make_propose_plan_tool(mgr, session.id)
+        propose_fn = getattr(propose, "_tool_func", propose)
+        proposing = asyncio.ensure_future(
+            asyncio.to_thread(propose_fn, summary="Plan", tasks=[{"title": "A"}]),
+        )
+        for _ in range(100):
+            if session._pending_question:
+                break
+            await asyncio.sleep(0.02)
+        assert session._pending_question is not None
+
+        await session.cancel(end_session=False)
+
+        assert await asyncio.wait_for(proposing, 2) == {"error": "Cancelled"}
+        assert session._pending_question is None
+
 
 class TestResultHelpers:
     def test_final_text_is_the_latest_turn_only(self):

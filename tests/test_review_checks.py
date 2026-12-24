@@ -4,6 +4,7 @@ changes there (outside ignored files) survives the call."""
 import asyncio
 import json
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -80,6 +81,19 @@ def test_leaves_ignored_files(repo):
 def test_refuses_outside_git(tmp_path):
     r = run_guarded("echo hi", str(tmp_path), timeout=5)
     assert "git working tree" in r["error"]
+
+
+def test_pre_cancelled_check_does_not_start(tmp_path):
+    marker = tmp_path / "started"
+    cancel_signal = threading.Event()
+    cancel_signal.set()
+
+    result = run_guarded(
+        f"touch {marker}", str(tmp_path), timeout=5, cancel_signal=cancel_signal,
+    )
+
+    assert result["error"] == "Command cancelled"
+    assert not marker.exists()
 
 
 def test_tool_refuses_while_writer_busy(repo):

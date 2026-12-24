@@ -29,6 +29,10 @@
   near the context limit or after an overflow, preserves the first and
   recent messages, and supports a separate provider in Settings → Runs for
   lead and subagent sessions
+- [x] Helper model and cancellation: the Runs settings use **Helper model**
+  without changing stored settings. Stop cancels the current turn and
+  foreground work. Full session stop also cleans up background tasks and
+  tracked shell processes. Event-stream disconnects only unsubscribe
 - [x] No sudo policy enforced; policies, cost display, spend cap,
   checkpoint/revert, phone push and the MCP section that didn't actually
   do anything were removed or hidden
@@ -190,10 +194,9 @@
   requests and CLI task commands omit the field. Workspace and playground
   manifest imports can populate it, and sessions apply env-mode templates for
   imported credentials
-- [ ] Strands follow-ups: Helper model cleanup, cancellation, context
-  offloading and archiving, local model failover, run limits, retries, and
-  caching. See `docs/strands-features.md` for the proposed order and
-  compatibility constraints
+- [ ] Strands follow-ups: context offloading and archiving, local model
+  failover, run limits, retries, and caching. See `docs/strands-features.md`
+  for the proposed order and compatibility constraints
 - [ ] Scheduler + routines — user-configurable routines (a news digest, a
   repo check) on cron, one-shot or git-poll triggers, with an optional
   agent step and results sent to a lead or to memory

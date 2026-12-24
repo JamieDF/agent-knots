@@ -168,10 +168,13 @@ def mark_waiting_on_user(session: Any, question: str, options: list[str] | None)
         return False
 
 
-def clear_waiting_on_user(session: Any, answer: str, question: str = "") -> None:
-    """The user answered: put the task back to in progress, but only if
-    it is still Blocked on this question. Someone may have moved it on
-    meanwhile, or logged a different blocker since; either stands. With
+def clear_waiting_on_user(
+    session: Any, answer: str, question: str = "", *, cancelled: bool = False,
+) -> None:
+    """The user answered or the wait was cancelled: put the task back to
+    in progress, but only if it is still Blocked on this question. Someone may
+    have moved it on meanwhile, or logged a different blocker since; either
+    stands. With
     no question given, any trailing blocker counts. Never raises."""
     from agent_knots.storage import task_store
     from agent_knots.task.models import ProgressEntry, TaskStatus
@@ -189,9 +192,12 @@ def clear_waiting_on_user(session: Any, answer: str, question: str = "") -> None
             return
         store.log_progress(task_id, ProgressEntry(
             status=TaskStatus.IN_PROGRESS,
-            entry="You answered; back in progress.",
-            resolution=answer,
-            caller="human",
+            entry=(
+                "Cancelled; back in progress." if cancelled
+                else "You answered; back in progress."
+            ),
+            resolution="" if cancelled else answer,
+            caller="agent-knots" if cancelled else "human",
         ))
     except Exception:
         return

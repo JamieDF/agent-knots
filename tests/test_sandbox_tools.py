@@ -7,6 +7,7 @@ sandboxed editor's path confinement and max_file_size enforcement.
 
 import os
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -49,6 +50,44 @@ class TestRunConfined:
         elapsed = time.time() - start
         assert "timed out" in result["error"]
         assert elapsed < 10  # didn't wait out the full sleep
+
+    def test_cancel_signal_kills_the_process_group(self, tmp_path):
+        pid_file = tmp_path / "shell.pid"
+        cancel_signal = threading.Event()
+        result = {}
+
+        def run():
+            result.update(run_confined(
+                f"echo $$ > {pid_file}; exec sleep 30", cwd=None, timeout=30,
+                cancel_signal=cancel_signal,
+            ))
+
+        thread = threading.Thread(target=run)
+        thread.start()
+        deadline = time.time() + 5
+        while not pid_file.exists() and time.time() < deadline:
+            time.sleep(0.02)
+        assert pid_file.exists()
+        pid = int(pid_file.read_text())
+
+        cancel_signal.set()
+        thread.join(5)
+
+        assert not thread.is_alive()
+        assert result["error"] == "Command cancelled"
+        assert not _is_alive(pid)
+
+    def test_pre_cancelled_signal_prevents_the_command_starting(self, tmp_path):
+        marker = tmp_path / "started"
+        cancel_signal = threading.Event()
+        cancel_signal.set()
+
+        result = run_confined(
+            f"touch {marker}", cwd=None, cancel_signal=cancel_signal,
+        )
+
+        assert result["error"] == "Command cancelled"
+        assert not marker.exists()
 
     def test_output_truncated_when_over_limit(self):
         cmd = "python3 -c \"print('x' * 200, end='')\""
@@ -150,6 +189,21 @@ class TestSandboxedShell:
         result = shell("sleep 5", background=True)
         assert pids == [result["pid"]]
         kill_background_process(result["pid"])
+
+    def test_cancelled_signal_prevents_a_background_start(self, workspace):
+        cancel_signal = threading.Event()
+        cancel_signal.set()
+        pids: list[int] = []
+        shell = make_sandboxed_shell(
+            workspace, background_pids=pids,
+            cancel_signal_provider=lambda: cancel_signal,
+        )
+
+        result = shell("sleep 30", background=True)
+
+        assert result["error"] == "Command cancelled"
+        assert "pid" not in result
+        assert pids == []
 
     def test_background_false_is_unaffected(self, workspace):
         pids: list[int] = []
