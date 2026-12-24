@@ -19,6 +19,8 @@ import re
 import signal
 import subprocess
 import tempfile
+import threading
+import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -74,11 +76,11 @@ def _resource_preexec(timeout: int):
 def run_confined(
     command: str, cwd: str | None, timeout: int = 60,
     max_output: int | None = None, env: dict[str, str] | None = None,
-    kill_leftovers: bool = False,
+    kill_leftovers: bool = False, cancel_signal: threading.Event | None = None,
 ) -> dict:
     """Run a shell command with basic resource limits and full process-tree
-    cleanup on timeout. See module docstring — this bounds resource usage
-    and guarantees no orphaned children, but does not confine what paths
+    cleanup on timeout or cancellation. See module docstring — this bounds
+    resource usage and guarantees no orphaned children, but does not confine what paths
     the command can touch.
 
     Args:
@@ -96,7 +98,11 @@ def run_confined(
         kill_leftovers: Also stop anything the command left running in its
             process group once it exits (run_check, which must know nothing
             is still writing when it checks the tree).
+        cancel_signal: Stop before starting or during execution when this
+            event is set, killing the whole process group.
     """
+    if cancel_signal is not None and cancel_signal.is_set():
+        return {"error": "Command cancelled", "stdout": "", "stderr": ""}
     try:
         proc = subprocess.Popen(
             command, shell=True, cwd=cwd or None, text=True,
@@ -108,21 +114,36 @@ def run_confined(
         return {"error": scrub_secrets(str(e), env)}
 
     try:
-        stdout, stderr = proc.communicate(timeout=timeout)
+        deadline = time.monotonic() + timeout
+        while True:
+            if cancel_signal is not None and cancel_signal.is_set():
+                _kill_process_tree(proc)
+                stdout, stderr = proc.communicate()
+                return {
+                    "error": "Command cancelled",
+                    "stdout": _truncate(scrub_secrets(stdout, env), max_output),
+                    "stderr": _truncate(scrub_secrets(stderr, env), max_output),
+                }
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                _kill_process_tree(proc)
+                stdout, stderr = proc.communicate()
+                return {
+                    "error": f"Command timed out ({timeout}s)",
+                    "stdout": _truncate(scrub_secrets(stdout, env), max_output),
+                    "stderr": _truncate(scrub_secrets(stderr, env), max_output),
+                }
+            try:
+                stdout, stderr = proc.communicate(timeout=min(0.1, remaining))
+                break
+            except subprocess.TimeoutExpired:
+                continue
         if kill_leftovers:
             _kill_process_tree(proc)
         return {
             "stdout": _truncate(scrub_secrets(stdout, env), max_output),
             "stderr": _truncate(scrub_secrets(stderr, env), max_output),
             "exit_code": proc.returncode,
-        }
-    except subprocess.TimeoutExpired:
-        _kill_process_tree(proc)
-        stdout, stderr = proc.communicate()
-        return {
-            "error": f"Command timed out ({timeout}s)",
-            "stdout": _truncate(scrub_secrets(stdout, env), max_output),
-            "stderr": _truncate(scrub_secrets(stderr, env), max_output),
         }
     except Exception as e:
         _kill_process_tree(proc)
@@ -259,6 +280,7 @@ def make_sandboxed_shell(
     workspace: str, max_output: int = 1 << 20,
     session_id: str = "", background_pids: list[int] | None = None,
     env_provider: Callable[[], dict[str, str]] | None = None,
+    cancel_signal_provider: Callable[[], threading.Event] | None = None,
 ):
     """Create a shell tool that defaults cwd to the workspace directory.
 
@@ -272,6 +294,10 @@ def make_sandboxed_shell(
     session started still takes effect on the next command, and no
     credential plaintext sits captured in this closure for the whole
     session's lifetime.
+
+    cancel_signal_provider, if given, returns the current turn's cancellation
+    event. Foreground commands observe it, and a set event prevents new
+    background commands from starting.
     """
 
     @_tool_dec(description=(
@@ -296,6 +322,12 @@ def make_sandboxed_shell(
         refusal = _policy_refusal(command)
         if refusal:
             return {"stdout": "", "stderr": refusal, "exit_code": 1, "error": refusal}
+        cancel_signal = cancel_signal_provider() if cancel_signal_provider else None
+        if cancel_signal is not None and cancel_signal.is_set():
+            return {
+                "stdout": "", "stderr": "Command cancelled",
+                "exit_code": 1, "error": "Command cancelled",
+            }
         env = env_provider() if env_provider else None
         if background:
             result = run_background(command, cwd=workspace, session_id=session_id, env=env)
@@ -306,7 +338,10 @@ def make_sandboxed_shell(
 
         rs = runs.load()
         timeout, note = resolve_timeout(timeout_seconds, rs)
-        result = run_confined(command, cwd=workspace, timeout=timeout, max_output=max_output, env=env)
+        result = run_confined(
+            command, cwd=workspace, timeout=timeout, max_output=max_output, env=env,
+            cancel_signal=cancel_signal,
+        )
         if note:
             result["note"] = note
         if "error" in result and "timed out" in str(result["error"]):

@@ -56,10 +56,10 @@ def make_ask_user_tool(session_manager: Any, session_id: str) -> Any:
     """Create a tool that lets the agent ask the user a question mid-task.
 
     The tool blocks until the user answers via the web UI (the blocker
-    event's answer bar) or API. While blocked, the agent's turn is paused
-    — the event loop remains free to handle the answer endpoint. When the
-    user answers, the tool returns the answer and the agent resumes in the
-    same turn.
+    event's answer bar) or API, or until cancellation releases it. While
+    blocked, the agent's turn is paused — the event loop remains free to
+    handle the answer endpoint. When the user answers, the tool returns the
+    answer and the agent resumes in the same turn.
 
     Uses threading.Event (not asyncio.Event) because the @tool decorator
     runs synchronous tool functions in asyncio.to_thread — the tool thread
@@ -132,9 +132,12 @@ def make_ask_user_tool(session_manager: Any, session_id: str) -> Any:
         # Retrieve and clear the answer.
         pending = parent._pending_question
         answer = (pending or {}).get("answer", "") if pending else ""
+        cancelled = bool((pending or {}).get("cancelled"))
         parent._pending_question = None
         if blocked:
-            clear_waiting_on_user(parent, str(answer or ""), question)
+            clear_waiting_on_user(parent, str(answer or ""), question, cancelled=cancelled)
+        if cancelled:
+            return {"error": "Cancelled"}
 
         return {
             "question": question,

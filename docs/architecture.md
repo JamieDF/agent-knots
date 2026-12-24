@@ -168,11 +168,10 @@ worktree.
 `LateCompaction` (`session/context.py`) summarises older messages when a
 conversation approaches the configured context threshold or the provider
 reports an overflow. It preserves the first message and the configured
-number of recent messages. Settings → Runs currently calls the optional
-separate provider **Summary written by**. The stored `compaction_provider`
-setting selects that provider, and an empty selection uses the session's main
-model. The manager is built for every session, including leads and
-subagents.
+number of recent messages. Settings → Runs calls the optional separate
+provider **Helper model**. The stored `compaction_provider` setting selects
+that provider, and an empty selection uses the session's main model. The
+manager is built for every session, including leads and subagents.
 
 Memory curation and task summaries use the Settings → Memory curator provider
 through direct HTTP calls. Knowledge document summaries use Settings →
@@ -180,10 +179,10 @@ Knowledge and fall back to the curator provider. These custom calls do not
 use Strands `aux_model`, and `SessionManager.start()` does not currently pass
 `aux_model` to `Agent`.
 
-**Helper model** is the agreed term for this kind of support model. Using
-that name across compaction, memory, and knowledge is proposed follow-up.
-The current selectors remain separate. See
-[strands-features.md](strands-features.md) for the API limits and proposed
+**Helper model** is the current term for this kind of support model.
+Compaction uses that name now. Using one selection across compaction, memory,
+and knowledge is proposed follow-up. The current selectors remain separate.
+See [strands-features.md](strands-features.md) for the API limits and proposed
 adoption order.
 
 ### Persistence and restart recovery
@@ -666,17 +665,22 @@ tried to gate.
 Two different ways to end an agent's current activity, easy to conflate:
 
 - **`SessionManager.interrupt()`** (`POST /api/agent/{id}/interrupt`)
-  cancels only the currently-running turn — `Session.cancel(end_session=
-  False)` sets `_interrupt_only`, so `_run_agent`'s cancellation handler
-  broadcasts `STATE_CHANGE` instead of `ENDED`. The session stays in
-  `SessionManager._sessions`; a follow-up `send()` starts a new turn on
-  the same conversation. This is what the Agent Thread composer's "■
-  Stop" button calls, and it only appears while the agent is actually
-  running.
+  cancels only the currently-running turn. `Session.cancel(end_session=False)`
+  signals the SDK stream and foreground built-in, custom, and review commands.
+  It also releases pending questions as cancelled. Cooperative cleanup gets
+  one second before the asyncio task is forced to stop. The cancellation
+  handler broadcasts `STATE_CHANGE` instead of `ENDED`. The session stays in
+  `SessionManager._sessions`; a follow-up `send()` starts a new turn on the
+  same conversation. This is what the Agent Thread composer's "■ Stop"
+  button calls, and it only appears while the agent is actually running.
 - **`SessionManager.stop()`** (`DELETE /api/agent/{id}`) ends the session
   for good — pops it out of `_sessions`, cancels with `end_session=True`
-  (broadcasts `ENDED`), and kills any background processes the session
-  tracked (see below). This is the header "✕ Delete" button.
+  (broadcasts `ENDED`), cancels SDK background tasks, and kills tracked
+  background shell processes (see below). This is the header "✕ Delete"
+  button.
+
+Closing an event stream only removes that subscriber. It does not cancel the
+session or other subscribers, so other tabs and later reconnects keep working.
 
 ### Background processes
 

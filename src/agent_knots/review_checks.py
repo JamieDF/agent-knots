@@ -586,9 +586,12 @@ def _prune_empty(directory: Path, root: Path) -> None:
 def run_guarded(
     command: str, working_dir: str, *, timeout: int, max_output: int | None = None,
     env: dict[str, str] | None = None, writer_busy: Callable[[], bool] = lambda: False,
+    cancel_signal: threading.Event | None = None,
 ) -> dict[str, Any]:
     """Run command in working_dir and put back any change it makes to work
     git doesn't ignore. See the module docstring."""
+    if cancel_signal is not None and cancel_signal.is_set():
+        return {"error": "Command cancelled"}
     repo_lock = _repo_lock(working_dir)
     tree_lock = _tree_lock(working_dir)
     repo_lock.acquire_write()
@@ -599,7 +602,7 @@ def run_guarded(
         raise
     try:
         return _run_guarded(command, working_dir, timeout=timeout, max_output=max_output,
-                            env=env, writer_busy=writer_busy)
+                            env=env, writer_busy=writer_busy, cancel_signal=cancel_signal)
     finally:
         tree_lock.release()
         repo_lock.release_write()
@@ -608,6 +611,7 @@ def run_guarded(
 def _run_guarded(
     command: str, working_dir: str, *, timeout: int, max_output: int | None,
     env: dict[str, str] | None, writer_busy: Callable[[], bool],
+    cancel_signal: threading.Event | None,
 ) -> dict[str, Any]:
     from agent_knots.sandbox_tools import run_confined
 
@@ -619,7 +623,8 @@ def _run_guarded(
         return {"error": f"couldn't prepare the check: {exc}"}
     try:
         result = run_confined(command, cwd=working_dir, timeout=timeout,
-                              max_output=max_output, env=env, kill_leftovers=True)
+                              max_output=max_output, env=env, kill_leftovers=True,
+                              cancel_signal=cancel_signal)
         put_back: list[str] = []
         try:
             if writer_busy():
@@ -656,6 +661,7 @@ def _run_guarded(
 def make_run_check_tool(
     working_dir: str, session_id: str = "",
     writer_busy: Callable[[], bool] = lambda: False,
+    cancel_signal_provider: Callable[[], threading.Event] | None = None,
 ) -> Any:
     """The run_check tool for an advisory session sharing working_dir."""
 
@@ -689,8 +695,9 @@ def make_run_check_tool(
                              "idle and try again, or review from its last run."}
         rs = runs.load()
         timeout, note = resolve_timeout(timeout_seconds, rs)
+        cancel_signal = cancel_signal_provider() if cancel_signal_provider else None
         result = run_guarded(command, working_dir, timeout=timeout,
-                             writer_busy=writer_busy)
+                             writer_busy=writer_busy, cancel_signal=cancel_signal)
         if note:
             result["note"] = note
         return cap_streams(result, rs.tool_output_chars, session_id)

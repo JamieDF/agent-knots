@@ -770,6 +770,41 @@ class TestAgentDetailAPI:
         assert "idle" in session_manager._sessions
 
     @pytest.mark.asyncio
+    async def test_event_disconnect_only_removes_that_subscriber(self, session_manager):
+        from agent_knots.session.manager import CancelKind, Session
+
+        session = Session(id="events")
+        session_manager._sessions[session.id] = session
+        app = create_app(session_manager)
+
+        def flatten(routes):
+            for route in routes:
+                original = getattr(route, "original_router", None)
+                if original is not None:
+                    yield from flatten(original.routes)
+                else:
+                    yield route
+
+        route = next(
+            route for route in flatten(app.routes)
+            if getattr(route, "path", "") == "/api/agent/{agent_id}/events"
+        )
+
+        class DisconnectedRequest:
+            async def is_disconnected(self):
+                return True
+
+        response = await route.endpoint(session.id, DisconnectedRequest())
+        assert len(session._subscribers) == 1
+
+        async for _ in response.body_iterator:
+            pass
+
+        assert session._subscribers == []
+        assert session._cancel_kind is CancelKind.NONE
+        assert not session._cancel_signal.is_set()
+
+    @pytest.mark.asyncio
     async def test_autonomous_unknown_agent_404s(self, authed_client):
         resp = await authed_client.post("/api/agent/nonexistent/autonomous", json={"on": False})
         assert resp.status_code == 404

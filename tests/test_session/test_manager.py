@@ -57,6 +57,57 @@ class TestSession:
         await s.cancel()  # should not raise
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("end_session", [False, True])
+    async def test_cancel_sets_the_signal_and_calls_the_sync_sdk(self, end_session):
+        class FakeAgent:
+            def __init__(self):
+                self.calls = []
+
+            def cancel(self, **kwargs):
+                self.calls.append(kwargs)
+
+        agent = FakeAgent()
+        session = Session(_agent=agent)
+
+        await session.cancel(end_session=end_session)
+
+        assert session._cancel_signal.is_set()
+        assert agent.calls == [{"cancel_background_tasks": end_session}]
+
+    @pytest.mark.asyncio
+    async def test_cancel_allows_cooperative_cleanup_to_finish(self):
+        session = Session()
+        cleaned = False
+
+        async def run():
+            nonlocal cleaned
+            while not session._cancel_signal.is_set():
+                await asyncio.sleep(0.01)
+            await asyncio.sleep(0.02)
+            cleaned = True
+
+        session._task = asyncio.create_task(run())
+
+        await session.cancel(end_session=False)
+
+        assert cleaned
+        assert not session._task.cancelled()
+
+    @pytest.mark.asyncio
+    async def test_cancel_forces_an_uncooperative_task_after_the_grace_period(
+        self, monkeypatch,
+    ):
+        from agent_knots.session import manager as manager_module
+
+        monkeypatch.setattr(manager_module, "CANCEL_GRACE_SECONDS", 0.01)
+        session = Session()
+        session._task = asyncio.create_task(asyncio.sleep(30))
+
+        await session.cancel()
+
+        assert session._task.cancelled()
+
+    @pytest.mark.asyncio
     async def test_broadcast_delivers_to_subscriber(self):
         s = Session()
         q = s.subscribe()
@@ -386,7 +437,7 @@ class TestSessionManager:
         s = Session(mode="agent")
 
         class ForeverAgent:
-            async def stream_async(self, prompt):
+            async def stream_async(self, prompt, **kwargs):
                 while True:
                     await asyncio.sleep(10)
                     yield {}
@@ -430,7 +481,7 @@ class TestSessionManager:
         s = Session(mode="assistant", task_id="T-1")
 
         class QuickAgent:
-            async def stream_async(self, prompt):
+            async def stream_async(self, prompt, **kwargs):
                 return
                 yield {}  # pragma: no cover — makes this an async generator
 
@@ -478,6 +529,50 @@ class TestSessionManager:
         assert "not implemented" in evt.message
 
     @pytest.mark.asyncio
+    async def test_turn_passes_the_session_cancel_signal_to_the_sdk(self, sessions_dir):
+        mgr = SessionManager(sessions_dir)
+
+        class OkAgent:
+            def __init__(self):
+                self.seen = None
+
+            async def stream_async(self, prompt, **kwargs):
+                self.seen = kwargs.get("cancel_signal")
+                return
+                yield {}
+
+        agent = OkAgent()
+        session = Session(_agent=agent)
+        mgr._sessions[session.id] = session
+
+        await mgr._run_agent(session, agent, "go")
+
+        assert agent.seen is session._cancel_signal
+
+    @pytest.mark.asyncio
+    async def test_a_new_turn_clears_the_previous_cancel_signal(self, sessions_dir):
+        mgr = SessionManager(sessions_dir)
+
+        class OkAgent:
+            def __init__(self):
+                self.was_set = None
+
+            async def stream_async(self, prompt, **kwargs):
+                self.was_set = kwargs["cancel_signal"].is_set()
+                return
+                yield {}
+
+        agent = OkAgent()
+        session = Session(_agent=agent)
+        session._cancel_signal.set()
+        mgr._sessions[session.id] = session
+
+        await mgr.send(session.id, "go")
+        await session._task
+
+        assert agent.was_set is False
+
+    @pytest.mark.asyncio
     async def test_interrupt_nonexistent(self, sessions_dir):
         mgr = SessionManager(sessions_dir)
         with pytest.raises(ValueError, match="not found"):
@@ -503,7 +598,7 @@ class TestSessionManager:
         s = Session()
 
         class ForeverAgent:
-            async def stream_async(self, prompt):
+            async def stream_async(self, prompt, **kwargs):
                 while True:
                     await asyncio.sleep(10)
                     yield {}
@@ -523,6 +618,33 @@ class TestSessionManager:
         assert not any(e.type == EventType.ENDED for e in s._history)
 
     @pytest.mark.asyncio
+    async def test_cooperative_interrupt_finishes_cleanup_without_forcing_the_task(
+        self, sessions_dir,
+    ):
+        mgr = SessionManager(sessions_dir)
+
+        class CooperativeAgent:
+            async def stream_async(self, prompt, **kwargs):
+                signal = kwargs["cancel_signal"]
+                while not signal.is_set():
+                    await asyncio.sleep(0.01)
+                return
+                yield {}
+
+        session = Session(_agent=CooperativeAgent())
+        mgr._sessions[session.id] = session
+        session._task = asyncio.create_task(
+            mgr._run_agent(session, session._agent, "go"),
+        )
+        await asyncio.sleep(0.02)
+
+        await mgr.interrupt(session.id)
+
+        assert not session._task.cancelled()
+        assert session._history[-1].type == EventType.STATE_CHANGE
+        assert "Cancelled" in session._history[-1].message
+
+    @pytest.mark.asyncio
     async def test_last_error_set_when_turn_raises(self, sessions_dir):
         """A turn that ends in an exception sets _last_error so the UI can
         show a red indicator on an errored-but-alive session."""
@@ -530,7 +652,7 @@ class TestSessionManager:
         s = Session(mode="agent")
 
         class BoomAgent:
-            async def stream_async(self, prompt):
+            async def stream_async(self, prompt, **kwargs):
                 raise RuntimeError("kaboom")
                 yield {}  # pragma: no cover — makes this an async generator
 
@@ -553,7 +675,7 @@ class TestSessionManager:
         s._last_error = "previous boom"
 
         class OkAgent:
-            async def stream_async(self, prompt):
+            async def stream_async(self, prompt, **kwargs):
                 return
                 yield {}  # pragma: no cover — makes this an async generator
 
@@ -573,7 +695,7 @@ class TestSessionManager:
         s._last_error = "previous boom"
 
         class HangAgent:
-            async def stream_async(self, prompt):
+            async def stream_async(self, prompt, **kwargs):
                 while True:
                     await asyncio.sleep(10)
                     yield {}

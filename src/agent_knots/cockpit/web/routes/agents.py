@@ -426,6 +426,10 @@ def create_router(session_manager: SessionManager, auth: Auth) -> APIRouter:
             loop.remove_reader(fd)
             pump_task.cancel()
             try:
+                await pump_task
+            except asyncio.CancelledError:
+                pass
+            try:
                 os.killpg(os.getpgid(pid), signal.SIGTERM)
             except (ProcessLookupError, PermissionError, OSError):
                 pass

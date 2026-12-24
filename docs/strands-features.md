@@ -9,11 +9,11 @@ work.
 - **Main model:** each lead or subagent session uses its resolved provider
   for conversation and tool calls. A subagent is a full session with its own
   task, tools, conversation, and usually its own branch and worktree.
-- **Compaction model:** Settings → Runs currently labels this **Summary
-  written by**. The stored `compaction_provider` setting selects a saved
-  provider for `LateCompaction`. An empty selection uses the session's main
-  model. `SessionManager.start()` builds this manager for every session, so
-  lead and subagent conversations can each use it.
+- **Helper model:** Settings → Runs labels this **Helper model**. The stored
+  `compaction_provider` setting selects a saved provider for
+  `LateCompaction`. An empty selection uses the session's main model.
+  `SessionManager.start()` builds this manager for every session, so lead and
+  subagent conversations can each use it.
 - **Memory and knowledge models:** memory curation and task summaries use
   the curator provider from Settings → Memory through direct HTTP calls.
   Knowledge document summaries use the Settings → Knowledge selection and
@@ -25,10 +25,9 @@ work.
 
 ## Helper model terminology
 
-**Helper model** is the agreed user-facing term for an optional model that
-performs support work for a session. The current compaction selector is the
-first candidate for this name. A follow-up can rename the UI and docs while
-retaining the stored `compaction_provider` key for compatibility.
+**Helper model** is the user-facing term for an optional model that performs
+support work for a session. The Runs settings use this name for compaction.
+The stored `compaction_provider` key is unchanged for compatibility.
 
 A helper model supports a session. A subagent performs work as a separate
 session. `aux_model` remains the Strands API detail.
@@ -37,17 +36,23 @@ Later passes could explicitly use the same helper model for memory curation,
 task summaries, and knowledge summaries. A global default with role or
 session overrides is one design option under consideration.
 
+## Cancellation behavior
+
+- Stop cancels the current turn and leaves the session usable. It signals the
+  SDK stream, foreground shell commands, custom commands, and review checks.
+  Pending questions are released as cancelled.
+- Cooperative cleanup gets one second before the asyncio task is forced to
+  stop.
+- SDK background tasks and tracked `background=true` shell processes survive
+  Stop. Full session stop cancels the SDK tasks and kills the shell processes.
+- Closing an event stream removes only that subscriber. It does not cancel the
+  session or other subscribers.
+
 ## Recommended order
 
-Follow the four-step order in [next-steps.md](next-steps.md#recommended-order).
-The SDK evaluations below expand steps 1 through 3.
+Follow the three-step order in [next-steps.md](next-steps.md#recommended-order).
+The SDK evaluations below expand steps 1 and 2.
 
-- **Helper model cleanup:** Rename the current compaction setting in the UI
-  and docs, preserve stored settings, and cover lead and subagent sessions
-  with tests. Add `aux_model` only for SDK side calls we actually enable.
-- **Cancellation:** Cover Stop, disconnected clients, shell commands, and
-  background tasks. Evaluate external cancel signals and
-  `agent.cancel(cancel_background_tasks=True)`.
 - **Context management:** Spike context offloading and archiving alongside
   `LateCompaction`. Preserve transcripts, task context, and lead dormancy
   before replacing current behavior. Dynamic tool loading and `model_info`
@@ -85,7 +90,8 @@ The SDK evaluations below expand steps 1 through 3.
 
 ## Verification status
 
-The APIs in this document were inspected in the installed SDK. The
-recommended features have not been implemented by this documentation pass.
+The APIs in this document were inspected in the installed SDK. Helper model
+cleanup and cancellation are implemented. The remaining recommendations have
+not been implemented by this documentation pass.
 A complete `mistral-5-0-nano` run covered lead chat, planning, task creation,
 building, review, approval, and local merge.

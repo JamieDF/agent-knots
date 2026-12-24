@@ -8,6 +8,8 @@ silently no-opped instead of raising. This is the one place that logic
 now lives.
 """
 
+import threading
+
 import pytest
 
 from agent_knots.tools.defaults import DEFAULT_TOOLS
@@ -60,3 +62,19 @@ class TestToggle:
         registry = ToolRegistry()
         with pytest.raises(ValueError, match="not found"):
             registry.toggle("definitely_not_a_real_tool")
+
+
+class TestCustomToolCancellation:
+    def test_custom_tool_honours_the_session_cancel_signal(self, tmp_path):
+        marker = tmp_path / "started"
+        cancel_signal = threading.Event()
+        cancel_signal.set()
+        tool = CustomTool(name="wait", command=f"touch {marker}").to_strands_tool(
+            cwd=str(tmp_path), cancel_signal_provider=lambda: cancel_signal,
+        )
+        tool_fn = getattr(tool, "_tool_func", tool)
+
+        result = tool_fn()
+
+        assert result["error"] == "Command cancelled"
+        assert not marker.exists()
