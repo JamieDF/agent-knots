@@ -57,6 +57,100 @@ def test_request_limits_are_opt_in_and_clamped():
     }
 
 
+def test_retry_and_cache_settings_defaults_and_clamps():
+    from strands.retry.backoff_strategy import BackoffContext
+
+    default = runs.RunSettings()
+    strategy = default.make_retry_strategy()
+    assert strategy._max_attempts == 6
+    assert strategy._backoff.next_delay(BackoffContext(attempt=1, elapsed=0)) == 4
+    assert strategy._backoff.next_delay(BackoffContext(attempt=2, elapsed=0)) == 8
+    assert not default.prompt_cache
+
+    custom = runs.from_dict({
+        "retry_attempts": 3,
+        "retry_initial_delay_s": 2,
+        "retry_max_delay_s": 5,
+        "retry_jitter": "full",
+        "prompt_cache": True,
+        "prompt_cache_retention": "24h",
+    })
+    strategy = custom.make_retry_strategy()
+    assert strategy._max_attempts == 3
+    assert 0 <= strategy._backoff.next_delay(BackoffContext(attempt=1, elapsed=0)) <= 2
+    assert 0 <= strategy._backoff.next_delay(BackoffContext(attempt=2, elapsed=0)) <= 4
+    assert custom.prompt_cache
+    assert custom.prompt_cache_retention == "24h"
+
+    invalid = runs.from_dict({
+        "retry_attempts": 0,
+        "retry_initial_delay_s": -1,
+        "retry_max_delay_s": -2,
+        "retry_jitter": "invalid",
+        "prompt_cache_retention": "1h",
+    })
+    assert invalid.retry_attempts == 1
+    assert invalid.retry_initial_delay_s == 0
+    assert invalid.retry_max_delay_s == 0
+    assert invalid.retry_jitter == "none"
+    assert invalid.prompt_cache_retention == ""
+
+
+def test_configured_retry_strategy_retries_a_transient_failure():
+    from strands.types.exceptions import ModelNetworkException
+
+    class FlakyModel(ScriptedModel):
+        def __init__(self):
+            super().__init__(calls=0, context=8000)
+            self.attempts = 0
+
+        async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+            self.attempts += 1
+            if self.attempts == 1:
+                raise ModelNetworkException("temporary")
+            async for event in super().stream(
+                messages, tool_specs, system_prompt, **kwargs
+            ):
+                yield event
+
+    settings = runs.from_dict({
+        "retry_attempts": 2,
+        "retry_initial_delay_s": 0,
+        "retry_max_delay_s": 0,
+    })
+    model = FlakyModel()
+    agent = Agent(
+        model=model,
+        callback_handler=None,
+        retry_strategy=settings.make_retry_strategy(),
+    )
+
+    result = agent("hello")
+
+    assert "All done." in str(result)
+    assert model.attempts == 2
+
+
+def test_prompt_cache_maps_to_the_openai_request():
+    from agent_knots.provider import ProviderConfig
+    from agent_knots.session.manager import SessionManager
+
+    provider = ProviderConfig(model="local-model", api_key="k", base_url="http://llm.lan/v1")
+    runs.save(runs.from_dict({"prompt_cache": True, "prompt_cache_retention": "24h"}))
+    model = SessionManager._build_model_instance(provider, session_id="session1")
+
+    request = model.format_request([{"role": "user", "content": [{"text": "hi"}]}])
+
+    assert request["prompt_cache_key"] == "agent-knots-session1"
+    assert request["prompt_cache_retention"] == "24h"
+
+    runs.save(runs.RunSettings())
+    model = SessionManager._build_model_instance(provider, session_id="session1")
+    request = model.format_request([{"role": "user", "content": [{"text": "hi"}]}])
+    assert "prompt_cache_key" not in request
+    assert "prompt_cache_retention" not in request
+
+
 def test_context_tokens_precedence(monkeypatch):
     monkeypatch.setattr(runs, "reported_context", lambda *a, **k: 163840)
     s = runs.from_dict({"default_context_tokens": 32768, "models": {"a": {"context_tokens": 8192}}})

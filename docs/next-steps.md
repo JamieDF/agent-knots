@@ -5,17 +5,15 @@ review.
 
 ## Recommended order
 
-1. **Context offloading and archiving.** Spike these alongside
-   `LateCompaction`. Preserve transcripts, task context, and lead dormancy
-   before replacing current behavior.
-2. **Local model failover, run limits, retries, and caching.** Evaluate
-   `ModelRouter`, request-wide limits and usage, backoff with jitter, and
-   prompt caching where providers support them.
-3. **Chat first, attach later, and roadmap features.** Keep scratch
+1. **Chat first, attach later, and roadmap features.** Keep scratch
    conversations lightweight and allow metadata attachment later. Use a new
    workspace session when repo work is needed because working directories and
-   worktrees are bound at session start. Scheduler routines and container
-   isolation remain the next substantial features.
+   worktrees are bound at session start.
+2. **Context and failover adoption.** Compare the new spikes in real lead and
+   dormant sessions. `LateCompaction` and current provider selection remain
+   the defaults until that comparison is done.
+3. **Scheduler routines and container isolation.** These remain the next
+   substantial features.
 
 See [strands-features.md](strands-features.md) for current behavior, API
 details, and security constraints.
@@ -71,6 +69,21 @@ subagent is a separate worker session.
   processes.
 - Closing an event stream removes only that subscriber. It does not stop the
   session.
+
+## Completed in the context and reliability pass
+
+- The context spike truncates large tool results, archives the originals on
+  disk, and summarises late. It preserves the opening brief and recent
+  messages. It is not wired into sessions.
+- The router spike covers ordered failover, switch caps, and context-window
+  checks. It is not wired into sessions. A failed stream can still show part
+  of one answer followed by the replacement answer.
+- Runs settings now have turn, total-token, and output-token limits. Zero
+  means unlimited. Subagents share the request budget and usage report.
+- Retry attempts, delays, and jitter are configurable. Each session gets its
+  own retry state. The defaults match the SDK behavior.
+- Prompt caching is opt-in. It uses a stable session key and optional
+  retention. Provider support varies.
 
 ## Current verification notes
 

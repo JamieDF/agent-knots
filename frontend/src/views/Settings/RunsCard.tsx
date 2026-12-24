@@ -58,6 +58,34 @@ export function RunsCard() {
         </Setting>
       </Card>
       <Card>
+        <div style={{ ...cardTitle, marginBottom: 6 }}>Retries and caching</div>
+        <Setting name="Maximum attempts" help="Includes the first request. Set 1 to disable retries.">
+          <NumField label="Maximum attempts" value={s.retry_attempts} width={110} onSave={v => save({ retry_attempts: v })} />
+        </Setting>
+        <Setting name="Initial delay" help="Seconds before the first retry. Later delays grow exponentially.">
+          <NumField label="Initial delay seconds" value={s.retry_initial_delay_s} step={0.5} width={130} onSave={v => save({ retry_initial_delay_s: v })} />
+        </Setting>
+        <Setting name="Maximum delay" help="The cap on one retry delay, in seconds.">
+          <NumField label="Maximum delay seconds" value={s.retry_max_delay_s} step={5} width={130} onSave={v => save({ retry_max_delay_s: v })} />
+        </Setting>
+        <Setting name="Jitter" help="Random variation keeps concurrent agents from retrying together.">
+          <select aria-label="Retry jitter" style={{ ...inputStyle, width: 'auto', minHeight: 40 }} value={s.retry_jitter} onChange={e => save({ retry_jitter: e.target.value })}>
+            <option value="none">None</option>
+            <option value="full">Full</option>
+            <option value="equal">Equal</option>
+            <option value="decorrelated">Decorrelated</option>
+          </select>
+        </Setting>
+        <Setting name="Prompt caching" help="Ask supported providers to reuse a stable prompt prefix. Local servers may ignore or reject these fields.">
+          <Toggle checked={s.prompt_cache} label="Prompt caching" onChange={v => save({ prompt_cache: v })} />
+          {s.prompt_cache && <select aria-label="Prompt cache retention" style={{ ...inputStyle, width: 'auto', minHeight: 40 }} value={s.prompt_cache_retention} onChange={e => save({ prompt_cache_retention: e.target.value })}>
+            <option value="">Provider default</option>
+            <option value="in_memory">In memory</option>
+            <option value="24h">24 hours</option>
+          </select>}
+        </Setting>
+      </Card>
+      <Card>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 6 }}>
           <div style={{ ...cardTitle, flex: 1 }}>Compaction</div>
           <Toggle checked={s.compaction} label="Compact late" onChange={v => save({ compaction: v })} />

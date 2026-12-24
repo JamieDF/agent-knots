@@ -557,7 +557,9 @@ class SessionManager:
         context_tokens, _ = await asyncio.to_thread(
             runs.context_tokens, provider.model, provider.base_url, provider.api_key,
         )
-        model_instance = self._build_model_instance(provider, context_tokens=context_tokens)
+        model_instance = self._build_model_instance(
+            provider, context_tokens=context_tokens, session_id=session_id,
+        )
 
         # background_pids is created here (before the Session below exists)
         # and handed to both the shell tool closure and the Session itself
@@ -598,6 +600,7 @@ class SessionManager:
             agent_id=session_id,
             interventions=[intervention_handler],
             conversation_manager=conversation_manager,
+            retry_strategy=runs.load().make_retry_strategy(),
         )
 
         session = Session(
@@ -2061,10 +2064,13 @@ class SessionManager:
         return all_tools
 
     @staticmethod
-    def _build_model_instance(provider: Any, *, context_tokens: int | None = None) -> Any:
+    def _build_model_instance(
+        provider: Any, *, context_tokens: int | None = None, session_id: str = "",
+    ) -> Any:
         """Strands expects a model instance, not a config dict — for
         OpenAI-compatible providers, that's OpenAIModel with client_args.
         context_tokens, if given, is the model's context size."""
+        from strands.models.model import CacheConfig
         from strands.models.openai import OpenAIModel
 
         client_args: dict[str, Any] = {}
@@ -2076,6 +2082,14 @@ class SessionManager:
         config: dict[str, Any] = {}
         if context_tokens:
             config["context_window_limit"] = context_tokens
+        from agent_knots import runs
+
+        settings = runs.load()
+        if settings.prompt_cache:
+            config["cache_config"] = CacheConfig(
+                cache_key=f"agent-knots-{session_id}" if session_id else None,
+                ttl=settings.prompt_cache_retention or None,
+            )
         return OpenAIModel(model_id=provider.model, client_args=client_args or None, **config)
 
     def _writer_busy(self, working_dir: str, own_id: str) -> bool:

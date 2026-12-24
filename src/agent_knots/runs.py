@@ -68,6 +68,12 @@ class RunSettings:
     max_turns: int = 0
     max_total_tokens: int = 0
     max_output_tokens: int = 0
+    retry_attempts: int = 6
+    retry_initial_delay_s: float = 4.0
+    retry_max_delay_s: float = 240.0
+    retry_jitter: str = "none"
+    prompt_cache: bool = False
+    prompt_cache_retention: str = ""
     models: dict[str, ModelInfo] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -83,6 +89,19 @@ class RunSettings:
             )
             if value > 0
         }
+
+    def make_retry_strategy(self) -> Any:
+        from strands import ExponentialBackoff, ModelRetryStrategy
+
+        backoff = ExponentialBackoff(
+            base_delay=self.retry_initial_delay_s,
+            max_delay=self.retry_max_delay_s,
+            jitter=self.retry_jitter,
+        )
+        return ModelRetryStrategy(
+            max_attempts=self.retry_attempts,
+            backoff=backoff,
+        )
 
     def model(self, model_id: str) -> ModelInfo:
         return self.models.get(bare_model(model_id)) or ModelInfo()
@@ -137,6 +156,14 @@ def from_dict(d: Any) -> RunSettings:
     s.max_turns = int(_clamp(s.max_turns, 0, 100_000))
     s.max_total_tokens = int(_clamp(s.max_total_tokens, 0, 1_000_000_000))
     s.max_output_tokens = int(_clamp(s.max_output_tokens, 0, 1_000_000_000))
+    s.retry_attempts = int(_clamp(s.retry_attempts, 1, 20))
+    s.retry_initial_delay_s = float(_clamp(s.retry_initial_delay_s, 0, 3600))
+    s.retry_max_delay_s = float(_clamp(s.retry_max_delay_s, 0, 86400))
+    s.retry_max_delay_s = max(s.retry_initial_delay_s, s.retry_max_delay_s)
+    if s.retry_jitter not in ("none", "full", "equal", "decorrelated"):
+        s.retry_jitter = "none"
+    if s.prompt_cache_retention not in ("", "in_memory", "24h"):
+        s.prompt_cache_retention = ""
     return s
 
 

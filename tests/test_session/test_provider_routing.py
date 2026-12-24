@@ -133,6 +133,36 @@ class TestHelperModel:
             await mgr.stop(session.id)
 
 
+class TestReliabilitySettings:
+    @pytest.mark.asyncio
+    async def test_each_session_gets_a_fresh_configured_retry_strategy(self, home, sessions_dir):
+        from agent_knots import runs
+
+        _two_profiles(default_provider="primary")
+        runs.save(runs.from_dict({
+            "retry_attempts": 2,
+            "retry_initial_delay_s": 3,
+            "retry_max_delay_s": 9,
+            "retry_jitter": "full",
+        }))
+        mgr = SessionManager(sessions_dir)
+        first = await mgr.start(runtime_override="inprocess")
+        second = await mgr.start(runtime_override="inprocess")
+
+        try:
+            first_retry = first._agent._retry_strategy
+            second_retry = second._agent._retry_strategy
+            assert first_retry is not second_retry
+            assert first_retry._max_attempts == 2
+            assert second_retry._max_attempts == 2
+            assert first_retry._backoff._base_delay == 3
+            assert first_retry._backoff._max_delay == 9
+            assert first_retry._backoff._jitter == "full"
+        finally:
+            await mgr.stop(first.id)
+            await mgr.stop(second.id)
+
+
 class TestOfflinePolicy:
     def _health(self, monkeypatch, states):
         from agent_knots.cockpit.web.routes import models

@@ -1154,6 +1154,8 @@ export interface RunSettings {
   command_timeout_s: number; command_timeout_max_s: number
   compaction: boolean; compact_at_percent: number; keep_recent_messages: number; compaction_provider: string
   max_turns: number; max_total_tokens: number; max_output_tokens: number
+  retry_attempts: number; retry_initial_delay_s: number; retry_max_delay_s: number; retry_jitter: string
+  prompt_cache: boolean; prompt_cache_retention: string
   default_context_tokens: number
   models: Record<string, ModelInfo>
 }
