@@ -84,8 +84,8 @@ subagent is a separate worker session.
   own retry state. Retry waits appear in chat. Connection failures stop after
   two quick retries. Compaction summaries also retry transient failures.
 - Prompt caching is opt-in. It uses a stable session key and optional
-  retention. Provider support varies. Direct Mistral API configurations require
-  Provider default retention. Cache hits are best-effort, not guaranteed.
+  retention. Provider support varies. Explicit retention is ignored for
+  Mistral. Cache hits are best-effort, not guaranteed.
 
 ## Current verification notes
 

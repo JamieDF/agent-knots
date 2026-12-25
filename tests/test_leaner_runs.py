@@ -153,22 +153,20 @@ def test_prompt_cache_maps_to_the_openai_request():
     assert "prompt_cache_retention" not in request
 
 
-def test_mistral_prompt_cache_rejects_explicit_retention():
+def test_mistral_prompt_cache_ignores_explicit_retention():
     from agent_knots.provider import ProviderConfig
     from agent_knots.session.manager import SessionManager
 
     provider = ProviderConfig(
         model="mistral-5-0-nano", api_key="k", base_url="https://api.mistral.ai/v1",
     )
-    runs.save(runs.from_dict({"prompt_cache": True}))
+    runs.save(runs.from_dict({"prompt_cache": True, "prompt_cache_retention": "24h"}))
     model = SessionManager._build_model_instance(provider, session_id="session1")
+
     request = model.format_request([{"role": "user", "content": [{"text": "hi"}]}])
+
     assert request["prompt_cache_key"] == "agent-knots-session1"
     assert "prompt_cache_retention" not in request
-
-    runs.save(runs.from_dict({"prompt_cache": True, "prompt_cache_retention": "24h"}))
-    with pytest.raises(ValueError, match="Provider default"):
-        SessionManager._build_model_instance(provider, session_id="session1")
 
 
 def test_context_tokens_precedence(monkeypatch):

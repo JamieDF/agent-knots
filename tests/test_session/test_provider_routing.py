@@ -119,6 +119,39 @@ class TestHelperModel:
             await mgr.stop(lead.id)
 
     @pytest.mark.asyncio
+    async def test_mistral_helper_ignores_shared_retention(self, home, sessions_dir, monkeypatch):
+        from agent_knots import runs
+
+        save_settings(Settings(
+            agent=AgentSettings(default_model="p/model", api_key="k1", base_url="http://p"),
+            providers=[
+                ProviderProfile(name="primary", model="p/model", api_key="k1", base_url="http://p"),
+                ProviderProfile(
+                    name="mistral", model="mistral-5-0-nano", api_key="k2",
+                    base_url="https://api.mistral.ai/v1",
+                ),
+            ],
+            default_provider="primary",
+        ))
+        runs.save(runs.from_dict({
+            "compaction_provider": "mistral",
+            "prompt_cache": True,
+            "prompt_cache_retention": "24h",
+        }))
+        monkeypatch.setattr(runs, "context_tokens", lambda *a, **k: (32768, "test"))
+        mgr = SessionManager(sessions_dir)
+        session = await mgr.start(runtime_override="inprocess")
+
+        try:
+            manager = session._agent.conversation_manager
+            assert session.model == "p/model"
+            assert session._agent.model.config["cache_config"].ttl == "24h"
+            assert manager._summary_model.config["model_id"] == "mistral-5-0-nano"
+            assert manager._summary_model.config["cache_config"].ttl is None
+        finally:
+            await mgr.stop(session.id)
+
+    @pytest.mark.asyncio
     async def test_empty_helper_selection_keeps_the_main_model_fallback(self, home, sessions_dir):
         from agent_knots import runs
 

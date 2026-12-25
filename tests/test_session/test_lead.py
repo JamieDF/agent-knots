@@ -412,6 +412,33 @@ class TestLeadApi:
             assert peek["lead"] is None
         await _stop_all(mgr)
 
+    @pytest.mark.asyncio
+    async def test_open_lead_ignores_mistral_retention(self, home, sessions_dir, monkeypatch):
+        from agent_knots import runs
+        from agent_knots.cockpit.web.auth import load_or_create_token
+        from agent_knots.cockpit.web.server import create_app
+        from agent_knots.config import cockpit_token_file
+
+        monkeypatch.setenv("AGENT_KNOTS_API_KEY", "sk-fake")
+        monkeypatch.setenv("AGENT_KNOTS_MODEL", "mistral-5-0-nano")
+        monkeypatch.setenv("AGENT_KNOTS_BASE_URL", "https://api.mistral.ai/v1")
+        monkeypatch.setattr(runs, "context_tokens", lambda *a, **k: (32768, "test"))
+        runs.save(runs.from_dict({"prompt_cache": True, "prompt_cache_retention": "24h"}))
+        token = load_or_create_token(cockpit_token_file())
+        mgr = SessionManager(sessions_dir)
+        app = create_app(mgr)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            c.cookies.set("agent-knots-session", token)
+            response = await c.post("/api/lead", json={})
+
+        assert response.status_code == 200
+        lead = response.json()["lead"]
+        assert lead["model"] == "mistral-5-0-nano"
+        cache = mgr.get(lead["id"])._agent.model.config["cache_config"]
+        assert cache.cache_key == f"agent-knots-{lead['id']}"
+        assert cache.ttl is None
+        await _stop_all(mgr)
+
 
 class TestLeadMessages:
     @pytest.mark.asyncio

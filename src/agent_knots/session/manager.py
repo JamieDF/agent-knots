@@ -2129,11 +2129,8 @@ class SessionManager:
         settings = runs.load()
         if settings.prompt_cache:
             retention = settings.prompt_cache_retention or None
-            if retention and urlparse(provider.base_url or "").hostname == "api.mistral.ai":
-                raise ValueError(
-                    "Mistral prompt caching does not support explicit retention. "
-                    "Set Prompt cache retention to Provider default."
-                )
+            if urlparse(provider.base_url or "").hostname == "api.mistral.ai":
+                retention = None
             config["cache_config"] = CacheConfig(
                 cache_key=f"agent-knots-{session_id}" if session_id else None,
                 ttl=retention,

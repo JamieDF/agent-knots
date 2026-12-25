@@ -76,7 +76,7 @@ export function RunsCard() {
             <option value="decorrelated">Decorrelated</option>
           </select>
         </Setting>
-        <Setting name="Prompt caching" help="Reuse a stable prompt prefix where supported. Mistral requires Provider default retention; local servers may ignore or reject these fields.">
+        <Setting name="Prompt caching" help="Reuse a stable prompt prefix where supported. Mistral ignores the retention selector; local servers may ignore or reject these fields.">
           <Toggle checked={s.prompt_cache} label="Prompt caching" onChange={v => save({ prompt_cache: v })} />
           {s.prompt_cache && <select aria-label="Prompt cache retention" style={{ ...inputStyle, width: 'auto', minHeight: 40 }} value={s.prompt_cache_retention} onChange={e => save({ prompt_cache_retention: e.target.value })}>
             <option value="">Provider default</option>
