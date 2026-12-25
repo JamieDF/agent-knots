@@ -75,6 +75,10 @@ session overrides is one design option under consideration.
 - **Prompt caching:** This is off by default. When enabled, the OpenAI-
   compatible path sends a stable `agent-knots-<session_id>` key. Retention can
   be the provider default, `in_memory`, or `24h`. Provider support varies.
+  Direct Mistral API configurations require the provider default; explicit
+  retention is rejected before sending. Real Mistral requests have reported
+  cached tokens through the session model and usage report. Hits are
+  best-effort; fresh prefixes can still report zero cached tokens.
 
 ## Later evaluations
 

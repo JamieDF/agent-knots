@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from agent_knots.events import Event, EventType, ToolCall, ToolResult
 from agent_knots.gitutil import (
@@ -2127,9 +2128,15 @@ class SessionManager:
 
         settings = runs.load()
         if settings.prompt_cache:
+            retention = settings.prompt_cache_retention or None
+            if retention and urlparse(provider.base_url or "").hostname == "api.mistral.ai":
+                raise ValueError(
+                    "Mistral prompt caching does not support explicit retention. "
+                    "Set Prompt cache retention to Provider default."
+                )
             config["cache_config"] = CacheConfig(
                 cache_key=f"agent-knots-{session_id}" if session_id else None,
-                ttl=settings.prompt_cache_retention or None,
+                ttl=retention,
             )
         return OpenAIModel(model_id=provider.model, client_args=client_args or None, **config)
 
