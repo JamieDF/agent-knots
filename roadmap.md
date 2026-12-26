@@ -193,13 +193,13 @@
 
 ## Next
 
-- [ ] Editing a task's `required_credentials`: task create and update
-  requests and CLI task commands omit the field. Workspace and playground
-  manifest imports can populate it, and sessions apply env-mode templates for
-  imported credentials
-- [ ] Context and failover adoption: compare the spikes in real lead and
-  dormant sessions before replacing `LateCompaction` or enabling `ModelRouter`.
-  See `docs/strands-features.md` for the compatibility constraints
+- [x] Editing a task's `required_credentials`: task create and update
+  requests, the create/edit form, and CLI task commands now edit the field.
+  Credential changes are included in notes sent to a working agent
+- [x] Context and failover adoption: optional context offload/archive and
+  named-provider failover are wired into sessions, off by default. Resume
+  keeps the archive retrievable, and router context windows are validated
+  before task or branch changes. See `docs/strands-features.md`
 - [ ] Scheduler + routines — user-configurable routines (a news digest, a
   repo check) on cron, one-shot or git-poll triggers, with an optional
   agent step and results sent to a lead or to memory

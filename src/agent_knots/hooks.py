@@ -37,6 +37,7 @@ def register_session_hooks(agent, session: Session) -> None:
     from agent_knots import metrics, runs
 
     started: dict[str, float] = {}
+    reported_usage: dict[tuple[str | None, str | None], tuple[int, int, int, int]] = {}
 
     def before_model_call(event: BeforeModelCallEvent) -> None:
         started["model"] = time.monotonic()
@@ -53,12 +54,28 @@ def register_session_hooks(agent, session: Session) -> None:
         tokens_in = int(usage.get("inputTokens", 0) or 0)
         tokens_out = int(usage.get("outputTokens", 0) or 0)
         cached = int(usage.get("cacheReadInputTokens", 0) or 0)
-        cost = runs.cost_usd(session.model, tokens_in, tokens_out, cached)
+        total = int(usage.get("totalTokens", tokens_in + tokens_out) or 0)
+        model = session.model
+        if event.invocation_context is not None:
+            for row in event.invocation_context.usage_by_model:
+                key = (row.provider_name, row.model_id)
+                current = (
+                    int(row.usage.get("inputTokens", 0) or 0),
+                    int(row.usage.get("outputTokens", 0) or 0),
+                    int(row.usage.get("totalTokens", 0) or 0),
+                    int(row.usage.get("cacheReadInputTokens", 0) or 0),
+                )
+                previous = reported_usage.get(key, (0, 0, 0, 0))
+                reported_usage[key] = current
+                delta = tuple(value - previous[index] for index, value in enumerate(current))
+                if any(delta) and delta == (tokens_in, tokens_out, total, cached):
+                    model = row.model_id or session.model
+        cost = runs.cost_usd(model, tokens_in, tokens_out, cached)
         session.tokens_used += tokens_in + tokens_out
         session.cost_usd += cost
         metrics.record_model_call(metrics.ModelCall(
             session_id=session.id, task_id=session.task_id or "",
-            role=metrics.role_label(session), model=session.model,
+            role=metrics.role_label(session), model=model,
             input_tokens=tokens_in, output_tokens=tokens_out, cached_tokens=cached,
             ms=ms, ok=event.exception is None, cost_usd=cost,
         ))

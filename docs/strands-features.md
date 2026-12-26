@@ -52,15 +52,16 @@ session overrides is one design option under consideration.
 
 - **Current context management:** `LateCompaction` remains the default. It
   preserves the first message and recent messages.
-- **Context spike:** `session/context_spike.py` builds the SDK `ContextManager`
-  with tool-result truncation, late summarisation, and a local file archive.
-  Comparison tests cover original retrieval and brief preservation. Sessions
-  do not use this manager yet.
-- **Router spike:** `session/routing_spike.py` builds an ordered `ModelRouter`
-  and checks for matching known context windows. Sessions do not use it yet.
-  `agent.model` still names the first candidate. Structured output bypasses
-  the router. A partial streamed answer can be followed by the replacement's
-  full answer.
+- **Context spike:** Optional `context_offload` uses the SDK `ContextManager`
+  with tool-result truncation, late summarisation, and a caller-scoped local
+  archive. It is off by default. The archive keeps its namespace when a session
+  resumes, so offloaded originals remain retrievable.
+- **Router spike:** Optional `failover_provider` builds an ordered `ModelRouter`
+  with one named fallback and one switch. It is off by default. Matching context
+  windows are validated before task or branch changes. `agent.model` still names
+  the primary, while usage and cost are attributed to the actual candidate.
+  Direct structured-output calls bypass the router; normal invocations can fail
+  over. A partial streamed answer can be followed by the replacement's full answer.
 - **Run limits:** The Runs settings have `max_turns`, `max_total_tokens`, and
   `max_output_tokens`. Zero leaves a limit off. Spawned agents, later messages,
   and result delivery forward the SDK invocation context. The session API
@@ -82,11 +83,8 @@ session overrides is one design option under consideration.
 
 ## Later evaluations
 
-- Compare the context spike with `LateCompaction` in real lead and dormant
-  sessions. Preserve transcripts, task context, and lead dormancy before
-  replacing current behavior.
-- Enable router failover only after real streaming and structured-output
-  checks. Keep candidate context windows comparable.
+- Reconsider the opt-in context and router defaults only after more real-world
+  use. Current defaults remain `LateCompaction` and the selected primary provider.
 - Compare `SnapshotSessionManager` with current persistence and lead
   dormancy before adopting it.
 - Consider Graph and Swarm only if they preserve worktree isolation,
@@ -109,10 +107,12 @@ session overrides is one design option under consideration.
 
 ## Verification status
 
-The APIs in this document were inspected in the installed SDK. Comparison
-tests cover context archiving, router failover, limit stops, nested usage,
-and transient retries. Context replacement and router adoption remain future
-work. A complete `mistral-5-0-nano` run covered lead chat, planning, task
-creation, building, review, approval, and local merge. Two small Nano requests
-accepted the prompt cache key and finished within the turn limit. Neither
-reported cached tokens, so an actual cache hit remains unverified.
+The APIs in this document were inspected in the installed SDK. Adoption tests
+cover default-off behavior, session-level failover, archive retrieval after
+resume, structured-output routing, and early context-window validation. Real
+Nano checks on `https://api.mistral.ai/openai/v1` completed a streamed agent
+turn, streamed failover, direct structured output, and invocation-style
+structured output. Prompt-cache keys were accepted and retention was omitted.
+Real requests have reported cached tokens, but hits remain best-effort; a later
+pair reported zero. A complete Nano run also covered lead chat, planning, task
+creation, building, review, approval, and local merge.

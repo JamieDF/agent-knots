@@ -49,6 +49,7 @@ function TaskForm() {
   const [preview, setPreview] = useState(false)
   const [criteria, setCriteria] = useState<Row[]>([])
   const [outOfScope, setOutOfScope] = useState<string[]>([])
+  const [credentials, setCredentials] = useState<string[]>([])
   const [priority, setPriority] = useState('medium')
   const [review, setReview] = useState('manual')
   const [tags, setTags] = useState<string[]>([])
@@ -79,6 +80,7 @@ function TaskForm() {
         seeded.current = true
         setTitle(t.title); setProject(t.project); setDescription(t.description)
         setCriteria(rowsFrom(t.acceptance_criteria)); setOutOfScope(t.out_of_scope)
+        setCredentials(t.required_credentials)
         setPriority(t.priority); setReview(t.review_gate); setTags(t.tags)
         setDeps(t.dependencies); setSteps(t.steps.map(s => s.title)); setParent(t.parent?.id ?? '')
       })
@@ -106,6 +108,7 @@ function TaskForm() {
     const origOrder = task.acceptance_criteria.filter(c => kept.includes(c))
     if (JSON.stringify(kept) !== JSON.stringify(origOrder)) out.push('criteria order')
     if (JSON.stringify(outOfScope) !== JSON.stringify(task.out_of_scope)) out.push('out of scope')
+    if (JSON.stringify(credentials) !== JSON.stringify(task.required_credentials)) out.push('credentials')
     if (priority !== task.priority) out.push('priority')
     if (review !== task.review_gate) out.push('review')
     if (JSON.stringify(tags) !== JSON.stringify(task.tags)) out.push('tags')
@@ -113,7 +116,7 @@ function TaskForm() {
     if (JSON.stringify(steps) !== JSON.stringify(task.steps.map(s => s.title))) out.push('steps')
     if (parent !== (task.parent?.id ?? '')) out.push('part of')
     return out
-  }, [task, title, description, criteria, outOfScope, priority, review, tags, deps, steps, parent])
+  }, [task, title, description, criteria, outOfScope, credentials, priority, review, tags, deps, steps, parent])
 
   const moveCriterion = (from: number, to: number) => {
     if (from === to) return
@@ -153,6 +156,7 @@ function TaskForm() {
       const fields = {
         title: title.trim(), description, priority, review_gate: review, tags,
         acceptance_criteria: liveCriteria, out_of_scope: outOfScope, dependencies: deps, steps,
+        required_credentials: credentials,
       }
       if (mode === 'edit' && task) {
         await updateTask(task.id, { ...fields, parent })
@@ -282,6 +286,14 @@ function TaskForm() {
 
     </>
   )
+  const credentialsField = (
+    <>
+      <Labeled label="Required credentials" hint="Vault IDs available to the agent through env-mode shell injection.">
+        <ChipList items={credentials} onChange={setCredentials} placeholder="Add a credential ID" label="credential" />
+      </Labeled>
+
+    </>
+  )
   const stepsField = (
     <>
       <Labeled label="Steps" hint="Optional. The agent keeps them up to date as it works.">
@@ -330,6 +342,7 @@ function TaskForm() {
       {descriptionField}
       {criteriaField}
       {scopeField}
+      {credentialsField}
       <div className="form-2col">{priorityReviewFields}</div>
       <div className="form-2col">{tagsDepsFields}</div>
       {stepsField}
@@ -360,6 +373,7 @@ function TaskForm() {
             <Card style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 18 }}>
               {descriptionField}
               {scopeField}
+              {credentialsField}
               {stepsField}
               {errorLine}
             </Card>

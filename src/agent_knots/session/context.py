@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from strands.agent.conversation_manager import SummarizingConversationManager
@@ -313,20 +314,46 @@ class LateCompaction(SummarizingConversationManager):
             pass
 
 
-def make_conversation_manager(session: Any, provider: Any) -> LateCompaction:
-    """The conversation manager for a session, from Settings → Runs."""
+def _make_summary_model(settings: Any) -> Any:
+    if not settings.compaction_provider:
+        return None
+    from agent_knots.provider import resolve_provider_profile
+
+    cfg = resolve_provider_profile(settings.compaction_provider)
+    if cfg is None or not cfg.api_key:
+        return None
+    from agent_knots.session.manager import SessionManager
+
+    return SessionManager._build_model_instance(cfg)
+
+
+def make_conversation_manager(
+    session: Any,
+    provider: Any,
+    *,
+    archive_dir: str | Path | None = None,
+    settings: Any = None,
+) -> Any:
+    """The configured conversation manager, with experimental offload opt-in."""
     from agent_knots import runs
 
-    rs = runs.load()
-    summary_model = None
-    if rs.compaction_provider:
-        from agent_knots.provider import resolve_provider_profile
+    rs = settings or runs.load()
+    summary_model = _make_summary_model(rs)
+    if rs.context_offload:
+        if archive_dir is None:
+            raise ValueError("Context offload needs a session archive directory")
+        from agent_knots.session.context_spike import build_context_manager
 
-        cfg = resolve_provider_profile(rs.compaction_provider)
-        if cfg is not None and cfg.api_key:
-            from agent_knots.session.manager import SessionManager
-
-            summary_model = SessionManager._build_model_instance(cfg)
+        tool_result_tokens = (
+            max(1, rs.tool_output_chars // 4) if rs.tool_output_chars else 1500
+        )
+        return build_context_manager(
+            archive_dir,
+            summary_model=summary_model,
+            tool_result_tokens=tool_result_tokens,
+            compact_at_percent=rs.compact_at_percent if rs.compaction else None,
+            keep_recent=rs.keep_recent_messages,
+        )
     return LateCompaction(
         session,
         at_percent=rs.compact_at_percent if rs.compaction else None,

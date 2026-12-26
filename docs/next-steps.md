@@ -9,10 +9,7 @@ review.
    conversations lightweight and allow metadata attachment later. Use a new
    workspace session when repo work is needed because working directories and
    worktrees are bound at session start.
-2. **Context and failover adoption.** Compare the new spikes in real lead and
-   dormant sessions. `LateCompaction` and current provider selection remain
-   the defaults until that comparison is done.
-3. **Scheduler routines and container isolation.** These remain the next
+2. **Scheduler routines and container isolation.** These remain the next
    substantial features.
 
 See [strands-features.md](strands-features.md) for current behavior, API
@@ -70,14 +67,18 @@ subagent is a separate worker session.
 - Closing an event stream removes only that subscriber. It does not stop the
   session.
 
-## Completed in the context and reliability pass
+## Completed in the credentials, context, and reliability pass
 
-- The context spike truncates large tool results, archives the originals on
-  disk, and summarises late. It preserves the opening brief and recent
-  messages. It is not wired into sessions.
-- The router spike covers ordered failover, switch caps, and context-window
-  checks. It is not wired into sessions. A failed stream can still show part
-  of one answer followed by the replacement answer.
+- Tasks edit `required_credentials` through the API, create/edit form, and CLI.
+  Credential edits are included in notes sent to a working agent.
+- Optional context offload truncates large tool results, archives the originals
+  on disk, and summarises late. It is off by default, and its caller-scoped
+  archive remains retrievable after a session resumes.
+- Optional failover uses one named backup provider and one switch. It is off by
+  default and validates matching context windows before task or branch changes.
+  Direct structured-output calls stay on the primary; normal invocations can
+  fail over. A failed stream can still show part of one answer followed by the
+  replacement answer.
 - Runs settings now have turn, total-token, and output-token limits. Zero
   means unlimited. Subagents share the request budget and usage report.
 - Retry attempts, delays, and jitter are configurable. Each session gets its
@@ -91,5 +92,8 @@ subagent is a separate worker session.
 
 - A complete `mistral-5-0-nano` run covered lead chat, planning, and task
   creation. It also covered building, review, approval, and local merge.
+- The documented `https://api.mistral.ai/openai/v1` endpoint completed streamed
+  agent, failover, and structured-output checks. Prompt-cache keys were accepted;
+  hits remain best-effort.
 - One Pillow advisory remains open with no fixed release. See
   [package-audit.md](package-audit.md).

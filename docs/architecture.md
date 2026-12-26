@@ -173,6 +173,13 @@ provider **Helper model**. The stored `compaction_provider` setting selects
 that provider, and an empty selection uses the session's main model. The
 manager is built for every session, including leads and subagents.
 
+Two experiments are opt-in and off by default. `context_offload` instead uses
+the SDK `ContextManager` with a caller-scoped durable archive that survives
+resume. `failover_provider` adds one named fallback through `ModelRouter`, with
+one switch and matching context-window validation before task or branch
+changes. Direct structured-output calls stay on the primary; normal
+invocations can fail over.
+
 Memory curation and task summaries use the Settings → Memory curator provider
 through direct HTTP calls. Knowledge document summaries use Settings →
 Knowledge and fall back to the curator provider. These custom calls do not
@@ -254,11 +261,11 @@ feedback all go through `deliver()`.
 
 Stores credentials encrypted at rest (`vault/crypto.py`, `vault/store.py`,
 ported from the original Go implementation). AES-256-GCM encryption, keys
-derived via argon2id. Task create and update requests and CLI task commands
-omit `required_credentials`. Workspace and playground manifest imports can
-populate the field through `task_from_dict`. Sessions render env-mode
-injection templates into shell environment variables for credentials on
-those tasks, which keeps raw values out of the agent's context. Other
+derived via argon2id. Task create and update requests, the task form, and CLI
+task commands edit `required_credentials`. Workspace and playground manifest
+imports can also populate the field through `task_from_dict`. Sessions render
+env-mode injection templates into shell environment variables for credentials
+on those tasks, which keeps raw values out of the agent's context. Other
 template types are stored metadata. Every use is recorded to an append-only
 audit log.
 

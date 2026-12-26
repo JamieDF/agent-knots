@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from pydantic import BaseModel
 from strands import Agent
 from strands.types.exceptions import ModelNetworkException
 
@@ -87,3 +88,33 @@ def test_context_comparison_rejects_mismatched_and_unknown_windows():
     assert not comparable_context_windows([primary, fallback_model(context=None)])
     with pytest.raises(ValueError, match="at least one fallback"):
         build_failover_router([primary])
+
+
+@pytest.mark.asyncio
+async def test_structured_output_uses_the_primary_and_bypasses_the_router():
+    class Output(BaseModel):
+        answer: str
+
+    class StructuredModel(ScriptedModel):
+        def __init__(self, model_id: str):
+            super().__init__(calls=0, context=8000)
+            self.config["model_id"] = model_id
+            self.structured_calls = 0
+
+        async def structured_output(self, output_model, prompt, system_prompt=None, **kwargs):
+            self.structured_calls += 1
+            yield {"output": output_model(answer=self.config["model_id"])}
+
+    primary = StructuredModel("primary")
+    fallback = StructuredModel("fallback")
+    agent = Agent(
+        model=build_failover_router([primary, fallback], max_switches=1),
+        callback_handler=None,
+        retry_strategy=None,
+    )
+
+    result = await agent.structured_output_async(Output, "hello")
+
+    assert result.answer == "primary"
+    assert primary.structured_calls == 1
+    assert fallback.structured_calls == 0

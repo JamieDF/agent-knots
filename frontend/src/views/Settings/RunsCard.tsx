@@ -110,6 +110,21 @@ export function RunsCard() {
           </select>
         </Setting>
       </Card>
+      <Card>
+        <div style={{ ...cardTitle, marginBottom: 6 }}>Optional experiments</div>
+        <div style={{ ...settingHint, marginBottom: 6 }}>
+          Off by default. Current compaction and provider selection stay unchanged unless you enable these.
+        </div>
+        <Setting name="Context offload and archive" help="Save large tool results and older context in a durable per-session archive, then truncate or summarize them. Uses the tool-output and compaction settings above.">
+          <Toggle checked={s.context_offload} label="Context offload and archive" onChange={v => save({ context_offload: v })} />
+        </Setting>
+        <Setting name="Failover provider" help="Try one backup model after a primary failure. Both models need matching context windows. Direct structured-output calls stay on the primary; normal invocations can fail over. A partial answer can be followed by the backup's full answer.">
+          <select aria-label="Failover provider" style={{ ...inputStyle, width: 'auto', minHeight: 40, maxWidth: '100%' }} value={s.failover_provider} onChange={e => save({ failover_provider: e.target.value })}>
+            <option value="">Off</option>
+            {providers.map(p => <option key={p.name} value={p.name}>{p.name}{p.model ? ` · ${p.model}` : ''}</option>)}
+          </select>
+        </Setting>
+      </Card>
     </>
   )
 }

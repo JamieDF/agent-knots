@@ -457,6 +457,7 @@ def create_router(session_manager: SessionManager) -> APIRouter:
             review_gate=ReviewGate(body.review_gate),
             dependencies=body.dependencies,
             out_of_scope=[str(x) for x in body.out_of_scope],
+            required_credentials=[str(x) for x in body.required_credentials],
             steps=[Step(id=f"s-{secrets.token_hex(3)}", title=str(t)) for t in body.steps],
             parent=body.parent or "",
         )
@@ -548,6 +549,9 @@ def create_router(session_manager: SessionManager) -> APIRouter:
             dirty = True
         if body.out_of_scope is not None:
             task.out_of_scope = [str(x) for x in body.out_of_scope]
+            dirty = True
+        if body.required_credentials is not None:
+            task.required_credentials = [str(x) for x in body.required_credentials]
             dirty = True
         if body.parent is not None:
             _check_parent(store, task, body.parent)

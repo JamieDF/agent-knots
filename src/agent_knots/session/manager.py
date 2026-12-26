@@ -450,6 +450,13 @@ class SessionManager:
         else:
             session_name = generate_name({s.name for s in self._sessions.values()})
 
+        from agent_knots import runs
+
+        run_settings = runs.load()
+        model_instance = None
+        if run_settings.failover_provider:
+            model_instance, run_settings = await self._build_session_model(provider, session_id)
+
         task_context = self._resolve_task_context(session_id, task_id, advisory)
         workspace_context = self._build_workspace_context(project_id)
         previous_context = _previous_context(task_id)
@@ -554,14 +561,8 @@ class SessionManager:
         # The model's context size, which late compaction measures against
         # (Settings → Models, else what its server reports, else the
         # default). Off the event loop: it may ask the server.
-        from agent_knots import runs
-
-        context_tokens, _ = await asyncio.to_thread(
-            runs.context_tokens, provider.model, provider.base_url, provider.api_key,
-        )
-        model_instance = self._build_model_instance(
-            provider, context_tokens=context_tokens, session_id=session_id,
-        )
+        if model_instance is None:
+            model_instance, run_settings = await self._build_session_model(provider, session_id)
 
         # background_pids is created here (before the Session below exists)
         # and handed to both the shell tool closure and the Session itself
@@ -583,7 +584,14 @@ class SessionManager:
             all_tools, allowed=set(allowed_tools) if allowed_tools is not None else None,
             is_child=bool(parent_id),
         )
-        conversation_manager = make_conversation_manager(None, provider)
+        archive_dir = None
+        if run_settings.context_offload:
+            from agent_knots.session.context_spike import archive_dir_for
+
+            archive_dir = archive_dir_for(session_id)
+        conversation_manager = make_conversation_manager(
+            None, provider, archive_dir=archive_dir, settings=run_settings,
+        )
 
         # Create the agent with mode-aware intervention handler.
         from agent_knots.intervention import ModeInterventionHandler
@@ -593,17 +601,21 @@ class SessionManager:
             get_allowed_tools=lambda: session.allowed_tools,
         )
 
-        agent = Agent(
-            model=model_instance,
-            messages=resume_messages or None,
-            tools=all_tools,
-            system_prompt=full_prompt,
-            sandbox=None,
-            agent_id=session_id,
-            interventions=[intervention_handler],
-            conversation_manager=conversation_manager,
-            retry_strategy=self._make_retry_strategy(session_id),
-        )
+        agent_options: dict[str, Any] = {
+            "model": model_instance,
+            "messages": resume_messages or None,
+            "tools": all_tools,
+            "system_prompt": full_prompt,
+            "sandbox": None,
+            "agent_id": session_id,
+            "interventions": [intervention_handler],
+            "retry_strategy": self._make_retry_strategy(session_id),
+        }
+        if run_settings.context_offload:
+            agent_options["context_manager"] = conversation_manager
+        else:
+            agent_options["conversation_manager"] = conversation_manager
+        agent = Agent(**agent_options)
 
         session = Session(
             id=session_id,
@@ -657,7 +669,8 @@ class SessionManager:
             self._announce_branch(session, branch_result)
         self._announce_credential_problems(session, cred_problems)
 
-        conversation_manager._session = session
+        if not run_settings.context_offload:
+            conversation_manager._session = session
         self._register_hooks(agent, session, task_id)
 
         runtime_type = self._resolve_runtime_type(runtime_override, project_id)
@@ -2104,6 +2117,52 @@ class SessionManager:
             ))
 
         return runs.load().make_retry_strategy(on_retry=notify)
+
+    async def _build_session_model(self, provider: Any, session_id: str) -> tuple[Any, Any]:
+        """Build the primary model and any explicitly configured failover."""
+        from agent_knots import runs
+
+        settings = runs.load()
+        context_tokens, _ = await asyncio.to_thread(
+            runs.context_tokens, provider.model, provider.base_url, provider.api_key,
+        )
+        primary = self._build_model_instance(
+            provider, context_tokens=context_tokens, session_id=session_id,
+        )
+        if not settings.failover_provider:
+            return primary, settings
+
+        from agent_knots.provider import resolve_provider_profile
+
+        fallback_provider = resolve_provider_profile(settings.failover_provider)
+        if fallback_provider is None or not fallback_provider.api_key:
+            raise ValueError(
+                f"Failover provider {settings.failover_provider!r} is not configured. "
+                "Choose a provider in Settings → Models or turn failover off."
+            )
+        if runs.bare_model(fallback_provider.model) == runs.bare_model(provider.model):
+            raise ValueError("Failover needs a different model ID from the primary provider.")
+        fallback_tokens, _ = await asyncio.to_thread(
+            runs.context_tokens,
+            fallback_provider.model,
+            fallback_provider.base_url,
+            fallback_provider.api_key,
+        )
+        fallback = self._build_model_instance(
+            fallback_provider, context_tokens=fallback_tokens, session_id=session_id,
+        )
+        from agent_knots.session.routing_spike import (
+            build_failover_router,
+            comparable_context_windows,
+        )
+
+        if not comparable_context_windows([primary, fallback]):
+            raise ValueError(
+                "Failover providers must have matching context windows. "
+                f"Primary is {context_tokens}; fallback is {fallback_tokens}. "
+                "Set both in Settings → Models or turn failover off."
+            )
+        return build_failover_router([primary, fallback], max_switches=1), settings
 
     @staticmethod
     def _build_model_instance(
