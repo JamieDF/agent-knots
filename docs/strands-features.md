@@ -48,26 +48,45 @@ session overrides is one design option under consideration.
 - Closing an event stream removes only that subscriber. It does not cancel the
   session or other subscribers.
 
-## Recommended order
+## Context and reliability behavior
 
-Follow the three-step order in [next-steps.md](next-steps.md#recommended-order).
-The SDK evaluations below expand steps 1 and 2.
-
-- **Context management:** Spike context offloading and archiving alongside
-  `LateCompaction`. Preserve transcripts, task context, and lead dormancy
-  before replacing current behavior. Dynamic tool loading and `model_info`
-  can reduce context pressure.
-- **Local model failover:** Evaluate `ModelRouter` for fallback between local
-  models and providers. Use candidates with similar context windows and
-  account for its streaming and structured-output limitations.
-- **Run limits and usage:** Evaluate turn and token limits across lead and
-  nested subagent calls to stop runaway work. Usage reporting can help with
-  diagnostics and budgeting. Cost tracking remains optional for local models.
-- **Retries and caching:** Evaluate configurable backoff with jitter and
-  prompt caching where the provider supports them.
+- **Current context management:** `LateCompaction` remains the default. It
+  preserves the first message and recent messages.
+- **Context spike:** `session/context_spike.py` builds the SDK `ContextManager`
+  with tool-result truncation, late summarisation, and a local file archive.
+  Comparison tests cover original retrieval and brief preservation. Sessions
+  do not use this manager yet.
+- **Router spike:** `session/routing_spike.py` builds an ordered `ModelRouter`
+  and checks for matching known context windows. Sessions do not use it yet.
+  `agent.model` still names the first candidate. Structured output bypasses
+  the router. A partial streamed answer can be followed by the replacement's
+  full answer.
+- **Run limits:** The Runs settings have `max_turns`, `max_total_tokens`, and
+  `max_output_tokens`. Zero leaves a limit off. Spawned agents, later messages,
+  and result delivery forward the SDK invocation context. The session API
+  reports the stop reason and request usage, split by model.
+- **Retries:** The Runs settings configure attempts, exponential delays, and
+  jitter. Each agent gets a fresh strategy. Defaults are 6 attempts, 4 seconds
+  initially, 240 seconds maximum, and no jitter. Connection failures and HTTP
+  408, 409, 429, and 5xx are retryable. Client-side retries are disabled, so
+  the attempt setting is the total request budget. Retry waits appear in chat.
+  Connection failures stop after two quick retries. HTTP failures keep the
+  configured backoff. Direct compaction summary calls get two short retries.
+- **Prompt caching:** This is off by default. When enabled, the OpenAI-
+  compatible path sends a stable `agent-knots-<session_id>` key. Retention can
+  be the provider default, `in_memory`, or `24h`. Provider support varies.
+  For Mistral, explicit retention is ignored and only the stable key is sent.
+  Real Mistral requests have reported cached tokens through the session model
+  and usage report. Hits are best-effort; fresh prefixes can still report zero
+  cached tokens.
 
 ## Later evaluations
 
+- Compare the context spike with `LateCompaction` in real lead and dormant
+  sessions. Preserve transcripts, task context, and lead dormancy before
+  replacing current behavior.
+- Enable router failover only after real streaming and structured-output
+  checks. Keep candidate context windows comparable.
 - Compare `SnapshotSessionManager` with current persistence and lead
   dormancy before adopting it.
 - Consider Graph and Swarm only if they preserve worktree isolation,
@@ -90,8 +109,10 @@ The SDK evaluations below expand steps 1 and 2.
 
 ## Verification status
 
-The APIs in this document were inspected in the installed SDK. Helper model
-cleanup and cancellation are implemented. The remaining recommendations have
-not been implemented by this documentation pass.
-A complete `mistral-5-0-nano` run covered lead chat, planning, task creation,
-building, review, approval, and local merge.
+The APIs in this document were inspected in the installed SDK. Comparison
+tests cover context archiving, router failover, limit stops, nested usage,
+and transient retries. Context replacement and router adoption remain future
+work. A complete `mistral-5-0-nano` run covered lead chat, planning, task
+creation, building, review, approval, and local merge. Two small Nano requests
+accepted the prompt cache key and finished within the turn limit. Neither
+reported cached tokens, so an actual cache hit remains unverified.

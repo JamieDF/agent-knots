@@ -33,6 +33,9 @@
   without changing stored settings. Stop cancels the current turn and
   foreground work. Full session stop also cleans up background tasks and
   tracked shell processes. Event-stream disconnects only unsubscribe
+- [x] Context and reliability groundwork: offload/archive and router spikes,
+  request limits with nested usage, configurable retries, and opt-in prompt
+  caching. `LateCompaction` and current provider selection remain the defaults
 - [x] No sudo policy enforced; policies, cost display, spend cap,
   checkpoint/revert, phone push and the MCP section that didn't actually
   do anything were removed or hidden
@@ -194,9 +197,9 @@
   requests and CLI task commands omit the field. Workspace and playground
   manifest imports can populate it, and sessions apply env-mode templates for
   imported credentials
-- [ ] Strands follow-ups: context offloading and archiving, local model
-  failover, run limits, retries, and caching. See `docs/strands-features.md`
-  for the proposed order and compatibility constraints
+- [ ] Context and failover adoption: compare the spikes in real lead and
+  dormant sessions before replacing `LateCompaction` or enabling `ModelRouter`.
+  See `docs/strands-features.md` for the compatibility constraints
 - [ ] Scheduler + routines — user-configurable routines (a news digest, a
   repo check) on cron, one-shot or git-poll triggers, with an optional
   agent step and results sent to a lead or to memory

@@ -42,11 +42,13 @@ class FakeManager:
 
     def __init__(self):
         self.ran_with = None
+        self.ran_context = None
         self.sent = []
         self.modes_set = []
 
-    async def _run_agent(self, session, agent, prompt):
+    async def _run_agent(self, session, agent, prompt, invocation_context=None):
         self.ran_with = (session.id, agent, prompt)
+        self.ran_context = invocation_context
 
     async def send(self, session_id, message):
         self.sent.append((session_id, message))
@@ -93,6 +95,20 @@ class TestInProcessRuntime:
         assert session._task is not None
         await session._task  # let it run to completion
         assert mgr.ran_with == (session.id, session._agent, "do the thing")
+
+    @pytest.mark.asyncio
+    async def test_start_forwards_the_parent_invocation_context(self):
+        mgr = FakeManager()
+        runtime = InProcessRuntime(mgr)
+        session = Session(_agent=object())
+        context = object()
+
+        await runtime.start(session, {
+            "task_description": "do the thing", "invocation_context": context,
+        })
+
+        await session._task
+        assert mgr.ran_context is context
 
     @pytest.mark.asyncio
     async def test_start_without_task_description_does_nothing(self):

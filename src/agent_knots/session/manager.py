@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import threading
 import time
@@ -19,6 +20,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from agent_knots.events import Event, EventType, ToolCall, ToolResult
 from agent_knots.gitutil import (
@@ -122,6 +124,8 @@ class Session:
     working_dir: str | None = None
     tokens_used: int = 0
     cost_usd: float = 0.0
+    stop_reason: str = ""
+    request_usage: dict[str, Any] = field(default_factory=dict)
     model: str = ""
     # The provider profile this session's model came from ("primary"
     # when no profiles are saved). Display only.
@@ -219,6 +223,8 @@ class Session:
     # result, a parent's instructions). Delivered as the next turn when
     # the current one ends, so a session never runs two turns at once.
     _inbox: list[tuple[str, str]] = field(default_factory=list, repr=False)  # (message, source)
+    _inbox_invocation_contexts: list[Any] = field(default_factory=list, repr=False)
+    _last_invocation_context: Any = field(default=None, repr=False)
     # A subagent posts its result to its parent at the end of each turn,
     # unless the parent is blocking on it (spawn_agent wait=true).
     _report_to_parent: bool = field(default=True, repr=False)
@@ -356,6 +362,7 @@ class SessionManager:
         resume_history: list[dict[str, Any]] | None = None,
         resume_started_at: float | None = None,
         provider: str = "",
+        invocation_context: Any = None,
     ) -> Session:
         """Start a new Strands-powered agent session.
 
@@ -552,7 +559,9 @@ class SessionManager:
         context_tokens, _ = await asyncio.to_thread(
             runs.context_tokens, provider.model, provider.base_url, provider.api_key,
         )
-        model_instance = self._build_model_instance(provider, context_tokens=context_tokens)
+        model_instance = self._build_model_instance(
+            provider, context_tokens=context_tokens, session_id=session_id,
+        )
 
         # background_pids is created here (before the Session below exists)
         # and handed to both the shell tool closure and the Session itself
@@ -593,6 +602,7 @@ class SessionManager:
             agent_id=session_id,
             interventions=[intervention_handler],
             conversation_manager=conversation_manager,
+            retry_strategy=self._make_retry_strategy(session_id),
         )
 
         session = Session(
@@ -671,6 +681,7 @@ class SessionManager:
             "workspace_dir": resolved_working_dir or "",
             "system_prompt": full_prompt,
             "task_description": initial_message,
+            "invocation_context": invocation_context,
         })
 
         return session
@@ -918,6 +929,7 @@ class SessionManager:
 
     async def send(
         self, session_id: str, message: str, *, source: str = "user", reserved: bool = False,
+        invocation_context: Any = None,
     ) -> None:
         """Send a follow-up message to an agent session.
 
@@ -968,8 +980,12 @@ class SessionManager:
                 self.refresh_prompt(session)
 
                 session._cancel_signal.clear()
+                kwargs = (
+                    {"invocation_context": invocation_context}
+                    if invocation_context is not None else {}
+                )
                 session._task = asyncio.create_task(
-                    self._run_agent(session, session._agent, agent_message)
+                    self._run_agent(session, session._agent, agent_message, **kwargs)
                 )
         finally:
             session._starting -= 1
@@ -1042,7 +1058,9 @@ class SessionManager:
             data={"kind": kind, "outcome": outcome, "memories": items},
         ))
 
-    async def deliver(self, session_id: str, message: str, *, source: str) -> str:
+    async def deliver(
+        self, session_id: str, message: str, *, source: str, invocation_context: Any = None,
+    ) -> str:
         """Hand a session a message from another agent: start a turn now
         if it's idle, otherwise queue it for when its current turn ends.
         Returns "sent", "queued" or "gone"."""
@@ -1051,8 +1069,13 @@ class SessionManager:
             return "gone"
         if session.running:
             session._inbox.append((message, source))
+            session._inbox_invocation_contexts.append(invocation_context)
             return "queued"
-        await self.send(session_id, message, source=source)
+        kwargs = (
+            {"invocation_context": invocation_context}
+            if invocation_context is not None else {}
+        )
+        await self.send(session_id, message, source=source, **kwargs)
         return "sent"
 
     async def _report_to_parent(self, child: Session) -> None:
@@ -1078,7 +1101,13 @@ class SessionManager:
                 )
             }},
         ))
-        await self.deliver(parent.id, format_result(result), source="subagent")
+        kwargs = (
+            {"invocation_context": child._last_invocation_context}
+            if child._last_invocation_context is not None else {}
+        )
+        await self.deliver(
+            parent.id, format_result(result), source="subagent", **kwargs,
+        )
 
     def _after_turn(self, session: Session) -> None:
         """Turn-end bookkeeping: report to the parent, then run anything
@@ -1094,14 +1123,24 @@ class SessionManager:
             # that turn to end. Keeps your messages from being merged into
             # (and shown as) an agent report, and vice versa.
             source = session._inbox[0][1]
+            contexts = session._inbox_invocation_contexts
+            invocation_context = contexts[0] if contexts else None
             group: list[str] = []
             while session._inbox and session._inbox[0][1] == source:
                 group.append(session._inbox.pop(0)[0])
+                if contexts:
+                    contexts.pop(0)
             # Reserve now, synchronously: the send runs as a separate task,
             # and a message arriving before it starts must queue, not race.
             session._starting += 1
             text = "\n\n".join(group)
-            loop.create_task(self.send(session.id, text, source=source, reserved=True))
+            kwargs = (
+                {"invocation_context": invocation_context}
+                if invocation_context is not None else {}
+            )
+            loop.create_task(self.send(
+                session.id, text, source=source, reserved=True, **kwargs,
+            ))
 
     async def interrupt(self, session_id: str) -> None:
         """Cancel the agent's current turn only.
@@ -1217,16 +1256,17 @@ class SessionManager:
         session: Session,
         agent: Agent,
         prompt: str,
+        invocation_context: Any = None,
     ) -> None:
         if not session._tree_writer or not session.working_dir:
-            await self._run_agent_turn(session, agent, prompt)
+            await self._run_agent_turn(session, agent, prompt, invocation_context)
             return
         from agent_knots.review_checks import writer_tree_turn
 
         async with writer_tree_turn(session.working_dir):
             session._writer_turn_active = True
             try:
-                await self._run_agent_turn(session, agent, prompt)
+                await self._run_agent_turn(session, agent, prompt, invocation_context)
             finally:
                 session._writer_turn_active = False
 
@@ -1235,8 +1275,13 @@ class SessionManager:
         session: Session,
         agent: Agent,
         prompt: str,
+        invocation_context: Any = None,
     ) -> None:
         """Run the agent with a prompt, broadcasting events to subscribers."""
+        session.stop_reason = ""
+        session.request_usage = {}
+        session._last_invocation_context = invocation_context
+        history_size = len(getattr(agent, "messages", []) or [])
         finished = False
         try:
             session._broadcast(Event(
@@ -1246,10 +1291,17 @@ class SessionManager:
             ))
 
             chunk_state: dict[str, Any] = {}
+            from agent_knots import runs
+            from agent_knots.usage import request_report
 
-            async for chunk in agent.stream_async(
-                prompt, cancel_signal=session._cancel_signal,
-            ):
+            stream_kwargs: dict[str, Any] = {"cancel_signal": session._cancel_signal}
+            limits = runs.load().request_limits()
+            if limits:
+                stream_kwargs["limits"] = limits
+            if invocation_context is not None:
+                stream_kwargs["invocation_context"] = invocation_context
+
+            async for chunk in agent.stream_async(prompt, **stream_kwargs):
                 if session._cancel_kind is not CancelKind.NONE:
                     # Show nothing more, but let the SDK end the stream
                     # itself. Leaving it early closes the generator from
@@ -1257,10 +1309,28 @@ class SessionManager:
                     # cancel() forces the task if this takes too long.
                     continue
 
+                if isinstance(chunk, dict) and "result" in chunk:
+                    agent_result = chunk["result"]
+                    session.stop_reason = str(getattr(agent_result, "stop_reason", "") or "")
+                    context = getattr(agent_result, "invocation_context", None)
+                    session._last_invocation_context = context
+                    session.request_usage = request_report(context)
+
                 result = self._chunk_to_event(session.id, chunk, chunk_state)
                 if result is not None:
                     for event in (result if isinstance(result, list) else [result]):
                         session._broadcast(event)
+
+            if (
+                prompt
+                and session.stop_reason.startswith("limit_")
+                and len(getattr(agent, "messages", []) or []) == history_size
+                and hasattr(agent, "_append_messages")
+            ):
+                await agent._append_messages(
+                    {"role": "user", "content": [{"text": prompt}]},
+                    invocation_context=session._last_invocation_context,
+                )
 
             if session._cancel_kind is CancelKind.NONE:
                 finished = True
@@ -1273,11 +1343,19 @@ class SessionManager:
                 # EventType.ENDED is reserved for stop()/cancellation, so
                 # the frontend's composer only locks into replay mode on
                 # a real end, not after every response.
-                session._broadcast(Event(
-                    type=EventType.STATE_CHANGE,
-                    session_id=session.id,
-                    message="Agent finished.",
-                ))
+                if session.stop_reason.startswith("limit_"):
+                    label = session.stop_reason.removeprefix("limit_").replace("_", " ")
+                    session._broadcast(Event(
+                        type=EventType.STATE_CHANGE,
+                        session_id=session.id,
+                        message=f"Run limit reached: {label}. Send another message to continue.",
+                    ))
+                else:
+                    session._broadcast(Event(
+                        type=EventType.STATE_CHANGE,
+                        session_id=session.id,
+                        message="Agent finished.",
+                    ))
             elif session._cancel_kind is CancelKind.INTERRUPT:
                 session._broadcast(Event(
                     type=EventType.STATE_CHANGE,
@@ -2007,14 +2085,37 @@ class SessionManager:
             all_tools.extend(make_knowledge_tools(self, session_id, project_id, role))
         return all_tools
 
+    def _make_retry_strategy(self, session_id: str) -> Any:
+        from agent_knots import runs
+
+        def notify(attempt: int, max_attempts: int, delay: float) -> None:
+            session = self._sessions.get(session_id)
+            if session is None:
+                return
+            delay = math.ceil(delay)
+            unit = "second" if delay == 1 else "seconds"
+            session._broadcast(Event(
+                type=EventType.STATE_CHANGE,
+                session_id=session_id,
+                message=(
+                    f"Model not responding. Retrying in {delay:g} {unit} "
+                    f"(attempt {attempt} of {max_attempts})."
+                ),
+            ))
+
+        return runs.load().make_retry_strategy(on_retry=notify)
+
     @staticmethod
-    def _build_model_instance(provider: Any, *, context_tokens: int | None = None) -> Any:
+    def _build_model_instance(
+        provider: Any, *, context_tokens: int | None = None, session_id: str = "",
+    ) -> Any:
         """Strands expects a model instance, not a config dict — for
         OpenAI-compatible providers, that's OpenAIModel with client_args.
         context_tokens, if given, is the model's context size."""
+        from strands.models.model import CacheConfig
         from strands.models.openai import OpenAIModel
 
-        client_args: dict[str, Any] = {}
+        client_args: dict[str, Any] = {"max_retries": 0}
         if provider.api_key:
             client_args["api_key"] = provider.api_key
         if provider.base_url:
@@ -2023,6 +2124,17 @@ class SessionManager:
         config: dict[str, Any] = {}
         if context_tokens:
             config["context_window_limit"] = context_tokens
+        from agent_knots import runs
+
+        settings = runs.load()
+        if settings.prompt_cache:
+            retention = settings.prompt_cache_retention or None
+            if urlparse(provider.base_url or "").hostname == "api.mistral.ai":
+                retention = None
+            config["cache_config"] = CacheConfig(
+                cache_key=f"agent-knots-{session_id}" if session_id else None,
+                ttl=retention,
+            )
         return OpenAIModel(model_id=provider.model, client_args=client_args or None, **config)
 
     def _writer_busy(self, working_dir: str, own_id: str) -> bool:

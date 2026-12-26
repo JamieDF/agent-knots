@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
+from typing import Any
 
 from agent_knots.config import db_path
 from agent_knots.storage.db import get_connection
@@ -25,6 +26,34 @@ class UsageEntry:
 
 
 _write_lock = db_lock  # the shared connection's lock
+
+
+def _token_totals(usage: Any) -> dict[str, int]:
+    return {
+        "input_tokens": int(usage.get("inputTokens", 0) or 0),
+        "output_tokens": int(usage.get("outputTokens", 0) or 0),
+        "total_tokens": int(usage.get("totalTokens", 0) or 0),
+        "cached_tokens": int(usage.get("cacheReadInputTokens", 0) or 0),
+        "cache_write_tokens": int(usage.get("cacheWriteInputTokens", 0) or 0),
+    }
+
+
+def request_report(context: Any) -> dict[str, Any]:
+    """Convert an SDK invocation context into JSON-safe request usage."""
+    if context is None:
+        return {}
+    models = []
+    for row in context.usage_by_model:
+        models.append({
+            "provider": row.provider_name or "",
+            "model": row.model_id or "",
+            **_token_totals(row.usage),
+        })
+    return {
+        "turns": int(context.usage.get("turns_taken", 0) or 0),
+        **_token_totals(context.usage),
+        "models": models,
+    }
 
 
 def provider_of(model: str) -> str:

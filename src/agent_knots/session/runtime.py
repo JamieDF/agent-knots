@@ -65,8 +65,13 @@ class InProcessRuntime(SessionRuntime):
         """Fire up the agent in a background asyncio task on this process."""
         task_description = config.get("task_description", "")
         if task_description and session._agent is not None:
+            invocation_context = config.get("invocation_context")
+            kwargs = (
+                {"invocation_context": invocation_context}
+                if invocation_context is not None else {}
+            )
             session._task = asyncio.create_task(
-                self._mgr._run_agent(session, session._agent, task_description)
+                self._mgr._run_agent(session, session._agent, task_description, **kwargs)
             )
 
     async def stop(self, session: Session) -> None:

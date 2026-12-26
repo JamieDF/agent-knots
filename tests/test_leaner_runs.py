@@ -3,10 +3,13 @@ briefs, late compaction and metrics."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from typing import Any
 
+import httpx
+import openai
 import pytest
 from strands import Agent, tool
 from strands.models.model import Model
@@ -39,6 +42,131 @@ def test_run_settings_defaults_and_clamps():
     assert s.model("openai/qwen").context_tokens == 16384
     assert s.model("qwen").input_price == 0.5
     assert runs.from_dict({"tool_output_chars": 0}).tool_output_chars == 0  # 0 = never cut
+
+
+def test_request_limits_are_opt_in_and_clamped():
+    assert runs.RunSettings().request_limits() == {}
+    s = runs.from_dict({
+        "max_turns": -2,
+        "max_total_tokens": 10**12,
+        "max_output_tokens": 500,
+    })
+    assert s.max_turns == 0
+    assert s.max_total_tokens == 1_000_000_000
+    assert s.request_limits() == {
+        "total_tokens": 1_000_000_000,
+        "output_tokens": 500,
+    }
+
+
+def test_retry_and_cache_settings_defaults_and_clamps():
+    from strands.retry.backoff_strategy import BackoffContext
+
+    default = runs.RunSettings()
+    strategy = default.make_retry_strategy()
+    assert strategy._max_attempts == 6
+    assert strategy._backoff.next_delay(BackoffContext(attempt=1, elapsed=0)) == 4
+    assert strategy._backoff.next_delay(BackoffContext(attempt=2, elapsed=0)) == 8
+    assert not default.prompt_cache
+
+    custom = runs.from_dict({
+        "retry_attempts": 3,
+        "retry_initial_delay_s": 2,
+        "retry_max_delay_s": 5,
+        "retry_jitter": "full",
+        "prompt_cache": True,
+        "prompt_cache_retention": "24h",
+    })
+    strategy = custom.make_retry_strategy()
+    assert strategy._max_attempts == 3
+    assert 0 <= strategy._backoff.next_delay(BackoffContext(attempt=1, elapsed=0)) <= 2
+    assert 0 <= strategy._backoff.next_delay(BackoffContext(attempt=2, elapsed=0)) <= 4
+    assert custom.prompt_cache
+    assert custom.prompt_cache_retention == "24h"
+
+    invalid = runs.from_dict({
+        "retry_attempts": 0,
+        "retry_initial_delay_s": -1,
+        "retry_max_delay_s": -2,
+        "retry_jitter": "invalid",
+        "prompt_cache_retention": "1h",
+    })
+    assert invalid.retry_attempts == 1
+    assert invalid.retry_initial_delay_s == 0
+    assert invalid.retry_max_delay_s == 0
+    assert invalid.retry_jitter == "none"
+    assert invalid.prompt_cache_retention == ""
+
+
+def test_configured_retry_strategy_retries_a_transient_failure():
+    from strands.types.exceptions import ModelNetworkException
+
+    class FlakyModel(ScriptedModel):
+        def __init__(self):
+            super().__init__(calls=0, context=8000)
+            self.attempts = 0
+
+        async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+            self.attempts += 1
+            if self.attempts == 1:
+                raise ModelNetworkException("temporary")
+            async for event in super().stream(
+                messages, tool_specs, system_prompt, **kwargs
+            ):
+                yield event
+
+    settings = runs.from_dict({
+        "retry_attempts": 2,
+        "retry_initial_delay_s": 0,
+        "retry_max_delay_s": 0,
+    })
+    model = FlakyModel()
+    agent = Agent(
+        model=model,
+        callback_handler=None,
+        retry_strategy=settings.make_retry_strategy(),
+    )
+
+    result = agent("hello")
+
+    assert "All done." in str(result)
+    assert model.attempts == 2
+
+
+def test_prompt_cache_maps_to_the_openai_request():
+    from agent_knots.provider import ProviderConfig
+    from agent_knots.session.manager import SessionManager
+
+    provider = ProviderConfig(model="local-model", api_key="k", base_url="http://llm.lan/v1")
+    runs.save(runs.from_dict({"prompt_cache": True, "prompt_cache_retention": "24h"}))
+    model = SessionManager._build_model_instance(provider, session_id="session1")
+
+    request = model.format_request([{"role": "user", "content": [{"text": "hi"}]}])
+
+    assert request["prompt_cache_key"] == "agent-knots-session1"
+    assert request["prompt_cache_retention"] == "24h"
+
+    runs.save(runs.RunSettings())
+    model = SessionManager._build_model_instance(provider, session_id="session1")
+    request = model.format_request([{"role": "user", "content": [{"text": "hi"}]}])
+    assert "prompt_cache_key" not in request
+    assert "prompt_cache_retention" not in request
+
+
+def test_mistral_prompt_cache_ignores_explicit_retention():
+    from agent_knots.provider import ProviderConfig
+    from agent_knots.session.manager import SessionManager
+
+    provider = ProviderConfig(
+        model="mistral-5-0-nano", api_key="k", base_url="https://api.mistral.ai/v1",
+    )
+    runs.save(runs.from_dict({"prompt_cache": True, "prompt_cache_retention": "24h"}))
+    model = SessionManager._build_model_instance(provider, session_id="session1")
+
+    request = model.format_request([{"role": "user", "content": [{"text": "hi"}]}])
+
+    assert request["prompt_cache_key"] == "agent-knots-session1"
+    assert "prompt_cache_retention" not in request
 
 
 def test_context_tokens_precedence(monkeypatch):
@@ -292,7 +420,11 @@ class ScriptedModel(Model):
 
     async def stream(self, messages, tool_specs=None, system_prompt=None, **kw):
         size = sum(len(json.dumps(m)) for m in messages) // 4 + self.base
-        if system_prompt == SUMMARY_PROMPT:
+        summary_request = (system_prompt and SUMMARY_PROMPT in system_prompt) or any(
+            SUMMARY_PROMPT in b.get("text", "")
+            for m in messages[-1:] for b in m.get("content", [])
+        )
+        if summary_request:
             self.summaries += 1
             text = "## Task\nRead the files.\n## Done so far\n- read files 1..n\n## Open\n- finish"
             yield {"messageStart": {"role": "assistant"}}
@@ -378,6 +510,63 @@ def test_late_compaction_keeps_the_brief_and_recent_turns():
     compacted = [e for e in session.events if e.type == EventType.COMPACTED and "summary" in (e.data or {})]
     assert len(compacted) == cm.compactions
     assert compacted[0].data["summary"].startswith("## Task")
+
+
+def test_compaction_retries_a_transient_summary_failure(monkeypatch):
+    from strands.models.openai import OpenAIModel
+    from strands.types.exceptions import ContextWindowOverflowException
+
+    monkeypatch.setattr(
+        "agent_knots.session.context.SUMMARY_RETRY_DELAYS_S", (0, 0),
+    )
+    calls = 0
+
+    def handler(request):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                503, request=request, json={"error": {"message": "temporary"}},
+            )
+        return httpx.Response(200, request=request, json={
+            "id": "chatcmpl-summary",
+            "object": "chat.completion",
+            "created": 0,
+            "model": "fake-model",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": "## Task\nRead the files."},
+                "finish_reason": "stop",
+            }],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        })
+
+    transport = httpx.MockTransport(handler)
+    client = openai.AsyncOpenAI(
+        api_key="fake", base_url="http://model.test/v1", max_retries=0,
+        http_client=httpx.AsyncClient(transport=transport),
+    )
+    model = OpenAIModel(client=client, model_id="fake-model")
+    model.update_config(stream=False)
+    session = _Session()
+    cm = LateCompaction(session, at_percent=80, keep_recent=6)
+    messages = [
+        {"role": "user" if i % 2 == 0 else "assistant",
+         "content": [{"text": f"message {i} " + ("detail " * 100)}]}
+        for i in range(8)
+    ]
+    agent = Agent(
+        model=model, messages=messages, conversation_manager=cm, callback_handler=None,
+    )
+
+    cm.reduce_context(agent, ContextWindowOverflowException("overflow"))
+
+    assert calls == 2
+    assert cm.compactions == 1
+    assert any(
+        "## Task" in block.get("text", "")
+        for message in agent.messages for block in message["content"]
+    )
 
 
 def test_no_compaction_on_every_call_when_the_context_is_tight():
@@ -610,3 +799,62 @@ def test_calculator_and_think_definitions_are_short():
     assert set(calculator.tool_spec["inputSchema"]["json"]["properties"]) == set(
         original.calculator.tool_spec["inputSchema"]["json"]["properties"])
     assert calculator(expression="6*7")["content"][0]["text"] == "Result: 42"
+
+
+def test_context_spike_archives_the_original_tool_result(tmp_path):
+    from agent_knots.session.context_spike import build_context_manager
+
+    manager = build_context_manager(tmp_path, tool_result_tokens=100)
+    model = ScriptedModel(calls=1, context=200_000)
+    agent = Agent(
+        model=model, tools=[big_tool], context_manager=manager, callback_handler=None,
+    )
+
+    result = agent("BRIEF: keep this brief.")
+
+    assert "All done." in str(result)
+    assert "BRIEF: keep this brief." in agent.messages[0]["content"][0]["text"]
+    offloaded = [
+        item
+        for message in agent.messages
+        for block in message["content"]
+        for item in block.get("toolResult", {}).get("content", [])
+        if "offloaded" in item
+    ]
+    assert len(offloaded) == 1
+    ref = offloaded[0]["offloaded"]["ref"]
+    keys = asyncio.run(manager.archive.keys_of(ref))
+    original = asyncio.run(manager.archive.retrieve(keys[0]))
+    assert original["text"].startswith("result 0:")
+    assert len(original["text"]) > len(offloaded[0]["text"])
+    assert manager.archive_is_durable
+
+
+def test_context_spike_summarizes_late_and_preserves_the_brief(tmp_path):
+    from agent_knots.session.context_spike import build_context_manager
+
+    manager = build_context_manager(
+        tmp_path, tool_result_tokens=100_000, compact_at_percent=80, keep_recent=6,
+    )
+    model = ScriptedModel(calls=24, context=8_000)
+    agent = Agent(
+        model=model, tools=[big_tool], context_manager=manager, callback_handler=None,
+    )
+
+    result = agent("BRIEF: read every file, and never touch the tests.")
+
+    assert "All done." in str(result)
+    assert model.summaries >= 1
+    assert "BRIEF: read every file" in agent.messages[0]["content"][0]["text"]
+    summaries = [
+        block
+        for message in agent.messages
+        for block in message["content"]
+        if block.get("offloaded", {}).get("method") == "summarize"
+    ]
+    assert summaries
+    assert "## Done so far" in summaries[0]["text"]
+    ref = summaries[0]["offloaded"]["ref"]
+    keys = asyncio.run(manager.archive.keys_of(ref))
+    archived = asyncio.run(manager.archive.retrieve(keys[0]))
+    assert isinstance(archived, list) and archived
