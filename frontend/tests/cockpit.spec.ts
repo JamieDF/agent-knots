@@ -2108,7 +2108,7 @@ test.describe('setup wizard', () => {
     await authPage(page)
   })
 
-  test('shows on an unconfigured install with MiniMax preselected and no stale model id', async ({ page }) => {
+  test('shows on an unconfigured install with Custom endpoint preselected in provider-first flow', async ({ page }) => {
     const settings = await (await page.request.get(`${BASE}/api/settings`)).json()
     test.skip(settings.configured, 'server is configured — wizard would not show')
 
@@ -2116,10 +2116,15 @@ test.describe('setup wizard', () => {
     await page.waitForTimeout(600)
 
     await expect(page.locator('text=Welcome to agent-knots')).toBeVisible()
-    // Regression: AgentSettings.default_model's dataclass default
-    // ("openai/gpt-4o-mini") used to leak into the Model ID field even
-    // though the MiniMax chip was the one shown selected.
-    await expect(page.getByLabel('Model ID')).toHaveValue('minimax-m2.7')
+    // Step 1 is provider-first (Custom endpoint selected by default, no Model ID field yet).
+    await expect(page.getByRole('button', { name: /Custom endpoint/i })).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByLabel('Model ID')).toHaveCount(0)
+
+    // Switching to DeepSeek and advancing manually carries DeepSeek's suggested model, not stale defaults.
+    await page.getByRole('button', { name: /DeepSeek/i }).click()
+    await page.getByLabel('API key').fill('sk-test-key')
+    await page.getByRole('button', { name: /enter model ID manually/i }).click()
+    await expect(page.getByLabel('Model ID')).toHaveValue('deepseek-chat')
   })
 
   test('Skip stays dismissed across views and reloads without marking configured', async ({ page }) => {

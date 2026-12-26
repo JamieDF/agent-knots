@@ -6,6 +6,7 @@ Settings screen, unlike task/agent/vault which are separate domains
 with their own stores.
 """
 
+import time
 from dataclasses import asdict
 
 from fastapi import APIRouter, HTTPException
@@ -16,6 +17,7 @@ from agent_knots import usage as usage_module
 from agent_knots.cockpit.web.decorators import raises_as
 from agent_knots.cockpit.web.models import (
     AddProviderRequest,
+    ProbeProviderModelsRequest,
     SaveIntegrationsRequest,
     SaveSettingsRequest,
     UpdatePolicyRequest,
@@ -107,7 +109,11 @@ def create_router() -> APIRouter:
             "providers": _providers_to_response(s),
             "default_provider": s.default_provider,
             "routing": {
-                "lead": s.lead_provider, "agents": s.agent_provider, "offline": s.offline_policy,
+                "lead": s.lead_provider,
+                "lead_model": s.lead_model,
+                "agents": s.agent_provider,
+                "agent_model": s.agent_model,
+                "offline": s.offline_policy,
             },
             "integrations": {
                 "phone_push": s.integrations.phone_push,
@@ -176,10 +182,13 @@ def create_router() -> APIRouter:
             if profile is None:
                 profile = settings.ProviderProfile(name=name)
                 s.providers.append(profile)
+            s.agent.base_url = body.base_url
             profile.model = s.agent.default_model
-            profile.base_url = s.agent.base_url
+            profile.base_url = body.base_url
             if body.api_key and not masked_key:
                 profile.api_key = body.api_key
+            elif provider_module.is_local_base_url(body.base_url) and not body.api_key:
+                profile.api_key = ""
             s.agent.api_key = profile.api_key
             s.default_provider = name
 
@@ -243,8 +252,10 @@ def create_router() -> APIRouter:
         # Anything routed to it goes back to the default.
         if s.lead_provider == name:
             s.lead_provider = ""
+            s.lead_model = ""
         if s.agent_provider == name:
             s.agent_provider = ""
+            s.agent_model = ""
         settings.save(s)
         return {"providers": _providers_to_response(s)}
 
@@ -332,12 +343,109 @@ def create_router() -> APIRouter:
                 if value and value not in known:
                     raise HTTPException(status_code=400, detail=f"No provider named {value!r}")
                 setattr(s, field_name, value)
+        for field_name, key in (("lead_model", "lead_model"), ("agent_model", "agent_model")):
+            if key in body:
+                setattr(s, field_name, str(body[key] or "").strip())
         if "offline" in body:
             if body["offline"] not in settings.OFFLINE_POLICIES:
                 raise HTTPException(status_code=400, detail=f"offline must be one of {', '.join(settings.OFFLINE_POLICIES)}")
             s.offline_policy = body["offline"]
         settings.save(s)
-        return {"routing": {"lead": s.lead_provider, "agents": s.agent_provider, "offline": s.offline_policy}}
+        return {
+            "routing": {
+                "lead": s.lead_provider,
+                "lead_model": s.lead_model,
+                "agents": s.agent_provider,
+                "agent_model": s.agent_model,
+                "offline": s.offline_policy,
+            }
+        }
+
+    async def _fetch_models_list(base_url: str, api_key: str) -> list[dict]:
+        """Query an OpenAI-compatible GET /models endpoint, including
+        Mistral's /v1/models fallback."""
+        from openai import APIStatusError, AsyncOpenAI
+
+        resolved_url = base_url or "https://api.openai.com/v1"
+        effective_key = api_key or ("local" if provider_module.is_local_base_url(resolved_url) else "")
+        client = AsyncOpenAI(api_key=effective_key, base_url=resolved_url)
+        try:
+            response = await client.models.list()
+        except APIStatusError as e:
+            native_base_url = mistral_native_base_url(resolved_url)
+            if e.status_code != 404 or native_base_url is None:
+                raise
+            client = AsyncOpenAI(api_key=effective_key, base_url=native_base_url)
+            response = await client.models.list()
+        seen: set[str] = set()
+        models_out: list[dict] = []
+        for m in response.data:
+            mid = getattr(m, "id", "")
+            if not mid or mid in seen:
+                continue
+            seen.add(mid)
+            models_out.append({"id": mid, "owned_by": getattr(m, "owned_by", "") or ""})
+        return models_out
+
+    @router.post("/api/settings/providers/models")
+    async def probe_provider_models(body: ProbeProviderModelsRequest):
+        """Stateless provider probe & model discovery used by the Setup
+        Wizard and "+ Add provider" before saving a profile.
+
+        Distinguishes auth errors (401), endpoints without /models (422,
+        so the UI can offer manual model entry), and connection errors (502).
+        """
+        from openai import APIConnectionError, APIStatusError, APITimeoutError
+
+        base_url = body.base_url.strip()
+        api_key = body.api_key.strip()
+        label = body.provider_name.strip() or base_url or "provider"
+
+        # Allow editing a saved provider to re-probe without re-typing its key.
+        if (not api_key or _is_masked_key(api_key)) and body.provider_name.strip():
+            s = settings.load()
+            saved = next((p for p in s.providers if p.name == body.provider_name.strip()), None)
+            if saved is not None:
+                api_key = saved.api_key
+                if not base_url:
+                    base_url = saved.base_url
+
+        resolved_url = base_url or "https://api.openai.com/v1"
+        if not api_key and not provider_module.is_local_base_url(resolved_url):
+            raise HTTPException(status_code=400, detail=f"API key is required for {label}.")
+
+        started = time.monotonic()
+        try:
+            models_out = await _fetch_models_list(resolved_url, api_key)
+        except APIStatusError as e:
+            if e.status_code in (401, 403):
+                raise HTTPException(
+                    status_code=401,
+                    detail=f"API key rejected by {label} (HTTP {e.status_code}).",
+                )
+            if e.status_code in (404, 405, 501):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{label} does not expose an OpenAI-compatible /models list.",
+                )
+            raise HTTPException(
+                status_code=400,
+                detail=f"Could not list models from {label} (HTTP {e.status_code}).",
+            )
+        except (APIConnectionError, APITimeoutError, OSError) as e:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Could not reach {label}: {e}",
+            )
+        except Exception as e:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Could not list models from {label}: {e}",
+            )
+        return {
+            "models": models_out,
+            "latency_ms": round((time.monotonic() - started) * 1000),
+        }
 
     @router.get("/api/settings/providers/{name}/models")
     @raises_as(400)
@@ -355,23 +463,12 @@ def create_router() -> APIRouter:
         profile = next((p for p in s.providers if p.name == name), None)
         if profile is None:
             raise HTTPException(status_code=404, detail="Provider not found")
-        if not profile.api_key:
+        if not profile.api_key and not provider_module.is_local_base_url(profile.base_url):
             raise HTTPException(status_code=400, detail="Provider has no API key set")
 
-        from openai import APIStatusError, AsyncOpenAI
-
-        base_url = profile.base_url or "https://api.openai.com/v1"
-        client = AsyncOpenAI(api_key=profile.api_key, base_url=base_url)
         try:
-            try:
-                response = await client.models.list()
-            except APIStatusError as e:
-                native_base_url = mistral_native_base_url(base_url)
-                if e.status_code != 404 or native_base_url is None:
-                    raise
-                client = AsyncOpenAI(api_key=profile.api_key, base_url=native_base_url)
-                response = await client.models.list()
-            return {"models": [{"id": m.id, "owned_by": m.owned_by} for m in response.data]}
+            models_out = await _fetch_models_list(profile.base_url, profile.api_key)
+            return {"models": models_out}
         except Exception as e:
             raise HTTPException(
                 status_code=400,

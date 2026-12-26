@@ -33,10 +33,24 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from urllib.parse import urlparse
 
 # The name the environment-variable config goes by beside saved profiles.
 ENV_PROVIDER = "environment"
 _ENV_VARS = ("AGENT_KNOTS_MODEL", "AGENT_KNOTS_API_KEY", "AGENT_KNOTS_BASE_URL")
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
+
+
+def is_local_base_url(base_url: str | None) -> bool:
+    """Return True when base_url points at a loopback server (e.g. Ollama,
+    LM Studio, llama.cpp), which typically runs with no API key."""
+    if not base_url:
+        return False
+    try:
+        host = (urlparse(base_url).hostname or "").lower()
+    except ValueError:
+        return False
+    return host in _LOCAL_HOSTS
 
 
 @dataclass
@@ -48,7 +62,7 @@ class ProviderConfig:
 
     @property
     def is_configured(self) -> bool:
-        return bool(self.api_key)
+        return bool(self.api_key) or is_local_base_url(self.base_url)
 
 
 def resolve_provider(

@@ -2174,9 +2174,13 @@ class SessionManager:
         from strands.models.model import CacheConfig
         from strands.models.openai import OpenAIModel
 
+        from agent_knots.provider import is_local_base_url
+
         client_args: dict[str, Any] = {"max_retries": 0}
         if provider.api_key:
             client_args["api_key"] = provider.api_key
+        elif is_local_base_url(provider.base_url):
+            client_args["api_key"] = "local"
         if provider.base_url:
             client_args["base_url"] = provider.base_url
 
@@ -2365,29 +2369,37 @@ class SessionManager:
 
         Mirrors _resolve_runtime_type's pattern: most specific wins.
         """
-        from agent_knots.provider import resolve_provider_profile
+        from agent_knots.provider import resolve_provider, resolve_provider_profile
         from agent_knots.settings import load as load_settings
 
         routing = load_settings()
-        # A lead runs on the lead's provider (Settings → Models → Who
-        # runs what), when one is set.
-        if role_key == "lead" and routing.lead_provider:
-            cfg = resolve_provider_profile(routing.lead_provider)
+        # A lead runs on the lead's provider/model (Settings → Models → Who
+        # runs what), when either is set.
+        if role_key == "lead" and (routing.lead_provider or routing.lead_model):
+            cfg = (
+                resolve_provider_profile(routing.lead_provider)
+                if routing.lead_provider
+                else resolve_provider()
+            )
             if cfg:
-                return (cfg.model, cfg.api_key, cfg.base_url)
+                return (routing.lead_model or cfg.model, cfg.api_key, cfg.base_url)
 
         # Role tier — a role-triggered session (Planner/Builder/Reviewer)
-        # can specify its own provider for e.g. a cheaper review model.
+        # can specify its own provider and/or model override.
         if role_key:
             from agent_knots.workflows.store import WorkflowStore
 
             roles = WorkflowStore().for_project(project_id).roles
             role = next((r for r in roles if r.key == role_key), None)
-            if role and role.provider:
-                cfg = resolve_provider_profile(role.provider)
+            if role and (role.provider or role.model):
+                cfg = (
+                    resolve_provider_profile(role.provider)
+                    if role.provider
+                    else resolve_provider()
+                )
                 if cfg:
                     # role.model overrides the profile's model if set —
-                    # lets a role pick a profile but swap just the model.
+                    # lets a role pick a profile (or default) and swap just the model.
                     m = role.model or cfg.model
                     return (m, cfg.api_key, cfg.base_url)
 
@@ -2402,11 +2414,15 @@ class SessionManager:
                 if cfg:
                     return (cfg.model, cfg.api_key, cfg.base_url)
 
-        # Spawned agents' provider (Who runs what), for any non-lead.
-        if role_key != "lead" and routing.agent_provider:
-            cfg = resolve_provider_profile(routing.agent_provider)
+        # Spawned agents' provider/model (Who runs what), for any non-lead.
+        if role_key != "lead" and (routing.agent_provider or routing.agent_model):
+            cfg = (
+                resolve_provider_profile(routing.agent_provider)
+                if routing.agent_provider
+                else resolve_provider()
+            )
             if cfg:
-                return (cfg.model, cfg.api_key, cfg.base_url)
+                return (routing.agent_model or cfg.model, cfg.api_key, cfg.base_url)
 
         return None
 

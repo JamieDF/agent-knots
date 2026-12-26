@@ -3014,7 +3014,9 @@ class TestProvidersAndIntegrationsAPI:
     async def test_routing_saves_and_checks_names(self, authed_client):
         await authed_client.post("/api/settings/providers", json={"name": "minimax", "api_key": "k"})
         ok = await authed_client.put("/api/settings/routing", json={"lead": "minimax", "offline": "fallback"})
-        assert ok.json()["routing"] == {"lead": "minimax", "agents": "", "offline": "fallback"}
+        assert ok.json()["routing"] == {
+            "lead": "minimax", "lead_model": "", "agents": "", "agent_model": "", "offline": "fallback",
+        }
         assert (await authed_client.get("/api/settings")).json()["routing"]["lead"] == "minimax"
         assert (await authed_client.put("/api/settings/routing", json={"agents": "nope"})).status_code == 400
         assert (await authed_client.put("/api/settings/routing", json={"offline": "maybe"})).status_code == 400
@@ -3073,6 +3075,134 @@ class TestProvidersAndIntegrationsAPI:
             "https://api.mistral.ai/v1",
             "https://api.mistral.ai/openai/v1",
         ]
+
+    @pytest.mark.asyncio
+    async def test_probe_provider_models_stateless_discovery(self, authed_client, monkeypatch):
+        seen_calls = []
+
+        class FakeModels:
+            def __init__(self, api_key, base_url):
+                self.api_key = api_key
+                self.base_url = base_url
+
+            async def list(self):
+                seen_calls.append((self.api_key, self.base_url))
+                if self.api_key == "bad-key":
+                    request = Request("GET", f"{self.base_url}/models")
+                    raise APIStatusError(
+                        "Unauthorized", response=Response(401, request=request), body=None
+                    )
+                if self.base_url == "https://no-models.example.com/v1":
+                    request = Request("GET", f"{self.base_url}/models")
+                    raise APIStatusError(
+                        "Not Found", response=Response(404, request=request), body=None
+                    )
+                return SimpleNamespace(data=[
+                    SimpleNamespace(id="deepseek-chat", owned_by="deepseek"),
+                    SimpleNamespace(id="deepseek-reasoner", owned_by="deepseek"),
+                    SimpleNamespace(id="deepseek-chat", owned_by="deepseek"),
+                ])
+
+        class FakeClient:
+            def __init__(self, api_key, base_url):
+                self.models = FakeModels(api_key, base_url)
+
+        monkeypatch.setattr("openai.AsyncOpenAI", FakeClient)
+
+        # Success without saving anything
+        ok = await authed_client.post("/api/settings/providers/models", json={
+            "base_url": "https://api.deepseek.com/v1",
+            "api_key": "sk-good",
+            "provider_name": "deepseek",
+        })
+        assert ok.status_code == 200
+        body = ok.json()
+        assert body["models"] == [
+            {"id": "deepseek-chat", "owned_by": "deepseek"},
+            {"id": "deepseek-reasoner", "owned_by": "deepseek"},
+        ]
+        assert isinstance(body["latency_ms"], int)
+        # No profile was created by probing
+        assert (await authed_client.get("/api/settings")).json()["providers"] == []
+
+        # 401 key rejected
+        bad = await authed_client.post("/api/settings/providers/models", json={
+            "base_url": "https://api.deepseek.com/v1",
+            "api_key": "bad-key",
+            "provider_name": "deepseek",
+        })
+        assert bad.status_code == 401
+        assert "rejected" in bad.json()["detail"].lower()
+
+        # 422 unsupported /models endpoint (triggers manual fallback in UI)
+        no_list = await authed_client.post("/api/settings/providers/models", json={
+            "base_url": "https://no-models.example.com/v1",
+            "api_key": "sk-good",
+            "provider_name": "custom",
+        })
+        assert no_list.status_code == 422
+
+        # Missing API key on remote endpoint fails with 400
+        missing_key = await authed_client.post("/api/settings/providers/models", json={
+            "base_url": "https://api.deepseek.com/v1",
+            "api_key": "",
+            "provider_name": "deepseek",
+        })
+        assert missing_key.status_code == 400
+
+        # Local loopback server works without an API key
+        local_ok = await authed_client.post("/api/settings/providers/models", json={
+            "base_url": "http://localhost:11434/v1",
+            "api_key": "",
+            "provider_name": "ollama",
+        })
+        assert local_ok.status_code == 200
+        assert seen_calls[-1] == ("local", "http://localhost:11434/v1")
+
+    @pytest.mark.asyncio
+    async def test_setup_wizard_local_provider_without_key_marks_configured(self, authed_client):
+        resp = await authed_client.put("/api/settings", json={
+            "provider_name": "ollama",
+            "default_model": "qwen2.5-coder:14b",
+            "api_key": "",
+            "base_url": "http://localhost:11434/v1",
+            "default_mode": "agent",
+        })
+        assert resp.status_code == 200
+        assert resp.json()["configured"] is True
+        s = (await authed_client.get("/api/settings")).json()
+        assert s["configured"] is True
+        assert s["default_provider"] == "ollama"
+        assert s["providers"][0]["name"] == "ollama"
+        assert s["providers"][0]["base_url"] == "http://localhost:11434/v1"
+
+    @pytest.mark.asyncio
+    async def test_routing_persists_per_role_model_overrides(self, authed_client):
+        await authed_client.post("/api/settings/providers", json={
+            "name": "deepseek", "model": "deepseek-chat", "api_key": "k",
+            "base_url": "https://api.deepseek.com/v1",
+        })
+        resp = await authed_client.put("/api/settings/routing", json={
+            "lead": "deepseek",
+            "lead_model": "deepseek-reasoner",
+            "agents": "deepseek",
+            "agent_model": "deepseek-chat",
+        })
+        assert resp.status_code == 200
+        assert resp.json()["routing"] == {
+            "lead": "deepseek",
+            "lead_model": "deepseek-reasoner",
+            "agents": "deepseek",
+            "agent_model": "deepseek-chat",
+            "offline": "try",
+        }
+        # Deleting the provider clears both the provider and its model override
+        await authed_client.delete("/api/settings/providers/deepseek")
+        s = (await authed_client.get("/api/settings")).json()
+        assert s["routing"]["lead"] == ""
+        assert s["routing"]["lead_model"] == ""
+        assert s["routing"]["agents"] == ""
+        assert s["routing"]["agent_model"] == ""
 
     @pytest.mark.asyncio
     async def test_save_integrations_persists(self, authed_client):

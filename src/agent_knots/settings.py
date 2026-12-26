@@ -122,9 +122,13 @@ class Settings:
     finish_when: str = "manual"
     appearance: AppearanceSettings = field(default_factory=AppearanceSettings)
     # Who runs what (Settings → Models). Provider names; "" = the default.
-    # A workflow role or a workspace's provider still outranks these.
+    # Optional per-role model overrides let one provider (and API key)
+    # serve multiple models across roles. A workflow role or a workspace's
+    # provider still outranks these.
     lead_provider: str = ""
+    lead_model: str = ""
     agent_provider: str = ""
+    agent_model: str = ""
     # When the provider an agent is about to start on is offline.
     offline_policy: str = "try"
     # See MERGED_CLEANUP.
@@ -185,7 +189,9 @@ def load() -> Settings:
         finish_when=data.get("finish_when", "manual"),
         appearance=_appearance_from(data.get("appearance")),
         lead_provider=str(data.get("lead_provider") or ""),
+        lead_model=str(data.get("lead_model") or ""),
         agent_provider=str(data.get("agent_provider") or ""),
+        agent_model=str(data.get("agent_model") or ""),
         offline_policy=data.get("offline_policy") if data.get("offline_policy") in OFFLINE_POLICIES else "try",
         merged_cleanup=(
             data.get("merged_cleanup") if data.get("merged_cleanup") in MERGED_CLEANUP
@@ -208,7 +214,9 @@ def save(settings: Settings) -> None:
         "finish_when": settings.finish_when,
         "appearance": asdict(settings.appearance),
         "lead_provider": settings.lead_provider,
+        "lead_model": settings.lead_model,
         "agent_provider": settings.agent_provider,
+        "agent_model": settings.agent_model,
         "offline_policy": settings.offline_policy,
         "merged_cleanup": settings.merged_cleanup,
     }

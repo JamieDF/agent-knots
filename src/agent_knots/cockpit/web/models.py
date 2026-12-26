@@ -146,6 +146,12 @@ class AddProviderRequest(BaseModel):
     base_url: str = ""
 
 
+class ProbeProviderModelsRequest(BaseModel):
+    base_url: str = ""
+    api_key: str = ""
+    provider_name: str = ""
+
+
 class UpdatePolicyRequest(BaseModel):
     enabled: bool | None = None
     value: str | None = None

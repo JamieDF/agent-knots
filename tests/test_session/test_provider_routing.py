@@ -97,6 +97,44 @@ class TestWhoRunsWhat:
         assert SessionManager._routed_provider_name("", "ws1") == "secondary"
         assert SessionManager._resolve_provider_for_session("", "ws1")[0] == "s/model"
 
+    @pytest.mark.asyncio
+    async def test_per_role_model_overrides_reuse_one_provider_key(self, home, sessions_dir):
+        _two_profiles(
+            default_provider="primary",
+            lead_provider="primary",
+            lead_model="deepseek-reasoner",
+            agent_provider="",
+            agent_model="deepseek-coder",
+        )
+        mgr = SessionManager(sessions_dir)
+        lead = await mgr.start(role="lead", runtime_override="inprocess")
+        agent = await mgr.start(runtime_override="inprocess")
+        try:
+            assert (lead.model, lead.provider_name) == ("deepseek-reasoner", "primary")
+            assert (agent.model, agent.provider_name) == ("deepseek-coder", "primary")
+        finally:
+            await mgr.stop(lead.id)
+            await mgr.stop(agent.id)
+
+    @pytest.mark.asyncio
+    async def test_local_loopback_provider_starts_without_api_key(self, home, sessions_dir):
+        save_settings(Settings(
+            agent=AgentSettings(default_model="llama3", api_key="", base_url="http://localhost:11434/v1"),
+            providers=[
+                ProviderProfile(name="ollama", model="llama3", api_key="", base_url="http://localhost:11434/v1"),
+            ],
+            default_provider="ollama",
+        ))
+        assert provider_module.resolve_provider().is_configured is True
+        mgr = SessionManager(sessions_dir)
+        s = await mgr.start(runtime_override="inprocess")
+        try:
+            assert s.model == "llama3"
+            assert s._agent.model.client_args["api_key"] == "local"
+            assert s._agent.model.client_args["base_url"] == "http://localhost:11434/v1"
+        finally:
+            await mgr.stop(s.id)
+
 
 class TestHelperModel:
     @pytest.mark.asyncio

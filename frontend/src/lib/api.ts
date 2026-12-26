@@ -67,8 +67,14 @@ export interface ProviderInfo {
   from_env?: boolean
 }
 
-/** Who runs what. Provider names; "" = the default. */
-export interface Routing { lead: string; agents: string; offline: 'try' | 'fallback' | 'stop' }
+/** Who runs what. Provider names and optional per-role model overrides; "" = inherit default. */
+export interface Routing {
+  lead: string
+  lead_model?: string
+  agents: string
+  agent_model?: string
+  offline: 'try' | 'fallback' | 'stop'
+}
 
 export interface IntegrationsInfo {
   phone_push: boolean
@@ -561,6 +567,32 @@ export interface ProviderModel {
 
 export async function fetchProviderModels(name: string): Promise<{ models: ProviderModel[] }> {
   return apiFetch(`/api/settings/providers/${encodeURIComponent(name)}/models`)
+}
+
+export type ProbeProviderModelsResult =
+  | { ok: true; models: ProviderModel[]; latency_ms: number }
+  | { ok: false; status: number; detail: string; canManualFallback: boolean }
+
+export async function probeProviderModels(data: {
+  base_url: string
+  api_key: string
+  provider_name?: string
+}): Promise<ProbeProviderModelsResult> {
+  const res = await fetch('/api/settings/providers/models', jsonInit('POST', data))
+  const body = await res.json().catch(() => null)
+  if (res.ok) {
+    return {
+      ok: true,
+      models: Array.isArray(body?.models) ? body.models : [],
+      latency_ms: typeof body?.latency_ms === 'number' ? body.latency_ms : 0,
+    }
+  }
+  return {
+    ok: false,
+    status: res.status,
+    detail: body?.detail || `HTTP ${res.status}`,
+    canManualFallback: res.status === 422 || res.status === 404 || res.status === 405 || res.status === 501,
+  }
 }
 
 export async function updateProvider(name: string, data: { model?: string; base_url?: string; api_key?: string }): Promise<void> {
