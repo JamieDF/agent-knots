@@ -334,6 +334,30 @@ class TestTaskAPI:
         assert resp.json()["review_gate"] == "manual"
 
     @pytest.mark.asyncio
+    async def test_create_and_patch_required_credentials(self, authed_client):
+        created = await authed_client.post("/api/tasks", json={
+            "title": "Needs credentials",
+            "required_credentials": ["gh", "aws"],
+        })
+        assert created.status_code == 200
+        task_id = created.json()["id"]
+        assert created.json()["required_credentials"] == ["gh", "aws"]
+
+        updated = await authed_client.patch(
+            f"/api/tasks/{task_id}", json={"required_credentials": ["slack"]},
+        )
+        assert updated.status_code == 200
+        assert updated.json()["required_credentials"] == ["slack"]
+
+        renamed = await authed_client.patch(f"/api/tasks/{task_id}", json={"title": "Renamed"})
+        assert renamed.json()["required_credentials"] == ["slack"]
+
+        cleared = await authed_client.patch(f"/api/tasks/{task_id}", json={"required_credentials": []})
+        assert cleared.json()["required_credentials"] == []
+        refetched = await authed_client.get(f"/api/tasks/{task_id}")
+        assert refetched.json()["required_credentials"] == []
+
+    @pytest.mark.asyncio
     async def test_create_task_defaults_to_draft_status(self, authed_client):
         """New tasks start in Draft, not Open — they move to Open only
         once someone deliberately takes them out of draft."""
@@ -3932,14 +3956,18 @@ class TestRunsAPI:
     async def test_settings_round_trip_and_model_merge(self, authed_client):
         r = await authed_client.get("/api/runs/settings")
         assert r.json()["tool_output_chars"] == 8000 and r.json()["command_timeout_s"] == 120
+        assert r.json()["context_offload"] is False
+        assert r.json()["failover_provider"] == ""
         r = await authed_client.put("/api/runs/settings", json={"values": {
             "command_timeout_s": 300, "max_turns": 4, "retry_attempts": 2,
-            "prompt_cache": True,
+            "prompt_cache": True, "context_offload": True, "failover_provider": "secondary",
             "models": {"openai/qwen": {"context_tokens": 65536}}}})
         assert r.json()["command_timeout_s"] == 300
         assert r.json()["max_turns"] == 4
         assert r.json()["retry_attempts"] == 2
         assert r.json()["prompt_cache"] is True
+        assert r.json()["context_offload"] is True
+        assert r.json()["failover_provider"] == "secondary"
         assert r.json()["models"]["qwen"]["context_tokens"] == 65536
         r = await authed_client.put("/api/runs/settings", json={"values": {
             "models": {"qwen": {"input_price": 0.2}}}})

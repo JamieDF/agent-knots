@@ -124,6 +124,7 @@ def describe_task_edit(before: Task, after: Task) -> str:
     listed("out of scope", before.out_of_scope, after.out_of_scope)
     listed("step", [s.title for s in before.steps], [s.title for s in after.steps])
     listed("dependency", before.dependencies, after.dependencies)
+    listed("credential", before.required_credentials, after.required_credentials)
     if before.priority != after.priority:
         lines.append(f"- priority: {before.priority.value} → {after.priority.value}")
     if before.review_gate != after.review_gate:

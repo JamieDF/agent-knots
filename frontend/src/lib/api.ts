@@ -263,6 +263,7 @@ export async function createTask(data: {
   title: string; description?: string; priority?: string; tags?: string[]
   acceptance_criteria?: string[]; review_gate?: string; project?: string
   dependencies?: string[]; out_of_scope?: string[]; steps?: string[]; status?: string; parent?: string
+  required_credentials?: string[]
 }): Promise<TaskDetail> {
   return apiFetch('/api/tasks', jsonInit('POST', data))
 }
@@ -271,6 +272,7 @@ export async function updateTask(id: string, data: {
   status?: string; priority?: string; title?: string; description?: string; assign?: string
   tags?: string[]; acceptance_criteria?: string[]; steps?: string[]; review_gate?: string
   dependencies?: string[]; out_of_scope?: string[]; parent?: string
+  required_credentials?: string[]
 }): Promise<TaskDetail> {
   return apiFetch(`/api/tasks/${id}`, jsonInit('PATCH', data))
 }
@@ -1153,6 +1155,7 @@ export interface RunSettings {
   tool_output_chars: number
   command_timeout_s: number; command_timeout_max_s: number
   compaction: boolean; compact_at_percent: number; keep_recent_messages: number; compaction_provider: string
+  context_offload: boolean; failover_provider: string
   max_turns: number; max_total_tokens: number; max_output_tokens: number
   retry_attempts: number; retry_initial_delay_s: number; retry_max_delay_s: number; retry_jitter: string
   prompt_cache: boolean; prompt_cache_retention: string

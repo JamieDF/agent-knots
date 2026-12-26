@@ -57,6 +57,7 @@ class CreateTaskRequest(BaseModel):
     review_gate: str = "manual"
     dependencies: list = []
     out_of_scope: list = []
+    required_credentials: list = []
     steps: list = []  # step title strings
     parent: str = ""  # the task this one is part of
 
@@ -73,6 +74,7 @@ class UpdateTaskRequest(BaseModel):
     review_gate: str | None = None
     dependencies: list | None = None
     out_of_scope: list | None = None
+    required_credentials: list | None = None
     parent: str | None = None  # "" clears it
 
 

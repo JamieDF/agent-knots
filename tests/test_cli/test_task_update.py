@@ -76,3 +76,35 @@ class TestTaskUpdateAssign:
 
         task = cli_env.get_task_store().get(task_id)
         assert task.assigned_to == "agent-2"
+
+
+class TestTaskCredentials:
+    def test_create_and_replace_credentials(self, cli_env):
+        created = runner.invoke(cli_env.app, [
+            "task", "create", "Needs credentials",
+            "--credential", "gh", "--credential", "aws",
+        ])
+        assert created.exit_code == 0, created.output
+        task_id = created.output.splitlines()[0].split()[-1]
+        assert cli_env.get_task_store().get(task_id).required_credentials == ["gh", "aws"]
+
+        replaced = runner.invoke(cli_env.app, [
+            "task", "update", task_id, "--credential", "slack",
+        ])
+        assert replaced.exit_code == 0, replaced.output
+        assert cli_env.get_task_store().get(task_id).required_credentials == ["slack"]
+
+        renamed = runner.invoke(cli_env.app, ["task", "update", task_id, "--title", "Renamed"])
+        assert renamed.exit_code == 0, renamed.output
+        task = cli_env.get_task_store().get(task_id)
+        assert task.title == "Renamed"
+        assert task.required_credentials == ["slack"]
+
+    def test_clear_credentials(self, cli_env):
+        task_id = _create_task(cli_env, "Needs credentials")
+        added = runner.invoke(cli_env.app, ["task", "update", task_id, "--credential", "gh"])
+        assert added.exit_code == 0, added.output
+
+        cleared = runner.invoke(cli_env.app, ["task", "update", task_id, "--clear-credentials"])
+        assert cleared.exit_code == 0, cleared.output
+        assert cli_env.get_task_store().get(task_id).required_credentials == []

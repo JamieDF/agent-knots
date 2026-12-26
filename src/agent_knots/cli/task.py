@@ -40,6 +40,7 @@ def create(
     project: str = typer.Option("", "--project", help="Project ID."),
     tag: list[str] = typer.Option([], "--tag", help="Tags (repeatable)."),
     criteria: list[str] = typer.Option([], "--criteria", help="Acceptance criteria (repeatable)."),
+    credential: list[str] = typer.Option([], "--credential", help="Required vault credential ID (repeatable)."),
 ) -> None:
     """Create a new task."""
     from agent_knots.task.models import new_task_id
@@ -53,6 +54,7 @@ def create(
         project=project,
         tags=list(tag),
         acceptance_criteria=list(criteria),
+        required_credentials=list(credential),
     )
     store.create(task)
     typer.echo(f"Task created: {task.id}")
@@ -76,6 +78,8 @@ def show(task_id: str = typer.Argument(..., help="Task ID.")) -> None:
     typer.echo(f"  Assigned to: {task.assigned_to or '—'}")
     if task.tags:
         typer.echo(f"  Tags:        {', '.join(task.tags)}")
+    if task.required_credentials:
+        typer.echo(f"  Credentials: {', '.join(task.required_credentials)}")
     if task.description:
         typer.echo(f"  Description: {task.description}")
     if task.acceptance_criteria:
@@ -100,6 +104,12 @@ def update(
     status: str = typer.Option("", "--status", help="New status."),
     title: str = typer.Option("", "--title", help="New title."),
     assign: str | None = typer.Option(None, "--assign", help="Agent ID to assign. Pass an empty string to unassign."),
+    credential: list[str] | None = typer.Option(
+        None, "--credential", help="Replace required vault credential IDs (repeatable).",
+    ),
+    clear_credentials: bool = typer.Option(
+        False, "--clear-credentials", help="Remove all required vault credential IDs.",
+    ),
 ) -> None:
     """Update a task."""
     store = _get_task_store()
@@ -108,10 +118,22 @@ def update(
         typer.echo(f"Task {task_id!r} not found.")
         raise typer.Exit(1)
 
+    if clear_credentials and credential:
+        raise typer.BadParameter("--credential and --clear-credentials cannot be used together.")
+
+    content_dirty = False
     if status:
         task = store.set_status(task_id, TaskStatus(status))
     if title:
         task.title = title
+        content_dirty = True
+    if clear_credentials:
+        task.required_credentials = []
+        content_dirty = True
+    elif credential is not None:
+        task.required_credentials = list(credential)
+        content_dirty = True
+    if content_dirty:
         task = store.update(task)
     if assign is not None:
         task = store.assign(task_id, assign)

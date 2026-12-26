@@ -138,11 +138,14 @@ ask. See [`docs/quickstart.md`](docs/quickstart.md).
   merging locally suits a solo or local repo, a PR suits a team repo
   with a protected mainline. Either can be set to happen automatically
   as part of approving.
-- **Vault**: AES-256-GCM encrypted credential store. Manifest-imported tasks
-  can list credentials for env-mode shell injection, keeping raw values out
-  of the agent's context. Task create and edit forms omit that list.
-  Importing a manifest into your own workspace only works through the API with
-  `seed_tasks: true`. The UI has no option for it.
+- **Vault**: AES-256-GCM encrypted credential store. Tasks can list required
+  credentials in the create/edit form, API, or CLI for env-mode shell injection,
+  keeping raw values out of the agent's context. Manifest imports can populate
+  the same list. Importing a manifest into your own workspace only works through
+  the API with `seed_tasks: true`. The UI has no option for it.
+- **Optional experiments**: context offload/archive and one named failover
+  provider are available in Settings → Runs, both off by default. Failover
+  validates matching context windows before starting a task.
 - **Providers**: OpenAI, Anthropic, Ollama, MiniMax, DeepSeek, or any
   OpenAI-compatible API (a local llama.cpp or vLLM server works),
   configurable per workspace. Models that stream their reasoning show it

@@ -68,6 +68,8 @@ def test_retry_and_cache_settings_defaults_and_clamps():
     assert strategy._backoff.next_delay(BackoffContext(attempt=1, elapsed=0)) == 4
     assert strategy._backoff.next_delay(BackoffContext(attempt=2, elapsed=0)) == 8
     assert not default.prompt_cache
+    assert not default.context_offload
+    assert default.failover_provider == ""
 
     custom = runs.from_dict({
         "retry_attempts": 3,
@@ -76,6 +78,8 @@ def test_retry_and_cache_settings_defaults_and_clamps():
         "retry_jitter": "full",
         "prompt_cache": True,
         "prompt_cache_retention": "24h",
+        "context_offload": True,
+        "failover_provider": "secondary",
     })
     strategy = custom.make_retry_strategy()
     assert strategy._max_attempts == 3
@@ -83,6 +87,8 @@ def test_retry_and_cache_settings_defaults_and_clamps():
     assert 0 <= strategy._backoff.next_delay(BackoffContext(attempt=2, elapsed=0)) <= 4
     assert custom.prompt_cache
     assert custom.prompt_cache_retention == "24h"
+    assert custom.context_offload
+    assert custom.failover_provider == "secondary"
 
     invalid = runs.from_dict({
         "retry_attempts": 0,

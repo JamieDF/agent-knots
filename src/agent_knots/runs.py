@@ -64,6 +64,8 @@ class RunSettings:
     # Who writes the summary: "" = the session's own model, or a
     # provider name from Settings → Models.
     compaction_provider: str = ""
+    context_offload: bool = False
+    failover_provider: str = ""
     # For a model with no size here and none reported by its server.
     default_context_tokens: int = 32768
     max_turns: int = 0
