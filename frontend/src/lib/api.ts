@@ -217,7 +217,19 @@ export async function saveAppearance(change: Partial<Appearance>): Promise<Appea
 export async function fetchSettings(): Promise<SettingsResponse> {
   return apiFetch('/api/settings')
 }
-export async function saveSettings(s: { default_model: string; api_key: string; base_url: string; default_mode: string; wastebin_retention_days?: number; workspaces_root?: string; finish_action?: string; finish_when?: string; merged_cleanup?: string }) {
+export interface SaveSettings {
+  provider_name?: string
+  default_model: string
+  api_key: string
+  base_url: string
+  default_mode: string
+  wastebin_retention_days?: number
+  workspaces_root?: string
+  finish_action?: string
+  finish_when?: string
+  merged_cleanup?: string
+}
+export async function saveSettings(s: SaveSettings) {
   return apiFetch<any>('/api/settings', jsonInit('PUT', s))
 }
 export interface MergedCleanup {

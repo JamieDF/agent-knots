@@ -8,8 +8,22 @@
 export const PROVIDER_PRESETS: Record<string, { model: string; base_url: string }> = {
   minimax: { model: 'minimax-m2.7', base_url: 'https://api.minimax.io/v1' },
   deepseek: { model: 'deepseek-v4-flash', base_url: 'https://api.deepseek.com/v1' },
+  mistral: { model: 'mistral-5-flash', base_url: 'https://api.mistral.ai/v1' },
   openai: { model: 'gpt-4o-mini', base_url: '' },
   anthropic: { model: 'claude-sonnet-4-20250514', base_url: '' },
   ollama: { model: 'llama3', base_url: 'http://localhost:11434/v1' },
   custom: { model: '', base_url: '' },
+}
+
+function urlOrigin(value: string): string | null {
+  try { return new URL(value).origin } catch { return null }
+}
+
+/** Return the preset whose endpoint has the same origin as the saved URL. */
+export function findProviderPreset(baseUrl: string): string | undefined {
+  const origin = urlOrigin(baseUrl)
+  if (!origin) return undefined
+  return Object.entries(PROVIDER_PRESETS).find(([name, preset]) => (
+    name !== 'custom' && preset.base_url && urlOrigin(preset.base_url) === origin
+  ))?.[0]
 }

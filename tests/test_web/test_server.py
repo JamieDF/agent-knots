@@ -2834,6 +2834,130 @@ class TestMcpServersAPI:
 
 class TestProvidersAndIntegrationsAPI:
     @pytest.mark.asyncio
+    async def test_wizard_save_upserts_named_default_provider(self, authed_client):
+        from agent_knots import settings
+
+        settings.save(settings.Settings(
+            agent=settings.AgentSettings(
+                default_model="mistral-5-flash",
+                api_key="mistral-secret",
+                base_url="https://api.mistral.ai/v1",
+            ),
+            providers=[settings.ProviderProfile(
+                name="deepseek", model="deepseek-v4-flash", api_key="keep-me",
+            )],
+        ))
+        resp = await authed_client.put("/api/settings", json={
+            "provider_name": "mistral",
+            "default_model": "mistral-5-flash",
+            "api_key": "mistral-secret",
+            "base_url": "https://api.mistral.ai/v1",
+            "default_mode": "agent",
+        })
+
+        assert resp.status_code == 200
+        assert "mistral-secret" not in resp.text
+        saved = settings.load()
+        assert saved.default_provider == "mistral"
+        assert {p.name for p in saved.providers} == {"deepseek", "mistral"}
+        assert next(p for p in saved.providers if p.name == "deepseek").api_key == "keep-me"
+        assert (saved.agent.default_model, saved.agent.api_key, saved.agent.base_url) == (
+            "mistral-5-flash", "mistral-secret", "https://api.mistral.ai/v1",
+        )
+        profile = next(p for p in saved.providers if p.name == "mistral")
+        assert (profile.model, profile.api_key, profile.base_url) == (
+            "mistral-5-flash", "mistral-secret", "https://api.mistral.ai/v1",
+        )
+
+        # Reopening the wizard preserves an existing key sent back masked.
+        masked = (await authed_client.get("/api/settings")).json()["agent"]["api_key"]
+        resp = await authed_client.put("/api/settings", json={
+            "provider_name": "mistral",
+            "default_model": "mistral-5-0-nano",
+            "api_key": masked,
+            "base_url": "https://api.mistral.ai/v1",
+        })
+        assert resp.status_code == 200
+        saved = settings.load()
+        assert len(saved.providers) == 2
+        profile = next(p for p in saved.providers if p.name == "mistral")
+        assert (profile.model, profile.api_key) == ("mistral-5-0-nano", "mistral-secret")
+
+    @pytest.mark.asyncio
+    async def test_settings_save_preserves_short_masked_key(self, authed_client):
+        from agent_knots import settings
+
+        settings.save(settings.Settings(
+            agent=settings.AgentSettings(
+                default_model="old-model", api_key="key", base_url="https://old.example/v1",
+            ),
+        ))
+        masked = (await authed_client.get("/api/settings")).json()["agent"]["api_key"]
+        assert masked == "***"
+        resp = await authed_client.put("/api/settings", json={
+            "default_model": "new-model",
+            "api_key": masked,
+            "base_url": "https://new.example/v1",
+        })
+
+        assert resp.status_code == 200
+        assert settings.load().agent.api_key == "key"
+
+    @pytest.mark.asyncio
+    async def test_settings_save_without_provider_name_preserves_profiles(self, authed_client):
+        from agent_knots import settings
+
+        settings.save(settings.Settings(
+            providers=[settings.ProviderProfile(name="saved", model="old", api_key="keep-me")],
+            default_provider="saved",
+        ))
+        resp = await authed_client.put("/api/settings", json={
+            "default_model": "new", "api_key": "new-key",
+        })
+
+        assert resp.status_code == 200
+        saved = settings.load()
+        assert saved.default_provider == "saved"
+        assert [(p.name, p.model, p.api_key) for p in saved.providers] == [
+            ("saved", "old", "keep-me"),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_wizard_save_rejects_invalid_provider_name(self, authed_client):
+        for name in ("", "environment", "bad/name", "bad\\name"):
+            resp = await authed_client.put("/api/settings", json={
+                "provider_name": name, "default_model": "model", "api_key": "key",
+            })
+            assert resp.status_code == 400, name
+
+    @pytest.mark.asyncio
+    async def test_add_provider_rejects_invalid_names(self, authed_client):
+        from agent_knots import settings
+
+        for name in ("", "environment", "bad/name", "bad\\name"):
+            resp = await authed_client.post("/api/settings/providers", json={
+                "name": name, "model": "model", "api_key": "key",
+            })
+            assert resp.status_code == 400, name
+        assert settings.load().providers == []
+
+    @pytest.mark.asyncio
+    async def test_update_provider_preserves_short_masked_key(self, authed_client):
+        from agent_knots import settings
+
+        settings.save(settings.Settings(
+            agent=settings.AgentSettings(default_model="model", api_key="key"),
+            providers=[settings.ProviderProfile(name="saved", model="model", api_key="key")],
+            default_provider="saved",
+        ))
+        resp = await authed_client.patch("/api/settings/providers/saved", json={"api_key": "***"})
+
+        assert resp.status_code == 200
+        saved = settings.load()
+        assert saved.providers[0].api_key == "key"
+        assert saved.agent.api_key == "key"
+
+    @pytest.mark.asyncio
     async def test_no_providers_by_default(self, authed_client):
         resp = await authed_client.get("/api/settings")
         assert resp.json()["providers"] == []

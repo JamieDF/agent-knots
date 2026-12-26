@@ -11,6 +11,9 @@ from pydantic import BaseModel
 
 
 class SaveSettingsRequest(BaseModel):
+    # The setup wizard also creates/updates a named default profile.
+    # None preserves the legacy settings-only behavior for other callers.
+    provider_name: str | None = None
     default_model: str = "openai/gpt-4o-mini"
     api_key: str = ""
     base_url: str = ""

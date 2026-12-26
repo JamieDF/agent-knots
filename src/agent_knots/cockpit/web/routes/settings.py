@@ -26,6 +26,20 @@ from agent_knots.health import mistral_native_base_url
 from agent_knots.policies.store import PolicyStore
 
 
+def _provider_name(value: str) -> str:
+    name = value.strip()
+    if not name or name == provider_module.ENV_PROVIDER or "/" in name or "\\" in name:
+        raise HTTPException(
+            status_code=400,
+            detail="Provider name must be non-empty, valid, and not 'environment'",
+        )
+    return name
+
+
+def _is_masked_key(value: str) -> bool:
+    return "..." in value or bool(value) and set(value) == {"*"}
+
+
 def _providers_to_response(s: settings.Settings) -> list[dict]:
     """Saved provider profiles, plus (if none are saved yet but a legacy
     single-provider config already exists) a synthetic 'default' entry
@@ -152,8 +166,22 @@ def create_router() -> APIRouter:
             s.agent.runtime = body.runtime
 
         # Only update API key if a real value was provided (not masked).
-        if body.api_key and "..." not in body.api_key and not body.api_key.startswith("****"):
+        masked_key = _is_masked_key(body.api_key)
+        if body.api_key and not masked_key:
             s.agent.api_key = body.api_key
+
+        if body.provider_name is not None:
+            name = _provider_name(body.provider_name)
+            profile = next((p for p in s.providers if p.name == name), None)
+            if profile is None:
+                profile = settings.ProviderProfile(name=name)
+                s.providers.append(profile)
+            profile.model = s.agent.default_model
+            profile.base_url = s.agent.base_url
+            if body.api_key and not masked_key:
+                profile.api_key = body.api_key
+            s.agent.api_key = profile.api_key
+            s.default_provider = name
 
         if body.wastebin_retention_days is not None:
             s.wastebin.retention_days = body.wastebin_retention_days
@@ -194,10 +222,11 @@ def create_router() -> APIRouter:
         """Save a named provider profile. Doesn't touch resolve_provider()'s
         active config — only 'Set default' below does that."""
         s = settings.load()
-        if any(p.name == body.name for p in s.providers):
-            raise HTTPException(status_code=409, detail=f"Provider {body.name!r} already exists")
+        name = _provider_name(body.name)
+        if any(p.name == name for p in s.providers):
+            raise HTTPException(status_code=409, detail=f"Provider {name!r} already exists")
         s.providers.append(settings.ProviderProfile(
-            name=body.name, model=body.model, api_key=body.api_key, base_url=body.base_url,
+            name=name, model=body.model, api_key=body.api_key, base_url=body.base_url,
         ))
         settings.save(s)
         return {"providers": _providers_to_response(s)}
@@ -234,15 +263,14 @@ def create_router() -> APIRouter:
         if "base_url" in body:
             profile.base_url = body["base_url"]
         # Only update the key if a real value is provided (not masked).
-        if "api_key" in body and body["api_key"] and not body["api_key"].endswith("..."):
+        if "api_key" in body and body["api_key"] and not _is_masked_key(body["api_key"]):
             profile.api_key = body["api_key"]
         # If this provider is the active default, sync the agent config
         # so the change takes effect immediately.
         if s.default_provider == name:
             s.agent.default_model = profile.model
             s.agent.base_url = profile.base_url
-            if "api_key" in body and body["api_key"] and not body["api_key"].endswith("..."):
-                s.agent.api_key = profile.api_key
+            s.agent.api_key = profile.api_key
         settings.save(s)
         return {"providers": _providers_to_response(s)}
 
@@ -279,9 +307,7 @@ def create_router() -> APIRouter:
         env = provider_module.env_provider()
         if env is None:
             raise HTTPException(status_code=404, detail="No provider is set by environment variables")
-        name = str(body.get("name") or "").strip()
-        if not name or name == provider_module.ENV_PROVIDER:
-            raise HTTPException(status_code=400, detail="Give it a name other than 'environment'")
+        name = _provider_name(str(body.get("name") or ""))
         s = settings.load()
         if any(p.name == name for p in s.providers):
             raise HTTPException(status_code=409, detail=f"Provider {name!r} already exists")

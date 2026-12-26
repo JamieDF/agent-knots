@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Card, Chip, Field, inputStyle } from './primitives'
 import { fetchSettings, saveSettings, type SettingsResponse } from '../lib/api'
-import { PROVIDER_PRESETS } from '../lib/providerPresets'
+import { findProviderPreset, PROVIDER_PRESETS } from '../lib/providerPresets'
 import { useTheme } from '../theme/ThemeContext'
 import { resetSetupWizardSkip, skipSetupWizard } from '../lib/setup'
 
@@ -19,37 +19,28 @@ function SetupWizard({ onComplete, onSkip }: Props) {
   const [model, setModel] = useState(PROVIDER_PRESETS.minimax.model)
   const [apiKey, setApiKey] = useState('')
   const [baseUrl, setBaseUrl] = useState(PROVIDER_PRESETS.minimax.base_url)
+  const [providerName, setProviderName] = useState('minimax')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     fetchSettings().then(s => {
       setSettings(s)
-      // AgentSettings.default_model has a non-empty dataclass default
-      // ("openai/gpt-4o-mini") even on a totally fresh install, so it
-      // isn't safe to treat as "existing settings to prefill from"
-      // unless the user has actually entered something — otherwise the
-      // wizard shows the MiniMax chip selected but the stale OpenAI
-      // default sitting in the model field. base_url/api_key both
-      // default to "", so either being non-empty is a real signal even
-      // if the user hasn't finished (e.g. set a URL but no key yet).
-      if (!s.agent.base_url && !s.agent.api_key) return
-      if (s.agent.base_url) {
-        if (s.agent.base_url.includes('minimax')) setPreset('minimax')
-        else if (s.agent.base_url.includes('deepseek')) setPreset('deepseek')
-        else if (s.agent.base_url.includes('ollama')) setPreset('ollama')
-        else setPreset('custom')
-      } else {
-        setPreset('custom')
-      }
+      const active = s.providers.find(p => p.is_default && !p.from_env)
+      if (!active && !s.agent.base_url && !s.agent.api_key) return
+      const detected = findProviderPreset(s.agent.base_url) || 'custom'
+      const selected = active ? (PROVIDER_PRESETS[active.name] ? active.name : 'custom') : detected
+      setPreset(selected)
+      setProviderName(active?.name || (selected === 'custom' ? '' : selected))
       setModel(s.agent.default_model)
       setBaseUrl(s.agent.base_url)
-      setApiKey(s.agent.api_key) // masked
+      setApiKey(s.agent.api_key)
     }).catch(() => {})
   }, [])
 
   const handlePreset = (p: string) => {
     setPreset(p)
+    setProviderName(p === 'custom' ? '' : p)
     const cfg = PROVIDER_PRESETS[p]
     if (cfg) { setModel(cfg.model); setBaseUrl(cfg.base_url) }
   }
@@ -58,7 +49,7 @@ function SetupWizard({ onComplete, onSkip }: Props) {
     setError('')
     setSaving(true)
     try {
-      await saveSettings({ default_model: model, api_key: apiKey, base_url: baseUrl, default_mode: 'agent' })
+      await saveSettings({ provider_name: providerName, default_model: model, api_key: apiKey, base_url: baseUrl, default_mode: 'agent' })
       resetSetupWizardSkip()
       onComplete()
     } catch (e) {
@@ -94,6 +85,11 @@ function SetupWizard({ onComplete, onSkip }: Props) {
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {preset === 'custom' && (
+            <Field label="Provider name">
+              <input aria-label="Provider name" value={providerName} onChange={e => setProviderName(e.target.value)} placeholder="my-provider" style={inputStyle} />
+            </Field>
+          )}
           <Field label="Model ID">
             <input aria-label="Model ID" value={model} onChange={e => setModel(e.target.value)} placeholder="minimax-m2.7" style={inputStyle} />
           </Field>
@@ -103,7 +99,7 @@ function SetupWizard({ onComplete, onSkip }: Props) {
               type="password"
               value={apiKey}
               onChange={e => setApiKey(e.target.value)}
-              placeholder={settings?.agent.api_key ? '•••••••• (unchanged)' : 'sk-...'}
+              placeholder={apiKey || settings?.agent.api_key ? '•••••••• (unchanged)' : 'sk-...'}
               style={inputStyle}
             />
           </Field>
@@ -126,10 +122,10 @@ function SetupWizard({ onComplete, onSkip }: Props) {
             </button>
             <button
               onClick={handleSave}
-              disabled={saving || !model}
+              disabled={saving || !model || !providerName.trim()}
               style={{
                 flex: 2, padding: '9px 14px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 700,
-                background: 'var(--acc)', color: 'var(--acc-ink)', opacity: saving || !model ? 0.6 : 1,
+                background: 'var(--acc)', color: 'var(--acc-ink)', opacity: saving || !model || !providerName.trim() ? 0.6 : 1,
               }}
             >
               {saving ? 'Saving…' : 'Finish setup →'}
