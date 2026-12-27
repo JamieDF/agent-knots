@@ -280,6 +280,18 @@ export async function cleanupMergedWorktrees(): Promise<{ cleaned: MergedCleanup
 export async function createSession(body: { prompt: string; mode?: string; project_id?: string; task_id?: string }) {
   return apiFetch<any>('/api/sessions', jsonInit('POST', body))
 }
+export async function attachSession(
+  id: string,
+  body: { task_id?: string; create_title?: string; project_id?: string },
+): Promise<{ agent: AgentInfo; task_id: string | null }> {
+  return apiFetch(`/api/agent/${encodeURIComponent(id)}/attach`, jsonInit('POST', body))
+}
+export async function handoffSession(
+  id: string,
+  body: { project_id: string; task_id?: string; create_title?: string; mode?: string; prompt?: string },
+): Promise<{ id: string; name: string; project_id: string | null; task_id: string | null; mode: string; running: boolean }> {
+  return apiFetch(`/api/agent/${encodeURIComponent(id)}/handoff`, jsonInit('POST', body))
+}
 
 // ── tasks ───────────────────────────────────────────────────────────────────
 

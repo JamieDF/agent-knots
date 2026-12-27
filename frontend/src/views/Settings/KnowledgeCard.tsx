@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Card, Toggle, inputStyle } from '../../components/primitives'
 import {
-  fetchKnowledgeSettings, fetchSettings, saveKnowledgeSettings, testKnowledgeSummaries,
+  fetchKnowledgeSettings, fetchMemorySettings, fetchRunSettings, fetchSettings, saveKnowledgeSettings, testKnowledgeSummaries,
   type KnowledgeSettings, type ProviderInfo,
 } from '../../lib/api'
 
@@ -36,11 +36,15 @@ function Num({ label, value, step = 1, onSave }: { label: string; value: number;
 export function KnowledgeCard() {
   const [s, setS] = useState<KnowledgeSettings | null>(null)
   const [providers, setProviders] = useState<ProviderInfo[]>([])
+  const [curatorName, setCuratorName] = useState('')
+  const [helperName, setHelperName] = useState('')
   const [error, setError] = useState('')
   const [test, setTest] = useState<{ ok: boolean; ms: number; detail: string } | null>(null)
   useEffect(() => {
     fetchKnowledgeSettings().then(setS).catch(e => setError(e instanceof Error ? e.message : 'Could not load'))
     fetchSettings().then(r => setProviders(r.providers)).catch(() => {})
+    fetchMemorySettings().then(m => setCuratorName(m.curator.provider || '')).catch(() => {})
+    fetchRunSettings().then(r => setHelperName(r.compaction_provider || '')).catch(() => {})
   }, [])
   if (!s) return <Card>{error ? <span role="alert" style={{ color: 'var(--err)' }}>{error}</span> : 'Loading…'}</Card>
   const save = async (change: Parameters<typeof saveKnowledgeSettings>[0]) => {
@@ -86,7 +90,13 @@ export function KnowledgeCard() {
         <Setting name="One-line summaries" help="One model call per new or changed document, for the summary agents see in search results.">
           <Toggle checked={s.summaries} label="Summaries on" onChange={v => save({ summaries: v })} />
           <select aria-label="Summary model" style={{ ...select, maxWidth: '100%' }} value={s.summary_provider} onChange={e => { setTest(null); save({ summary_provider: e.target.value }) }}>
-            <option value="">Same as the memory curator</option>
+            <option value="">
+              {curatorName
+                ? `Same as Memory curator (${curatorName})`
+                : helperName
+                  ? `Helper model (${helperName})`
+                  : 'Same as Memory curator / Helper model'}
+            </option>
             {providers.map(p => <option key={p.name} value={p.name}>{p.name}{p.model ? ` · ${p.model}` : ''}{p.is_default ? ' (default)' : ''}</option>)}
           </select>
           <button className="btn-secondary btn-small" onClick={async () => {

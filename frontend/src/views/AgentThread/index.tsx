@@ -7,6 +7,7 @@ import {
 import { subscribeToAgent, type SSEEvent } from '../../lib/sse'
 import { Badge, Toggle, type Tone } from '../../components/primitives'
 import { shortTaskId } from '../../lib/format'
+import { AttachSessionDialog } from '../../components/AttachSessionDialog'
 import ConfirmDialog from '../../components/ConfirmDialog'
 import { AgentPromptDialog } from '../../components/PromptLayers'
 import { BrowserPanel } from './BrowserPanel'
@@ -48,6 +49,7 @@ function AgentThread() {
   const [tab, setTab] = useState<Tab>('terminal')
   const [moreOpen, setMoreOpen] = useState(false)
   const [promptOpen, setPromptOpen] = useState(false)
+  const [attachOpen, setAttachOpen] = useState<'attach' | 'handoff' | null>(null)
   // Phones show one pane at a time: the transcript or a tool.
   const [pane, setPane] = useState<'transcript' | 'tools'>('transcript')
   const [files, setFiles] = useState<FileChange[]>([])
@@ -257,8 +259,27 @@ function AgentThread() {
         <button onClick={() => navigate('/agents')} className="btn-ghost" aria-label="Back to agents">← <span className="hide-phone">Back</span></button>
         <div className="thread-title" style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontFamily: 'var(--font-mono)', fontSize: 16, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={name}>{name}</div>
-          <div style={{ fontSize: 13, color: 'var(--mut)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {task ? <Link to={`/tasks/${task.id}`}>{task.title}</Link> : 'No task'}
+          <div style={{ fontSize: 13, color: 'var(--mut)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 8 }}>
+            {task ? <Link to={`/tasks/${task.id}`}>{task.title}</Link> : <span>No task</span>}
+            {agent && !ended && agent.role !== 'lead' && !agent.advisory && (
+              !task ? (
+                <button
+                  type="button"
+                  onClick={() => setAttachOpen('attach')}
+                  style={{ fontSize: 12, fontWeight: 600, color: 'var(--acc)' }}
+                >
+                  Attach…
+                </button>
+              ) : !agent.branch ? (
+                <button
+                  type="button"
+                  onClick={() => setAttachOpen('handoff')}
+                  style={{ fontSize: 12, fontWeight: 600, color: 'var(--acc)' }}
+                >
+                  Workspace session…
+                </button>
+              ) : null
+            )}
           </div>
         </div>
         <Badge tone={state[1]}>{state[0]}</Badge>
@@ -289,6 +310,18 @@ function AgentThread() {
       </div>
 
       <AgentPromptDialog agentId={id ?? null} open={promptOpen} onClose={() => setPromptOpen(false)} />
+      {agent && attachOpen && (
+        <AttachSessionDialog
+          open
+          agent={agent}
+          initialTab={attachOpen}
+          onClose={() => setAttachOpen(null)}
+          onAttached={updated => {
+            setAgent(updated)
+            if (updated.task_id) fetchTask(updated.task_id).then(setTask).catch(() => {})
+          }}
+        />
+      )}
       <ConfirmDialog
         open={confirmDelete}
         title="Delete this session?"

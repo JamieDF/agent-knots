@@ -245,6 +245,29 @@ class TestHelperModel:
         finally:
             await mgr.stop(session.id)
 
+    def test_memory_and_knowledge_inherit_global_helper_model_when_unset(self, home):
+        from agent_knots import runs
+        from agent_knots.memory import llm
+
+        _two_profiles(default_provider="primary")
+        runs.save(runs.from_dict({"compaction_provider": "secondary"}))
+
+        # No explicit override -> inherits Helper model (secondary).
+        inherited = llm.provider_for("")
+        assert inherited is not None
+        assert inherited.model == "s/model"
+
+        # Explicit override still wins over Helper model.
+        override = llm.provider_for("primary")
+        assert override is not None
+        assert override.model == "p/model"
+
+        # Empty Helper model -> falls back to main default (primary).
+        runs.save(runs.from_dict({"compaction_provider": ""}))
+        fallback = llm.provider_for("")
+        assert fallback is not None
+        assert fallback.model == "p/model"
+
 
 class TestReliabilitySettings:
     @pytest.mark.asyncio

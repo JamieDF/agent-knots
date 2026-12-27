@@ -1747,6 +1747,141 @@ class SessionManager:
         if task:
             self._claim_task(store, task, session_id)
 
+    def attach_task(self, session_id: str, task_id: str) -> Session:
+        """Attach task (and, for scratch sessions, workspace) metadata to an
+        already-running session without changing its working directory or
+        worktree, which are bound at session start.
+
+        Validates task existence, dependencies, workspace compatibility,
+        and single-writer ownership before mutating session or task state.
+        """
+        session = self._sessions.get(session_id)
+        if session is None:
+            raise KeyError(f"Session {session_id!r} not found")
+        if session.role == "lead" or session.advisory:
+            raise ValueError("Lead and advisory sessions cannot be attached to a task.")
+        if session.task_id:
+            raise ValueError(f"Session is already attached to task {session.task_id}.")
+
+        from agent_knots.storage import project_store, task_store
+
+        store = task_store()
+        task = store.get(task_id)
+        if task is None:
+            raise KeyError(f"Task {task_id!r} not found")
+
+        unmet = store.unmet_dependencies(task)
+        if unmet:
+            blockers = ", ".join(f"{t.id} ({t.title})" for t in unmet)
+            raise ValueError(f"Cannot attach — task is blocked by unfinished dependencies: {blockers}")
+
+        conflict = next(
+            (s for s in self.active if s.id != session_id and s.task_id == task.id and not s.advisory),
+            None,
+        )
+        if conflict is not None:
+            raise ValueError(f"An agent ({conflict.id}) is already working on this task.")
+
+        task_project = task.project or ""
+        if task_project and project_store().get(task_project) is None:
+            task_project = ""
+        if session.project_id and task_project and session.project_id != task_project:
+            raise ValueError(
+                f"Task {task.id} is in workspace '{task_project}', but this session is in '{session.project_id}'."
+            )
+
+        was_scratch = not session.project_id
+        session.task_id = task.id
+        if was_scratch and task_project:
+            session.project_id = task_project
+
+        self._claim_task(store, task, session_id)
+        # Refresh task/workspace context for subsequent turns.
+        session._task_context = self._resolve_task_context(session_id, task.id, advisory=True)
+        session._previous_context = _previous_context(task.id)
+        if was_scratch and session.project_id:
+            session._workspace_context = self._build_workspace_context(session.project_id)
+            proj = project_store().get(session.project_id)
+            if proj and proj.repository:
+                note = (
+                    "This conversation started as a scratch chat and now has task metadata "
+                    f"attached ({task.id}). Its working directory is still its scratch folder, "
+                    "not the workspace repository — start a new workspace session when repo edits are needed."
+                )
+                if note not in session._prompt_notes:
+                    session._prompt_notes.append(note)
+
+        self._snapshot(session)
+        recorder = self._recorder()
+        if recorder is not None:
+            recorder.record_snapshot(session.id, self._session_meta(session))
+            recorder.flush()
+
+        suffix = " (metadata attached; working directory unchanged)" if was_scratch and session.project_id else ""
+        session._broadcast(Event(
+            type=EventType.STATE_CHANGE,
+            session_id=session.id,
+            message=f"Attached to task {task.id}: {task.title}{suffix}.",
+        ))
+        return session
+
+    async def handoff_to_workspace(
+        self,
+        session_id: str,
+        *,
+        project_id: str,
+        task_id: str | None = None,
+        mode: str = "assistant",
+        prompt: str = "",
+    ) -> Session:
+        """Start a fresh workspace-bound session (with its own repo working
+        directory / git worktree) seeded with a compact transcript summary
+        from an existing scratch conversation."""
+        source = self._sessions.get(session_id)
+        if source is None:
+            raise KeyError(f"Session {session_id!r} not found")
+
+        from agent_knots.storage import project_store
+
+        if project_store().get(project_id) is None:
+            raise KeyError(f"Workspace {project_id!r} not found")
+
+        excerpt_lines: list[str] = []
+        for evt in source._history:
+            if evt.type == EventType.USER and (evt.message or "").strip():
+                excerpt_lines.append(f"User: {evt.message.strip()}")
+            elif evt.type == EventType.MESSAGE and (evt.message or "").strip():
+                excerpt_lines.append(f"Assistant: {evt.message.strip()}")
+
+        parts: list[str] = []
+        if excerpt_lines:
+            recent = excerpt_lines[-12:]
+            transcript = "\n\n".join(recent)
+            if len(transcript) > 4000:
+                transcript = "…\n" + transcript[-4000:]
+            parts.append(
+                f"Context carried over from scratch conversation {source.name} ({source.id}):\n\n"
+                f"{transcript}"
+            )
+        if prompt.strip():
+            parts.append(prompt.strip())
+        elif not task_id and parts:
+            parts.append("Continue from the discussion above in this workspace.")
+
+        handoff_prompt = "\n\n".join(parts)
+        new_session = await self.start(
+            mode=mode,
+            task_id=task_id,
+            project_id=project_id,
+            task_description=handoff_prompt,
+        )
+        source._broadcast(Event(
+            type=EventType.STATE_CHANGE,
+            session_id=source.id,
+            message=f"Continued in workspace session {new_session.name} ({new_session.id}).",
+        ))
+        return new_session
+
     @staticmethod
     def prompt_context(session: Session) -> Any:
         """What the prompt builder (prompts.py) needs for this session."""

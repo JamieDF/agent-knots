@@ -4348,3 +4348,85 @@ class TestSessionWorkspaceAttachment:
         assert session.working_dir
         messages = [e.message for e in session._history if e.type == EventType.STATE_CHANGE]
         assert "No repo attached." in messages
+
+    @pytest.mark.asyncio
+    async def test_scratch_session_attaches_task_metadata_without_moving_workdir(
+        self, authed_client, session_manager, tmp_path, monkeypatch,
+    ):
+        self._fake_model(monkeypatch)
+        ws_dir = tmp_path / "ws-attach"
+        ws_dir.mkdir()
+        await authed_client.post(
+            "/api/workspaces",
+            json={"id": "ws-attach", "name": "Attach WS", "repository": str(ws_dir)},
+        )
+        task_id = (await authed_client.post(
+            "/api/tasks", json={"title": "Track scratch work", "project": "ws-attach", "status": "open"},
+        )).json()["id"]
+
+        created = await authed_client.post(
+            "/api/sessions", json={"prompt": "", "mode": "assistant"},
+        )
+        assert created.status_code == 200
+        sid = created.json()["id"]
+        session = session_manager.get(sid)
+        original_wd = session.working_dir
+
+        attach = await authed_client.post(f"/api/agent/{sid}/attach", json={"task_id": task_id})
+        assert attach.status_code == 200, attach.text
+        assert attach.json()["task_id"] == task_id
+        assert session.task_id == task_id
+        assert session.project_id == "ws-attach"
+        # Working directory stays bound to the scratch folder; repo edits need a workspace session.
+        assert session.working_dir == original_wd
+        assert (await authed_client.get(f"/api/tasks/{task_id}")).json()["status"] == "in_progress"
+        assert any("Attached to task" in e.message for e in session._history if e.type == EventType.STATE_CHANGE)
+
+        # Second attach on the same session is refused.
+        second_task = (await authed_client.post(
+            "/api/tasks", json={"title": "Second", "project": "ws-attach", "status": "open"},
+        )).json()["id"]
+        again = await authed_client.post(f"/api/agent/{sid}/attach", json={"task_id": second_task})
+        assert again.status_code == 400
+
+        # Creating & attaching a brand-new task directly works on a fresh scratch session.
+        fresh = (await authed_client.post("/api/sessions", json={"prompt": "", "mode": "assistant"})).json()["id"]
+        made = await authed_client.post(
+            f"/api/agent/{fresh}/attach", json={"create_title": "Freshly created", "project_id": "ws-attach"},
+        )
+        assert made.status_code == 200, made.text
+        new_tid = made.json()["task_id"]
+        assert new_tid and (await authed_client.get(f"/api/tasks/{new_tid}")).json()["title"] == "Freshly created"
+
+    @pytest.mark.asyncio
+    async def test_scratch_session_handoff_starts_workspace_session_with_context(
+        self, authed_client, session_manager, tmp_path, monkeypatch,
+    ):
+        self._fake_model(monkeypatch)
+        ws_dir = tmp_path / "ws-handoff"
+        ws_dir.mkdir()
+        await authed_client.post(
+            "/api/workspaces",
+            json={"id": "ws-handoff", "name": "Handoff WS", "repository": str(ws_dir)},
+        )
+
+        scratch_id = (await authed_client.post(
+            "/api/sessions", json={"prompt": "", "mode": "assistant"},
+        )).json()["id"]
+        scratch = session_manager.get(scratch_id)
+        scratch._broadcast(Event(type=EventType.USER, session_id=scratch_id, message="Let's fix auth"))
+        scratch._broadcast(Event(type=EventType.MESSAGE, session_id=scratch_id, message="Sounds good"))
+
+        resp = await authed_client.post(
+            f"/api/agent/{scratch_id}/handoff",
+            json={"project_id": "ws-handoff", "create_title": "Fix auth", "mode": "assistant"},
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["id"] != scratch_id
+        assert body["project_id"] == "ws-handoff"
+        assert body["task_id"]
+
+        ws_session = session_manager.get(body["id"])
+        assert ws_session.working_dir == str(ws_dir)
+        assert any("Continued in workspace session" in e.message for e in scratch._history if e.type == EventType.STATE_CHANGE)

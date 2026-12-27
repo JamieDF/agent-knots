@@ -41,6 +41,20 @@ class CreateSessionRequest(BaseModel):
     project_id: str | None = None
 
 
+class AttachSessionRequest(BaseModel):
+    task_id: str | None = None
+    create_title: str = ""
+    project_id: str = ""
+
+
+class HandoffSessionRequest(BaseModel):
+    project_id: str
+    task_id: str | None = None
+    create_title: str = ""
+    mode: str = "assistant"
+    prompt: str = ""
+
+
 class CheckpointRequest(BaseModel):
     label: str = "checkpoint"
 

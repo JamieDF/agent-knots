@@ -37,10 +37,19 @@ REASONING_ALLOWANCE = 6000
 
 
 def provider_for(name: str) -> ProviderConfig | None:
-    """The curator's provider: a saved one by name, or the main default."""
+    """Support model for memory curation, task summaries, and knowledge
+    summaries: explicit override → Settings → Runs Helper model
+    (`compaction_provider`) → main default provider."""
     if name:
         p = resolve_provider_profile(name)
         if p is not None:
+            return p
+    from agent_knots import runs
+
+    helper = runs.load().compaction_provider
+    if helper:
+        p = resolve_provider_profile(helper)
+        if p is not None and p.is_configured:
             return p
     p = resolve_provider()
     return p if p.is_configured else None
