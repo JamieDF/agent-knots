@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  deleteAgent, fetchAgentHistory, fetchAgents, fetchModelHealth, fetchSettings, interruptAgent, messageLead, openLead,
-  type AgentHistoryEntry, type AgentInfo, type ModelHealth,
-  type Plan,
+  deleteLeadSession, fetchAgents, fetchLeadSessions, fetchModelHealth, fetchSettings, interruptAgent, messageLead,
+  openLead, resumeLead, startNewLead,
+  type AgentInfo, type LeadSessionSummary, type ModelHealth, type Plan,
 } from '../../lib/api'
 import { subscribeToAgent, type SSEEvent } from '../../lib/sse'
 import { useWorkspaceScope } from '../../lib/workspaceContext'
@@ -56,7 +56,8 @@ export default function LeadChat() {
   const [pending, setPending] = useState<Pending[]>([])
   const [openDelegates, setOpenDelegates] = useState<Set<number>>(new Set())
   const [collapsedThinks, setCollapsedThinks] = useState<Set<number>>(new Set())
-  const [confirmReset, setConfirmReset] = useState(false)
+  const [confirmSwitch, setConfirmSwitch] = useState<{ kind: 'new' } | { kind: 'resume'; id: string; title: string } | null>(null)
+  const [switching, setSwitching] = useState(false)
   const [promptOpen, setPromptOpen] = useState(false)
   const [wide, setWide] = useState(() => window.innerWidth >= RAIL_BREAKPOINT)
   const counterRef = useRef(0)
@@ -187,12 +188,57 @@ export default function LeadChat() {
     inputRef.current?.focus()
   }, [lead, draft])
 
-  const reset = useCallback(async () => {
-    setConfirmReset(false)
-    if (lead) await deleteAgent(lead.id).catch(() => {})
+  const swapToLead = useCallback(async (action: () => Promise<{ lead: AgentInfo; status: string }>) => {
+    setSwitching(true)
+    setError('')
+    leadIdRef.current = null
     setLead(null)
-    await open()
-  }, [lead, open])
+    setEvents([])
+    setPending([])
+    counterRef.current = 0
+    try {
+      const res = await action()
+      leadIdRef.current = res.lead.id
+      setLead(res.lead)
+      setResumed(res.status === 'resumed')
+      setPhase('ready')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+      setPhase('error')
+    } finally {
+      setSwitching(false)
+    }
+  }, [])
+
+  const startFresh = useCallback(async () => {
+    setConfirmSwitch(null)
+    await swapToLead(() => startNewLead(workspace))
+    inputRef.current?.focus()
+  }, [workspace, swapToLead])
+
+  const switchTo = useCallback(async (sessionId: string) => {
+    setConfirmSwitch(null)
+    await swapToLead(() => resumeLead(sessionId))
+    inputRef.current?.focus()
+  }, [swapToLead])
+
+  const requestNew = useCallback(() => {
+    if (!lead || switching) return
+    if (lead.running) {
+      setConfirmSwitch({ kind: 'new' })
+    } else {
+      startFresh()
+    }
+  }, [lead, switching, startFresh])
+
+  const requestResume = useCallback((session: LeadSessionSummary) => {
+    if (switching || session.id === lead?.id) return
+    if (lead?.running) {
+      setConfirmSwitch({ kind: 'resume', id: session.id, title: session.title || 'earlier conversation' })
+    } else {
+      switchTo(session.id)
+    }
+  }, [lead, switching, switchTo])
 
   const scopeLabel = workspace || 'All workspaces'
 
@@ -216,11 +262,11 @@ export default function LeadChat() {
           <div style={{ minWidth: 0 }}>
             <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--ink)' }}>Lead</div>
             <div style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--mut)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {scopeLabel} · one conversation per workspace
+              {scopeLabel}
             </div>
           </div>
           {lead && <StatusPill running={lead.running} waiting={!!lead.pending_question} />}
-          <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             {!wide && railAgents.length + waiting.length > 0 && (
               <Link to="/agents" style={pillLink}>
                 {railAgents.length} agent{railAgents.length === 1 ? '' : 's'}{waiting.length ? ` · ${waiting.length} need${waiting.length === 1 ? 's' : ''} you` : ''}
@@ -229,8 +275,28 @@ export default function LeadChat() {
             {lead?.running && (
               <button onClick={() => lead && interruptAgent(lead.id)} style={ghostBtn}>Stop</button>
             )}
+            {lead && (
+              <button
+                onClick={requestNew}
+                disabled={switching || (empty && !lead.running)}
+                title={empty && !lead.running ? 'Already on a fresh conversation' : 'Save this conversation and start a new one'}
+                style={{
+                  ...ghostBtn,
+                  color: 'var(--acc)',
+                  borderColor: 'var(--line2)',
+                  opacity: switching || (empty && !lead.running) ? 0.55 : 1,
+                }}
+              >
+                + New chat
+              </button>
+            )}
             {lead && <button onClick={() => setPromptOpen(true)} style={linkBtn}>Prompt</button>}
-            <HistoryMenu workspace={workspace} currentId={lead?.id} onNew={lead ? () => setConfirmReset(true) : undefined} />
+            <HistoryMenu
+              workspace={workspace}
+              currentId={lead?.id}
+              onNew={lead && !(empty && !lead.running) ? requestNew : undefined}
+              onResume={requestResume}
+            />
           </div>
         </div>
 
@@ -341,14 +407,18 @@ export default function LeadChat() {
       {wide && <Rail lead={lead} agents={railAgents} waiting={waiting} providers={providers} />}
 
       <AgentPromptDialog agentId={lead?.id ?? null} open={promptOpen} onClose={() => setPromptOpen(false)} />
-      {confirmReset && (
+      {confirmSwitch && (
         <ConfirmDialog
-          open={confirmReset}
-          title="Start a new conversation?"
-          message="This ends the current lead conversation. Its transcript stays in the agents history; agents it started keep running."
-          confirmLabel="New conversation"
-          onConfirm={reset}
-          onCancel={() => setConfirmReset(false)}
+          open={!!confirmSwitch}
+          title={confirmSwitch.kind === 'new' ? 'Interrupt reply and start a new chat?' : 'Interrupt reply and switch conversations?'}
+          message={
+            confirmSwitch.kind === 'new'
+              ? 'The lead is mid-reply. Switching cancels the current turn and saves this conversation in History so you can resume it anytime.'
+              : `The lead is mid-reply. Switching cancels the current turn, saves this conversation in History, and resumes "${confirmSwitch.title}".`
+          }
+          confirmLabel={confirmSwitch.kind === 'new' ? 'New chat' : 'Switch & resume'}
+          onConfirm={() => (confirmSwitch.kind === 'new' ? startFresh() : switchTo(confirmSwitch.id))}
+          onCancel={() => setConfirmSwitch(null)}
         />
       )}
     </div>
@@ -491,39 +561,146 @@ function StatusPill({ running, waiting }: { running: boolean; waiting?: boolean 
   )
 }
 
-/** Earlier lead conversations in this scope. Each opens read-only on
- * its agent page. */
-function HistoryMenu({ workspace, currentId, onNew }: { workspace: string; currentId?: string; onNew?: () => void }) {
+/** Lead conversations in this scope (current, paused, and ended).
+ * Clicking any past conversation resumes it directly in Lead Chat. */
+function HistoryMenu({ workspace, currentId, onNew, onResume }: {
+  workspace: string
+  currentId?: string
+  onNew?: () => void
+  onResume: (session: LeadSessionSummary) => void
+}) {
   const [open, setOpen] = useState(false)
-  const [items, setItems] = useState<AgentHistoryEntry[] | null>(null)
+  const [items, setItems] = useState<LeadSessionSummary[] | null>(null)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const ref = useRef<HTMLDivElement>(null)
-  useClickOutside(ref, open, () => setOpen(false))
+  useClickOutside(ref, open, () => { setOpen(false); setConfirmDeleteId(null) })
+
+  const refresh = useCallback(() => {
+    fetchLeadSessions(workspace)
+      .then(d => setItems(d.sessions))
+      .catch(() => setItems([]))
+  }, [workspace])
+
   useEffect(() => {
     if (!open) return
-    fetchAgentHistory(workspace, 200)
-      .then(d => setItems(d.agents.filter(a => a.role === 'lead' && a.id !== currentId && (a.project_id ?? '') === (workspace || ''))))
-      .catch(() => setItems([]))
-  }, [open, workspace, currentId])
+    refresh()
+  }, [open, refresh, currentId])
+
+  const handleDelete = async (id: string) => {
+    setConfirmDeleteId(null)
+    await deleteLeadSession(id).catch(() => {})
+    setItems(prev => (prev ? prev.filter(x => x.id !== id) : prev))
+  }
+
   return (
     <div ref={ref} style={{ position: 'relative' }}>
-      <button onClick={() => setOpen(o => !o)} aria-expanded={open} style={linkBtn}>History</button>
+      <button onClick={() => setOpen(o => !o)} aria-expanded={open} style={linkBtn}>
+        History ▾
+      </button>
       {open && (
-        <div role="menu" style={{ position: 'absolute', right: 0, top: '100%', zIndex: 20, width: 280, maxHeight: 320, overflowY: 'auto', padding: 6, borderRadius: 'var(--r-sm)', background: 'var(--card)', border: 'var(--bw) solid var(--line2)', boxShadow: 'var(--shadow)' }}>
+        <div
+          role="menu"
+          aria-label="Lead conversations"
+          style={{
+            position: 'absolute', right: 0, top: '100%', marginTop: 4, zIndex: 20,
+            width: 340, maxWidth: 'calc(100vw - 32px)', maxHeight: 380, overflowY: 'auto',
+            padding: 6, borderRadius: 'var(--r-sm)', background: 'var(--card)',
+            border: 'var(--bw) solid var(--line2)', boxShadow: 'var(--shadow)',
+          }}
+        >
           {onNew && (
-            <button role="menuitem" onClick={() => { setOpen(false); onNew() }}
-              style={{ display: 'flex', width: '100%', alignItems: 'center', minHeight: 40, padding: '0 8px', borderRadius: 'var(--r-xs)', color: 'var(--acc)', fontWeight: 600, fontSize: 13, borderBottom: 'var(--bw) solid var(--line)' }}>
-              ＋ Start a new conversation
+            <button
+              role="menuitem"
+              onClick={() => { setOpen(false); onNew() }}
+              style={{
+                display: 'flex', width: '100%', alignItems: 'center', minHeight: 38,
+                padding: '0 8px', marginBottom: 4, borderRadius: 'var(--r-xs)',
+                color: 'var(--acc)', fontWeight: 600, fontSize: 13,
+                borderBottom: 'var(--bw) solid var(--line)',
+              }}
+            >
+              + Start a new chat
             </button>
           )}
           {items === null && <div style={{ ...muted, padding: 8 }}>Loading…</div>}
-          {items?.length === 0 && <div style={{ ...muted, padding: 8 }}>No earlier conversations here.</div>}
-          {items?.map(a => (
-            <Link key={a.id} role="menuitem" to={`/agent/${a.id}`}
-              style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center', minHeight: 40, padding: '0 8px', borderRadius: 'var(--r-xs)', color: 'var(--ink)', textDecoration: 'none', fontSize: 13 }}>
-              <span>Conversation from {timeAgo(a.started_at)}</span>
-              <span style={{ fontSize: 11.5, color: 'var(--mut)', fontFamily: 'var(--font-mono)' }}>{a.tokens_used.toLocaleString()} tok</span>
-            </Link>
-          ))}
+          {items?.length === 0 && <div style={{ ...muted, padding: 8 }}>No conversations here yet.</div>}
+          {items?.map(s => {
+            const isCurrent = s.id === currentId
+            const label = s.title || 'New conversation'
+            return (
+              <div
+                key={s.id}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 6,
+                  padding: '6px 8px', borderRadius: 'var(--r-xs)',
+                  background: isCurrent ? 'var(--acc-soft)' : 'transparent',
+                }}
+              >
+                <button
+                  role="menuitem"
+                  type="button"
+                  disabled={isCurrent}
+                  onClick={() => { setOpen(false); onResume(s) }}
+                  style={{
+                    flex: 1, minWidth: 0, textAlign: 'left',
+                    cursor: isCurrent ? 'default' : 'pointer',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span style={{
+                      fontSize: 13, fontWeight: isCurrent ? 700 : 500, color: 'var(--ink)',
+                      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1,
+                    }}>
+                      {label}
+                    </span>
+                    {isCurrent && <Badge tone="acc">current</Badge>}
+                  </div>
+                  <div style={{
+                    display: 'flex', alignItems: 'center', gap: 8, marginTop: 2,
+                    fontSize: 11, color: 'var(--mut)', fontFamily: 'var(--font-mono)',
+                  }}>
+                    <span>{timeAgo(s.updated_at || s.started_at)}</span>
+                    {s.message_count > 0 && <span>· {s.message_count} msg{s.message_count === 1 ? '' : 's'}</span>}
+                    {s.tokens_used > 0 && <span>· {s.tokens_used.toLocaleString()} tok</span>}
+                  </div>
+                </button>
+                {!isCurrent && (
+                  confirmDeleteId === s.id ? (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(s.id)}
+                        style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--err)', padding: '2px 5px' }}
+                      >
+                        Delete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        style={{ fontSize: 11.5, color: 'var(--mut)', padding: '2px 4px' }}
+                      >
+                        Keep
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-label={`Delete conversation ${label}`}
+                      title="Delete conversation"
+                      onClick={() => setConfirmDeleteId(s.id)}
+                      style={{
+                        flexShrink: 0, width: 24, height: 24, borderRadius: 'var(--r-xs)',
+                        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                        color: 'var(--mut)', fontSize: 12,
+                      }}
+                    >
+                      ✕
+                    </button>
+                  )
+                )}
+              </div>
+            )
+          })}
         </div>
       )}
     </div>

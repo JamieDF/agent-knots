@@ -553,3 +553,136 @@ class TestPlanApproval:
         assert [t["title"] for t in result["approved"]] == ["Add endpoint"]
         assert lead._pending_question is None
         await _stop_all(mgr)
+
+
+class TestLeadSessionSwitching:
+    @pytest.mark.asyncio
+    async def test_new_lead_shelves_previous_and_resume_switches_back(
+        self, home, sessions_dir, workspaces,
+    ):
+        from agent_knots.cockpit.web.auth import load_or_create_token
+        from agent_knots.cockpit.web.server import create_app
+        from agent_knots.config import cockpit_token_file
+
+        token = load_or_create_token(cockpit_token_file())
+        mgr = SessionManager(sessions_dir)
+        app = create_app(mgr)
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            c.cookies.set("agent-knots-session", token)
+
+            # 1. Start first lead in ws-a and give it a real conversation.
+            first_resp = await c.post("/api/lead", json={"project_id": "ws-a"})
+            assert first_resp.status_code == 200
+            first_id = first_resp.json()["lead"]["id"]
+            first_sess = mgr.get(first_id)
+            first_convo = [
+                {"role": "user", "content": [{"text": "First chat topic"}]},
+                {"role": "assistant", "content": [{"text": "First reply"}]},
+            ]
+            first_sess._agent.messages[:] = first_convo
+            first_sess._broadcast(Event(type=EventType.USER, session_id=first_id, message="First chat topic"))
+            first_sess._broadcast(Event(type=EventType.MESSAGE, session_id=first_id, message="First reply"))
+            mgr._snapshot(first_sess)
+            session_recorder().flush()
+
+            # Also open a global lead so we can verify scope filtering.
+            global_resp = await c.post("/api/lead", json={})
+            global_id = global_resp.json()["lead"]["id"]
+
+            # 2. Start a new lead in ws-a — shelves first_id as DORMANT.
+            second_resp = await c.post("/api/lead/new", json={"project_id": "ws-a"})
+            assert second_resp.status_code == 200
+            assert second_resp.json()["status"] == "started"
+            second_id = second_resp.json()["lead"]["id"]
+            assert second_id != first_id
+            assert get_session_row(db_path(), first_id)["state"] == DORMANT
+            assert wastebin_store().get(first_id) is None
+
+            second_sess = mgr.get(second_id)
+            second_convo = [
+                {"role": "user", "content": [{"text": "Second chat topic"}]},
+                {"role": "assistant", "content": [{"text": "Second reply"}]},
+            ]
+            second_sess._agent.messages[:] = second_convo
+            second_sess._broadcast(Event(type=EventType.USER, session_id=second_id, message="Second chat topic"))
+            second_sess._broadcast(Event(type=EventType.MESSAGE, session_id=second_id, message="Second reply"))
+            mgr._snapshot(second_sess)
+            session_recorder().flush()
+
+            # 3. List sessions for ws-a: both present with titles; global excluded.
+            listed = (await c.get("/api/leads/sessions?project=ws-a")).json()["sessions"]
+            by_id = {s["id"]: s for s in listed}
+            assert set(by_id) == {first_id, second_id}
+            assert global_id not in by_id
+            assert by_id[first_id]["title"] == "First chat topic"
+            assert by_id[first_id]["state"] == DORMANT
+            assert by_id[first_id]["message_count"] == 2
+            assert by_id[second_id]["title"] == "Second chat topic"
+            assert by_id[second_id]["state"] == "running"
+
+            # 4. Switch back & resume first_id directly.
+            resumed_resp = await c.post(f"/api/lead/{first_id}/resume")
+            assert resumed_resp.status_code == 200
+            assert resumed_resp.json()["status"] == "resumed"
+            assert resumed_resp.json()["lead"]["id"] == first_id
+            assert get_session_row(db_path(), second_id)["state"] == DORMANT
+
+            resumed_sess = mgr.get(first_id)
+            assert resumed_sess._agent.messages == first_convo
+            assert any(e.message == "First chat topic" for e in resumed_sess._history)
+
+            # 5. Delete the shelved second conversation.
+            del_resp = await c.delete(f"/api/lead/{second_id}")
+            assert del_resp.status_code == 200
+            listed_after = (await c.get("/api/leads/sessions?project=ws-a")).json()["sessions"]
+            assert [s["id"] for s in listed_after] == [first_id]
+            assert (await c.delete("/api/lead/nope")).status_code == 404
+            assert (await c.post("/api/lead/nope/resume")).status_code == 404
+
+        await _stop_all(mgr)
+
+    @pytest.mark.asyncio
+    async def test_new_lead_discards_blank_session_and_resumes_stopped_lead(
+        self, home, sessions_dir, workspaces,
+    ):
+        from agent_knots.cockpit.web.auth import load_or_create_token
+        from agent_knots.cockpit.web.server import create_app
+        from agent_knots.config import cockpit_token_file
+
+        token = load_or_create_token(cockpit_token_file())
+        mgr = SessionManager(sessions_dir)
+        app = create_app(mgr)
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            c.cookies.set("agent-knots-session", token)
+
+            # Blank lead discarded when clicking + New chat
+            blank_id = (await c.post("/api/lead", json={"project_id": "ws-a"})).json()["lead"]["id"]
+            fresh_id = (await c.post("/api/lead/new", json={"project_id": "ws-a"})).json()["lead"]["id"]
+            assert fresh_id != blank_id
+            listed = (await c.get("/api/leads/sessions?project=ws-a")).json()["sessions"]
+            assert [s["id"] for s in listed] == [fresh_id]
+
+            # A previously stopped (ended) lead can still be resumed cleanly
+            sess = mgr.get(fresh_id)
+            convo = [
+                {"role": "user", "content": [{"text": "Stopped earlier"}]},
+                {"role": "assistant", "content": [{"text": "Still here"}]},
+            ]
+            sess._agent.messages[:] = convo
+            sess._broadcast(Event(type=EventType.USER, session_id=fresh_id, message="Stopped earlier"))
+            sess._broadcast(Event(type=EventType.MESSAGE, session_id=fresh_id, message="Still here"))
+            mgr._snapshot(sess)
+            await mgr.stop(fresh_id)
+            assert wastebin_store().get(fresh_id) is not None
+
+            resumed = await c.post(f"/api/lead/{fresh_id}/resume")
+            assert resumed.status_code == 200
+            assert resumed.json()["status"] == "resumed"
+            assert wastebin_store().get(fresh_id) is None
+            live = mgr.get(fresh_id)
+            assert live._agent.messages == convo
+            assert all(e.type != EventType.ENDED for e in live._history)
+
+        await _stop_all(mgr)

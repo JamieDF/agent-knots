@@ -165,8 +165,39 @@ export async function fetchAgents(): Promise<{ agents: AgentInfo[] }> {
 
 /** The lead for a workspace ('' = the global lead): the running one, a
  *  resumed one, or a new one. */
-export async function openLead(projectId: string): Promise<{ lead: AgentInfo; status: 'running' | 'resumed' | 'started' }> {
-  return apiFetch('/api/lead', jsonInit('POST', { project_id: projectId || null }))
+export async function openLead(projectId: string, sessionId?: string): Promise<{ lead: AgentInfo; status: 'running' | 'resumed' | 'started' }> {
+  return apiFetch('/api/lead', jsonInit('POST', { project_id: projectId || null, ...(sessionId ? { session_id: sessionId } : {}) }))
+}
+/** Start a fresh lead conversation, shelving the current one so it can be resumed later. */
+export async function startNewLead(projectId: string): Promise<{ lead: AgentInfo; status: 'started' }> {
+  return apiFetch('/api/lead/new', jsonInit('POST', { project_id: projectId || null }))
+}
+/** Switch to and resume any saved lead conversation by id. */
+export async function resumeLead(id: string): Promise<{ lead: AgentInfo; status: 'running' | 'resumed' }> {
+  return apiFetch(`/api/lead/${encodeURIComponent(id)}/resume`, jsonInit('POST', {}))
+}
+/** Permanently delete a saved lead conversation. */
+export async function deleteLeadSession(id: string): Promise<void> {
+  await apiFetch(`/api/lead/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+export interface LeadSessionSummary {
+  id: string
+  name: string
+  title: string
+  project_id: string | null
+  state: string
+  running: boolean
+  started_at: number
+  updated_at: number
+  tokens_used: number
+  message_count: number
+}
+/** All lead conversations (current, paused, and previously ended) in a workspace scope. */
+export async function fetchLeadSessions(projectId: string): Promise<{ sessions: LeadSessionSummary[] }> {
+  const q = new URLSearchParams()
+  if (projectId) q.set('project', projectId)
+  const qs = q.toString()
+  return apiFetch(`/api/leads/sessions${qs ? `?${qs}` : ''}`)
 }
 /** Talk to a lead. Queued (not overlapped) if it's mid-turn. */
 export async function messageLead(id: string, message: string): Promise<{ status: 'sent' | 'queued' }> {

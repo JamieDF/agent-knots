@@ -748,6 +748,35 @@ class SessionManager:
             )
             recorder.flush()
 
+    async def park(self, session_id: str) -> bool:
+        """Shelve a live lead session as DORMANT so the user can start or
+        switch to another conversation and resume this one later with its
+        full transcript and model conversation intact.
+
+        Unlike stop(), this does not broadcast ENDED or write a wastebin
+        tombstone. Returns True if a live session was parked.
+        """
+        session = self._sessions.pop(session_id, None)
+        if session is None:
+            return False
+        await session.cancel(end_session=False)
+        from agent_knots.knowledge.hints import forget as kb_forget
+        from agent_knots.memory.hints import forget
+
+        forget(session_id)
+        kb_forget(session_id)
+
+        self._snapshot(session)
+        recorder = self._recorder()
+        if recorder is not None:
+            from agent_knots.session.persist import DORMANT
+
+            recorder.record_snapshot(
+                session.id, self._session_meta(session), state=DORMANT,
+            )
+            recorder.flush()
+        return True
+
     def _record_wastebin(self, session: Session) -> None:
         """Leave a tombstone for this session — otherwise stop() is the
         last anyone ever hears of it: sessions aren't persisted, so

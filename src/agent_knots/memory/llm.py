@@ -17,7 +17,12 @@ from typing import Any
 import httpx
 
 from agent_knots.memory.models import ModelError, ProbeResult
-from agent_knots.provider import ProviderConfig, resolve_provider, resolve_provider_profile
+from agent_knots.provider import (
+    ProviderConfig,
+    extract_message_text,
+    resolve_provider,
+    resolve_provider_profile,
+)
 
 # Tests swap in an httpx.MockTransport; None means real network.
 _transport: httpx.BaseTransport | None = None
@@ -95,7 +100,7 @@ def chat_json(provider: ProviderConfig, system: str, user: str, *, max_tokens: i
                 r = client.post(f"{base}/chat/completions", json=body, headers=headers)
             r.raise_for_status()
             choice = r.json()["choices"][0]
-            content = choice["message"]["content"] or ""
+            content = extract_message_text(choice["message"].get("content"))
     except httpx.HTTPStatusError as exc:
         raise ModelError(f"The curator model returned {exc.response.status_code}: "
                          f"{exc.response.text[:200]}") from exc

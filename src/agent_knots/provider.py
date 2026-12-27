@@ -53,6 +53,25 @@ def is_local_base_url(base_url: str | None) -> bool:
     return host in _LOCAL_HOSTS
 
 
+def extract_message_text(content: object) -> str:
+    """Extract plain answer text from an OpenAI-compatible message.content,
+    handling both str and structured list chunks (e.g. Mistral native /v1
+    thinking + text blocks)."""
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return str(content) if content else ""
+    parts: list[str] = []
+    for item in content:
+        if isinstance(item, str):
+            parts.append(item)
+        elif isinstance(item, dict) and item.get("type") != "thinking":
+            text = item.get("text")
+            if isinstance(text, str):
+                parts.append(text)
+    return "".join(parts)
+
+
 @dataclass
 class ProviderConfig:
     """Resolved model provider configuration."""
