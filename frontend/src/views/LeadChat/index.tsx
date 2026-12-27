@@ -7,6 +7,7 @@ import {
 } from '../../lib/api'
 import { subscribeToAgent, type SSEEvent } from '../../lib/sse'
 import { useWorkspaceScope } from '../../lib/workspaceContext'
+import { LeadMark } from '../../components/LeadMark'
 import Markdown from '../../components/Markdown'
 import { Badge, type Tone } from '../../components/primitives'
 import SetupWizard from '../../components/SetupWizard'
@@ -487,15 +488,6 @@ function StatusPill({ running, waiting }: { running: boolean; waiting?: boolean 
       fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 'var(--r-sm)',
       background: running ? 'var(--acc-soft)' : 'var(--card2)', color: running ? 'var(--acc)' : 'var(--ink2)',
     }}>{running ? '● working' : 'ready'}</span>
-  )
-}
-
-function LeadMark() {
-  return (
-    <span aria-hidden="true" style={{
-      width: 28, height: 28, borderRadius: 'var(--r-sm)', background: 'var(--acc)', color: 'var(--acc-ink)',
-      display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 13, flexShrink: 0,
-    }}>K</span>
   )
 }
 

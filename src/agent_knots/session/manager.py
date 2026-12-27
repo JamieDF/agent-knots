@@ -2172,7 +2172,6 @@ class SessionManager:
         OpenAI-compatible providers, that's OpenAIModel with client_args.
         context_tokens, if given, is the model's context size."""
         from strands.models.model import CacheConfig
-        from strands.models.openai import OpenAIModel
 
         from agent_knots.provider import is_local_base_url
 
@@ -2198,7 +2197,9 @@ class SessionManager:
                 cache_key=f"agent-knots-{session_id}" if session_id else None,
                 ttl=retention,
             )
-        return OpenAIModel(model_id=provider.model, client_args=client_args or None, **config)
+        return _build_compatible_openai_model(
+            model_id=provider.model, client_args=client_args or None, **config
+        )
 
     def _writer_busy(self, working_dir: str, own_id: str) -> bool:
         """Whether a non-advisory session working in working_dir is mid-turn,
@@ -2544,3 +2545,116 @@ def _previous_context(task_id: str | None) -> str:
     from agent_knots.session.features import inject_memory
 
     return inject_memory(task_id)
+
+
+def _extract_structured_content_parts(content: Any) -> list[tuple[str, str]]:
+    """Flatten list-typed OpenAI-compatible content (e.g. Mistral's native
+    /v1 structured thinking/text chunks) into (data_type, text) pairs so
+    Strands' streaming accumulator never tries to concatenate a list to str."""
+    if isinstance(content, str):
+        return [("text", content)] if content else []
+    if not isinstance(content, list):
+        text = str(content) if content else ""
+        return [("text", text)] if text else []
+
+    parts: list[tuple[str, str]] = []
+    for item in content:
+        if isinstance(item, str):
+            if item:
+                parts.append(("text", item))
+            continue
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("type")
+        if kind == "thinking":
+            thinking = item.get("thinking")
+            if isinstance(thinking, str) and thinking:
+                parts.append(("reasoning_content", thinking))
+            elif isinstance(thinking, list):
+                for sub in thinking:
+                    if isinstance(sub, str) and sub:
+                        parts.append(("reasoning_content", sub))
+                    elif isinstance(sub, dict):
+                        text = sub.get("text")
+                        if isinstance(text, str) and text:
+                            parts.append(("reasoning_content", text))
+        else:
+            text = item.get("text")
+            if isinstance(text, str) and text:
+                parts.append(("text", text))
+    return parts
+
+
+def _build_compatible_openai_model(**kwargs: Any) -> Any:
+    """Construct a Strands OpenAIModel that safely flattens list-typed
+    delta.content / message.content chunks (such as Mistral's native /v1
+    reasoning responses) into string reasoning/text deltas."""
+    from strands.models.openai import OpenAIModel
+
+    class _CompatibleOpenAIModel(OpenAIModel):
+        def _stream_text_content(
+            self,
+            data_type: str,
+            content: Any,
+            prev_data_type: str | None,
+            deferred: list[tuple[str, str]],
+        ) -> tuple[list[Any], str | None]:
+            if isinstance(content, str):
+                return super()._stream_text_content(data_type, content, prev_data_type, deferred)
+            all_chunks: list[Any] = []
+            current_type = prev_data_type
+            for part_type, text in _extract_structured_content_parts(content):
+                effective_type = part_type if data_type == "text" else data_type
+                chunks, current_type = super()._stream_text_content(
+                    effective_type, text, current_type, deferred
+                )
+                all_chunks.extend(chunks)
+            return all_chunks, current_type
+
+        def _format_non_streaming_response(self, response: Any) -> list[Any]:
+            choices = getattr(response, "choices", None) or []
+            choice = choices[0] if choices else None
+            message = getattr(choice, "message", None)
+            content = getattr(message, "content", None)
+            if not isinstance(content, list):
+                return super()._format_non_streaming_response(response)
+            chunks = [self.format_chunk({"chunk_type": "message_start"})]
+            reasoning_parts: list[str] = []
+            text_parts: list[str] = []
+            extra_reasoning = getattr(message, "reasoning_content", None) or getattr(message, "reasoning", None)
+            if isinstance(extra_reasoning, str) and extra_reasoning:
+                reasoning_parts.append(extra_reasoning)
+            for part_type, text in _extract_structured_content_parts(content):
+                if part_type == "reasoning_content":
+                    reasoning_parts.append(text)
+                else:
+                    text_parts.append(text)
+            if reasoning_parts:
+                chunks.append(self.format_chunk({"chunk_type": "content_start", "data_type": "reasoning_content"}))
+                chunks.append(self.format_chunk({
+                    "chunk_type": "content_delta",
+                    "data_type": "reasoning_content",
+                    "data": "".join(reasoning_parts),
+                }))
+                chunks.append(self.format_chunk({"chunk_type": "content_stop", "data_type": "reasoning_content"}))
+            if text_parts:
+                chunks.append(self.format_chunk({"chunk_type": "content_start", "data_type": "text"}))
+                chunks.append(self.format_chunk({
+                    "chunk_type": "content_delta",
+                    "data_type": "text",
+                    "data": "".join(text_parts),
+                }))
+                chunks.append(self.format_chunk({"chunk_type": "content_stop", "data_type": "text"}))
+            for tool_call in getattr(message, "tool_calls", None) or []:
+                chunks.append(self.format_chunk({"chunk_type": "content_start", "data_type": "tool", "data": tool_call}))
+                chunks.append(self.format_chunk({"chunk_type": "content_delta", "data_type": "tool", "data": tool_call}))
+                chunks.append(self.format_chunk({"chunk_type": "content_stop", "data_type": "tool"}))
+            chunks.append(self.format_chunk({
+                "chunk_type": "message_stop",
+                "data": getattr(choice, "finish_reason", None) or "end_turn",
+            }))
+            if usage := getattr(response, "usage", None):
+                chunks.append(self.format_chunk({"chunk_type": "metadata", "data": usage}))
+            return chunks
+
+    return _CompatibleOpenAIModel(**kwargs)

@@ -135,6 +135,48 @@ class TestWhoRunsWhat:
         finally:
             await mgr.stop(s.id)
 
+    def test_structured_list_delta_content_flattens_thinking_and_text(self):
+        """Regression: Mistral's native /v1 endpoint streams list-typed
+        delta.content blocks (thinking + text), which previously crashed
+        Strands' streaming accumulator with
+        `TypeError: can only concatenate str (not "list") to str`."""
+        from types import SimpleNamespace
+
+        from strands.event_loop.streaming import handle_content_block_delta
+
+        from agent_knots.session.manager import _build_compatible_openai_model
+
+        model = _build_compatible_openai_model(model_id="mistral-5-flash")
+        deferred: list[tuple[str, str]] = []
+        raw_list = [
+            {"type": "thinking", "thinking": [{"type": "text", "text": "Plan first. "}]},
+            {"type": "text", "text": "Hello!"},
+        ]
+        chunks, data_type = model._stream_text_content("text", raw_list, None, deferred)
+        assert data_type == "text"
+
+        state: dict = {"text": "", "current_tool_use": {}}
+        for chunk in chunks:
+            if "contentBlockDelta" in chunk:
+                state, _ = handle_content_block_delta(chunk["contentBlockDelta"], state)
+        assert state["reasoningText"] == "Plan first. "
+        assert state["text"] == "Hello!"
+
+        # Non-streaming response with list content also normalizes cleanly.
+        resp = SimpleNamespace(
+            choices=[SimpleNamespace(
+                message=SimpleNamespace(content=raw_list, tool_calls=None),
+                finish_reason="stop",
+            )],
+            usage=None,
+        )
+        non_stream_chunks = model._format_non_streaming_response(resp)
+        deltas = [c["contentBlockDelta"]["delta"] for c in non_stream_chunks if "contentBlockDelta" in c]
+        assert deltas == [
+            {"reasoningContent": {"text": "Plan first. "}},
+            {"text": "Hello!"},
+        ]
+
 
 class TestHelperModel:
     @pytest.mark.asyncio

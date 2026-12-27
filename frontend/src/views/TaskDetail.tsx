@@ -12,6 +12,7 @@ import { createdByLabel, shortTaskId, timeAgo } from '../lib/format'
 import { useClickOutside } from '../lib/useClickOutside'
 import { Badge, Card, Spinner } from '../components/primitives'
 import DeskLayout from '../components/DeskLayout'
+import { LeadMark } from '../components/LeadMark'
 import Markdown from '../components/Markdown'
 import TaskHeader from './tasks/TaskHeader'
 
@@ -462,14 +463,15 @@ function whoLabel(caller: string): string {
 function Avatar({ who, tone }: { who: string; tone?: string }) {
   const label = whoLabel(who)
   const lead = label === 'the lead', you = label === 'you'
+  if (lead) return <LeadMark size={28} border={tone ? `2px solid ${tone}` : undefined} />
   return (
     <span aria-hidden="true" style={{
-      width: 28, height: 28, flex: 'none', borderRadius: lead ? 'var(--r-sm)' : '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-      fontSize: 12, fontWeight: 700, fontFamily: you || lead ? undefined : 'var(--font-mono)',
-      background: lead ? 'var(--acc)' : you ? 'var(--acc-soft)' : 'var(--card2)',
-      color: lead ? 'var(--acc-ink)' : 'var(--ink)',
-      border: tone ? `2px solid ${tone}` : you || lead ? 'none' : 'var(--bw) solid var(--line2)',
-    }}>{lead ? 'K' : you ? 'Y' : label[0]?.toUpperCase()}</span>
+      width: 28, height: 28, flex: 'none', borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+      fontSize: 12, fontWeight: 700, fontFamily: you ? undefined : 'var(--font-mono)',
+      background: you ? 'var(--acc-soft)' : 'var(--card2)',
+      color: 'var(--ink)',
+      border: tone ? `2px solid ${tone}` : you ? 'none' : 'var(--bw) solid var(--line2)',
+    }}>{you ? 'Y' : label[0]?.toUpperCase()}</span>
   )
 }
 

@@ -72,7 +72,7 @@ export const PROVIDER_CATALOG: ProviderPreset[] = [
     label: 'Mistral',
     group: 'cloud',
     description: 'Mistral, Devstral & Codestral',
-    base_url: 'https://api.mistral.ai/v1',
+    base_url: 'https://api.mistral.ai/openai/v1',
     model: 'mistral-5-flash',
     needsKey: true,
     keyPlaceholder: 'sk-...',
