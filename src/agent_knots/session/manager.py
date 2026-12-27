@@ -748,6 +748,35 @@ class SessionManager:
             )
             recorder.flush()
 
+    async def park(self, session_id: str) -> bool:
+        """Shelve a live lead session as DORMANT so the user can start or
+        switch to another conversation and resume this one later with its
+        full transcript and model conversation intact.
+
+        Unlike stop(), this does not broadcast ENDED or write a wastebin
+        tombstone. Returns True if a live session was parked.
+        """
+        session = self._sessions.pop(session_id, None)
+        if session is None:
+            return False
+        await session.cancel(end_session=False)
+        from agent_knots.knowledge.hints import forget as kb_forget
+        from agent_knots.memory.hints import forget
+
+        forget(session_id)
+        kb_forget(session_id)
+
+        self._snapshot(session)
+        recorder = self._recorder()
+        if recorder is not None:
+            from agent_knots.session.persist import DORMANT
+
+            recorder.record_snapshot(
+                session.id, self._session_meta(session), state=DORMANT,
+            )
+            recorder.flush()
+        return True
+
     def _record_wastebin(self, session: Session) -> None:
         """Leave a tombstone for this session — otherwise stop() is the
         last anyone ever hears of it: sessions aren't persisted, so
@@ -1718,6 +1747,141 @@ class SessionManager:
         if task:
             self._claim_task(store, task, session_id)
 
+    def attach_task(self, session_id: str, task_id: str) -> Session:
+        """Attach task (and, for scratch sessions, workspace) metadata to an
+        already-running session without changing its working directory or
+        worktree, which are bound at session start.
+
+        Validates task existence, dependencies, workspace compatibility,
+        and single-writer ownership before mutating session or task state.
+        """
+        session = self._sessions.get(session_id)
+        if session is None:
+            raise KeyError(f"Session {session_id!r} not found")
+        if session.role == "lead" or session.advisory:
+            raise ValueError("Lead and advisory sessions cannot be attached to a task.")
+        if session.task_id:
+            raise ValueError(f"Session is already attached to task {session.task_id}.")
+
+        from agent_knots.storage import project_store, task_store
+
+        store = task_store()
+        task = store.get(task_id)
+        if task is None:
+            raise KeyError(f"Task {task_id!r} not found")
+
+        unmet = store.unmet_dependencies(task)
+        if unmet:
+            blockers = ", ".join(f"{t.id} ({t.title})" for t in unmet)
+            raise ValueError(f"Cannot attach — task is blocked by unfinished dependencies: {blockers}")
+
+        conflict = next(
+            (s for s in self.active if s.id != session_id and s.task_id == task.id and not s.advisory),
+            None,
+        )
+        if conflict is not None:
+            raise ValueError(f"An agent ({conflict.id}) is already working on this task.")
+
+        task_project = task.project or ""
+        if task_project and project_store().get(task_project) is None:
+            task_project = ""
+        if session.project_id and task_project and session.project_id != task_project:
+            raise ValueError(
+                f"Task {task.id} is in workspace '{task_project}', but this session is in '{session.project_id}'."
+            )
+
+        was_scratch = not session.project_id
+        session.task_id = task.id
+        if was_scratch and task_project:
+            session.project_id = task_project
+
+        self._claim_task(store, task, session_id)
+        # Refresh task/workspace context for subsequent turns.
+        session._task_context = self._resolve_task_context(session_id, task.id, advisory=True)
+        session._previous_context = _previous_context(task.id)
+        if was_scratch and session.project_id:
+            session._workspace_context = self._build_workspace_context(session.project_id)
+            proj = project_store().get(session.project_id)
+            if proj and proj.repository:
+                note = (
+                    "This conversation started as a scratch chat and now has task metadata "
+                    f"attached ({task.id}). Its working directory is still its scratch folder, "
+                    "not the workspace repository — start a new workspace session when repo edits are needed."
+                )
+                if note not in session._prompt_notes:
+                    session._prompt_notes.append(note)
+
+        self._snapshot(session)
+        recorder = self._recorder()
+        if recorder is not None:
+            recorder.record_snapshot(session.id, self._session_meta(session))
+            recorder.flush()
+
+        suffix = " (metadata attached; working directory unchanged)" if was_scratch and session.project_id else ""
+        session._broadcast(Event(
+            type=EventType.STATE_CHANGE,
+            session_id=session.id,
+            message=f"Attached to task {task.id}: {task.title}{suffix}.",
+        ))
+        return session
+
+    async def handoff_to_workspace(
+        self,
+        session_id: str,
+        *,
+        project_id: str,
+        task_id: str | None = None,
+        mode: str = "assistant",
+        prompt: str = "",
+    ) -> Session:
+        """Start a fresh workspace-bound session (with its own repo working
+        directory / git worktree) seeded with a compact transcript summary
+        from an existing scratch conversation."""
+        source = self._sessions.get(session_id)
+        if source is None:
+            raise KeyError(f"Session {session_id!r} not found")
+
+        from agent_knots.storage import project_store
+
+        if project_store().get(project_id) is None:
+            raise KeyError(f"Workspace {project_id!r} not found")
+
+        excerpt_lines: list[str] = []
+        for evt in source._history:
+            if evt.type == EventType.USER and (evt.message or "").strip():
+                excerpt_lines.append(f"User: {evt.message.strip()}")
+            elif evt.type == EventType.MESSAGE and (evt.message or "").strip():
+                excerpt_lines.append(f"Assistant: {evt.message.strip()}")
+
+        parts: list[str] = []
+        if excerpt_lines:
+            recent = excerpt_lines[-12:]
+            transcript = "\n\n".join(recent)
+            if len(transcript) > 4000:
+                transcript = "…\n" + transcript[-4000:]
+            parts.append(
+                f"Context carried over from scratch conversation {source.name} ({source.id}):\n\n"
+                f"{transcript}"
+            )
+        if prompt.strip():
+            parts.append(prompt.strip())
+        elif not task_id and parts:
+            parts.append("Continue from the discussion above in this workspace.")
+
+        handoff_prompt = "\n\n".join(parts)
+        new_session = await self.start(
+            mode=mode,
+            task_id=task_id,
+            project_id=project_id,
+            task_description=handoff_prompt,
+        )
+        source._broadcast(Event(
+            type=EventType.STATE_CHANGE,
+            session_id=source.id,
+            message=f"Continued in workspace session {new_session.name} ({new_session.id}).",
+        ))
+        return new_session
+
     @staticmethod
     def prompt_context(session: Session) -> Any:
         """What the prompt builder (prompts.py) needs for this session."""
@@ -2172,11 +2336,14 @@ class SessionManager:
         OpenAI-compatible providers, that's OpenAIModel with client_args.
         context_tokens, if given, is the model's context size."""
         from strands.models.model import CacheConfig
-        from strands.models.openai import OpenAIModel
+
+        from agent_knots.provider import is_local_base_url
 
         client_args: dict[str, Any] = {"max_retries": 0}
         if provider.api_key:
             client_args["api_key"] = provider.api_key
+        elif is_local_base_url(provider.base_url):
+            client_args["api_key"] = "local"
         if provider.base_url:
             client_args["base_url"] = provider.base_url
 
@@ -2194,7 +2361,9 @@ class SessionManager:
                 cache_key=f"agent-knots-{session_id}" if session_id else None,
                 ttl=retention,
             )
-        return OpenAIModel(model_id=provider.model, client_args=client_args or None, **config)
+        return _build_compatible_openai_model(
+            model_id=provider.model, client_args=client_args or None, **config
+        )
 
     def _writer_busy(self, working_dir: str, own_id: str) -> bool:
         """Whether a non-advisory session working in working_dir is mid-turn,
@@ -2365,29 +2534,37 @@ class SessionManager:
 
         Mirrors _resolve_runtime_type's pattern: most specific wins.
         """
-        from agent_knots.provider import resolve_provider_profile
+        from agent_knots.provider import resolve_provider, resolve_provider_profile
         from agent_knots.settings import load as load_settings
 
         routing = load_settings()
-        # A lead runs on the lead's provider (Settings → Models → Who
-        # runs what), when one is set.
-        if role_key == "lead" and routing.lead_provider:
-            cfg = resolve_provider_profile(routing.lead_provider)
+        # A lead runs on the lead's provider/model (Settings → Models → Who
+        # runs what), when either is set.
+        if role_key == "lead" and (routing.lead_provider or routing.lead_model):
+            cfg = (
+                resolve_provider_profile(routing.lead_provider)
+                if routing.lead_provider
+                else resolve_provider()
+            )
             if cfg:
-                return (cfg.model, cfg.api_key, cfg.base_url)
+                return (routing.lead_model or cfg.model, cfg.api_key, cfg.base_url)
 
         # Role tier — a role-triggered session (Planner/Builder/Reviewer)
-        # can specify its own provider for e.g. a cheaper review model.
+        # can specify its own provider and/or model override.
         if role_key:
             from agent_knots.workflows.store import WorkflowStore
 
             roles = WorkflowStore().for_project(project_id).roles
             role = next((r for r in roles if r.key == role_key), None)
-            if role and role.provider:
-                cfg = resolve_provider_profile(role.provider)
+            if role and (role.provider or role.model):
+                cfg = (
+                    resolve_provider_profile(role.provider)
+                    if role.provider
+                    else resolve_provider()
+                )
                 if cfg:
                     # role.model overrides the profile's model if set —
-                    # lets a role pick a profile but swap just the model.
+                    # lets a role pick a profile (or default) and swap just the model.
                     m = role.model or cfg.model
                     return (m, cfg.api_key, cfg.base_url)
 
@@ -2402,11 +2579,15 @@ class SessionManager:
                 if cfg:
                     return (cfg.model, cfg.api_key, cfg.base_url)
 
-        # Spawned agents' provider (Who runs what), for any non-lead.
-        if role_key != "lead" and routing.agent_provider:
-            cfg = resolve_provider_profile(routing.agent_provider)
+        # Spawned agents' provider/model (Who runs what), for any non-lead.
+        if role_key != "lead" and (routing.agent_provider or routing.agent_model):
+            cfg = (
+                resolve_provider_profile(routing.agent_provider)
+                if routing.agent_provider
+                else resolve_provider()
+            )
             if cfg:
-                return (cfg.model, cfg.api_key, cfg.base_url)
+                return (routing.agent_model or cfg.model, cfg.api_key, cfg.base_url)
 
         return None
 
@@ -2528,3 +2709,116 @@ def _previous_context(task_id: str | None) -> str:
     from agent_knots.session.features import inject_memory
 
     return inject_memory(task_id)
+
+
+def _extract_structured_content_parts(content: Any) -> list[tuple[str, str]]:
+    """Flatten list-typed OpenAI-compatible content (e.g. Mistral's native
+    /v1 structured thinking/text chunks) into (data_type, text) pairs so
+    Strands' streaming accumulator never tries to concatenate a list to str."""
+    if isinstance(content, str):
+        return [("text", content)] if content else []
+    if not isinstance(content, list):
+        text = str(content) if content else ""
+        return [("text", text)] if text else []
+
+    parts: list[tuple[str, str]] = []
+    for item in content:
+        if isinstance(item, str):
+            if item:
+                parts.append(("text", item))
+            continue
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("type")
+        if kind == "thinking":
+            thinking = item.get("thinking")
+            if isinstance(thinking, str) and thinking:
+                parts.append(("reasoning_content", thinking))
+            elif isinstance(thinking, list):
+                for sub in thinking:
+                    if isinstance(sub, str) and sub:
+                        parts.append(("reasoning_content", sub))
+                    elif isinstance(sub, dict):
+                        text = sub.get("text")
+                        if isinstance(text, str) and text:
+                            parts.append(("reasoning_content", text))
+        else:
+            text = item.get("text")
+            if isinstance(text, str) and text:
+                parts.append(("text", text))
+    return parts
+
+
+def _build_compatible_openai_model(**kwargs: Any) -> Any:
+    """Construct a Strands OpenAIModel that safely flattens list-typed
+    delta.content / message.content chunks (such as Mistral's native /v1
+    reasoning responses) into string reasoning/text deltas."""
+    from strands.models.openai import OpenAIModel
+
+    class _CompatibleOpenAIModel(OpenAIModel):
+        def _stream_text_content(
+            self,
+            data_type: str,
+            content: Any,
+            prev_data_type: str | None,
+            deferred: list[tuple[str, str]],
+        ) -> tuple[list[Any], str | None]:
+            if isinstance(content, str):
+                return super()._stream_text_content(data_type, content, prev_data_type, deferred)
+            all_chunks: list[Any] = []
+            current_type = prev_data_type
+            for part_type, text in _extract_structured_content_parts(content):
+                effective_type = part_type if data_type == "text" else data_type
+                chunks, current_type = super()._stream_text_content(
+                    effective_type, text, current_type, deferred
+                )
+                all_chunks.extend(chunks)
+            return all_chunks, current_type
+
+        def _format_non_streaming_response(self, response: Any) -> list[Any]:
+            choices = getattr(response, "choices", None) or []
+            choice = choices[0] if choices else None
+            message = getattr(choice, "message", None)
+            content = getattr(message, "content", None)
+            if not isinstance(content, list):
+                return super()._format_non_streaming_response(response)
+            chunks = [self.format_chunk({"chunk_type": "message_start"})]
+            reasoning_parts: list[str] = []
+            text_parts: list[str] = []
+            extra_reasoning = getattr(message, "reasoning_content", None) or getattr(message, "reasoning", None)
+            if isinstance(extra_reasoning, str) and extra_reasoning:
+                reasoning_parts.append(extra_reasoning)
+            for part_type, text in _extract_structured_content_parts(content):
+                if part_type == "reasoning_content":
+                    reasoning_parts.append(text)
+                else:
+                    text_parts.append(text)
+            if reasoning_parts:
+                chunks.append(self.format_chunk({"chunk_type": "content_start", "data_type": "reasoning_content"}))
+                chunks.append(self.format_chunk({
+                    "chunk_type": "content_delta",
+                    "data_type": "reasoning_content",
+                    "data": "".join(reasoning_parts),
+                }))
+                chunks.append(self.format_chunk({"chunk_type": "content_stop", "data_type": "reasoning_content"}))
+            if text_parts:
+                chunks.append(self.format_chunk({"chunk_type": "content_start", "data_type": "text"}))
+                chunks.append(self.format_chunk({
+                    "chunk_type": "content_delta",
+                    "data_type": "text",
+                    "data": "".join(text_parts),
+                }))
+                chunks.append(self.format_chunk({"chunk_type": "content_stop", "data_type": "text"}))
+            for tool_call in getattr(message, "tool_calls", None) or []:
+                chunks.append(self.format_chunk({"chunk_type": "content_start", "data_type": "tool", "data": tool_call}))
+                chunks.append(self.format_chunk({"chunk_type": "content_delta", "data_type": "tool", "data": tool_call}))
+                chunks.append(self.format_chunk({"chunk_type": "content_stop", "data_type": "tool"}))
+            chunks.append(self.format_chunk({
+                "chunk_type": "message_stop",
+                "data": getattr(choice, "finish_reason", None) or "end_turn",
+            }))
+            if usage := getattr(response, "usage", None):
+                chunks.append(self.format_chunk({"chunk_type": "metadata", "data": usage}))
+            return chunks
+
+    return _CompatibleOpenAIModel(**kwargs)

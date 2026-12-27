@@ -16,7 +16,7 @@ def mistral_native_base_url(base_url: str | None) -> str | None:
 class HealthProbe(ABC):
     def __init__(self, base_url: str | None, api_key: str) -> None:
         self.base_url = (base_url or "https://api.openai.com/v1").rstrip("/")
-        self.headers = {"Authorization": f"Bearer {api_key}"}
+        self.headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
     @classmethod
     def matches(cls, base_url: str | None) -> bool:

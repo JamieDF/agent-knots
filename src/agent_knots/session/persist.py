@@ -352,6 +352,60 @@ def list_leads(db_path: Path) -> list[dict[str, Any]]:
     return [r for r in (_row_to_dict(x) for x in rows) if r["data"].get("role") == "lead"]
 
 
+def _session_preview(conn: sqlite3.Connection, session_id: str) -> tuple[str, int]:
+    """Return (first user message preview, user+assistant message count)
+    for a persisted session."""
+    rows = conn.execute(
+        "SELECT type, data FROM session_events WHERE session_id = ? AND type IN ('user', 'message') ORDER BY id",
+        (session_id,),
+    ).fetchall()
+    title = ""
+    count = 0
+    for evt_type, raw in rows:
+        try:
+            payload = json.loads(raw)
+        except Exception:
+            continue
+        msg = str(payload.get("message") or "").strip()
+        if not msg:
+            continue
+        count += 1
+        if not title and evt_type == "user":
+            # Ignore internal subagent-report injections when picking a title.
+            extra = payload.get("data")
+            if isinstance(extra, dict) and extra.get("source"):
+                continue
+            first_line = " ".join(msg.splitlines()).strip()
+            title = first_line[:72] + ("…" if len(first_line) > 72 else "")
+    return title, count
+
+
+def list_lead_sessions(
+    db_path: Path, project_id: str | None = None, *, filter_scope: bool = True,
+) -> list[dict[str, Any]]:
+    """All lead sessions (live, dormant, and previously ended) for a scope,
+    newest updated first, annotated with a first-message title preview and
+    message count so the user can switch between and resume them."""
+    conn = get_connection(db_path)
+    rows = conn.execute(
+        "SELECT id, parent_id, task_id, project_id, state, started_at, updated_at, ended_at, data "
+        "FROM sessions ORDER BY updated_at DESC",
+    ).fetchall()
+    out: list[dict[str, Any]] = []
+    want = project_id or None
+    for row in rows:
+        rec = _row_to_dict(row)
+        if rec["data"].get("role") != "lead":
+            continue
+        if filter_scope and (rec.get("project_id") or None) != want:
+            continue
+        title, msg_count = _session_preview(conn, rec["id"])
+        rec["title"] = title
+        rec["message_count"] = msg_count
+        out.append(rec)
+    return out
+
+
 def delete_session(db_path: Path, session_id: str) -> None:
     conn = get_connection(db_path)
     conn.execute("DELETE FROM session_messages WHERE session_id = ?", (session_id,))

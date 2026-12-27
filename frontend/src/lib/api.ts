@@ -67,8 +67,14 @@ export interface ProviderInfo {
   from_env?: boolean
 }
 
-/** Who runs what. Provider names; "" = the default. */
-export interface Routing { lead: string; agents: string; offline: 'try' | 'fallback' | 'stop' }
+/** Who runs what. Provider names and optional per-role model overrides; "" = inherit default. */
+export interface Routing {
+  lead: string
+  lead_model?: string
+  agents: string
+  agent_model?: string
+  offline: 'try' | 'fallback' | 'stop'
+}
 
 export interface IntegrationsInfo {
   phone_push: boolean
@@ -159,8 +165,39 @@ export async function fetchAgents(): Promise<{ agents: AgentInfo[] }> {
 
 /** The lead for a workspace ('' = the global lead): the running one, a
  *  resumed one, or a new one. */
-export async function openLead(projectId: string): Promise<{ lead: AgentInfo; status: 'running' | 'resumed' | 'started' }> {
-  return apiFetch('/api/lead', jsonInit('POST', { project_id: projectId || null }))
+export async function openLead(projectId: string, sessionId?: string): Promise<{ lead: AgentInfo; status: 'running' | 'resumed' | 'started' }> {
+  return apiFetch('/api/lead', jsonInit('POST', { project_id: projectId || null, ...(sessionId ? { session_id: sessionId } : {}) }))
+}
+/** Start a fresh lead conversation, shelving the current one so it can be resumed later. */
+export async function startNewLead(projectId: string): Promise<{ lead: AgentInfo; status: 'started' }> {
+  return apiFetch('/api/lead/new', jsonInit('POST', { project_id: projectId || null }))
+}
+/** Switch to and resume any saved lead conversation by id. */
+export async function resumeLead(id: string): Promise<{ lead: AgentInfo; status: 'running' | 'resumed' }> {
+  return apiFetch(`/api/lead/${encodeURIComponent(id)}/resume`, jsonInit('POST', {}))
+}
+/** Permanently delete a saved lead conversation. */
+export async function deleteLeadSession(id: string): Promise<void> {
+  await apiFetch(`/api/lead/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+export interface LeadSessionSummary {
+  id: string
+  name: string
+  title: string
+  project_id: string | null
+  state: string
+  running: boolean
+  started_at: number
+  updated_at: number
+  tokens_used: number
+  message_count: number
+}
+/** All lead conversations (current, paused, and previously ended) in a workspace scope. */
+export async function fetchLeadSessions(projectId: string): Promise<{ sessions: LeadSessionSummary[] }> {
+  const q = new URLSearchParams()
+  if (projectId) q.set('project', projectId)
+  const qs = q.toString()
+  return apiFetch(`/api/leads/sessions${qs ? `?${qs}` : ''}`)
 }
 /** Talk to a lead. Queued (not overlapped) if it's mid-turn. */
 export async function messageLead(id: string, message: string): Promise<{ status: 'sent' | 'queued' }> {
@@ -217,7 +254,19 @@ export async function saveAppearance(change: Partial<Appearance>): Promise<Appea
 export async function fetchSettings(): Promise<SettingsResponse> {
   return apiFetch('/api/settings')
 }
-export async function saveSettings(s: { default_model: string; api_key: string; base_url: string; default_mode: string; wastebin_retention_days?: number; workspaces_root?: string; finish_action?: string; finish_when?: string; merged_cleanup?: string }) {
+export interface SaveSettings {
+  provider_name?: string
+  default_model: string
+  api_key: string
+  base_url: string
+  default_mode: string
+  wastebin_retention_days?: number
+  workspaces_root?: string
+  finish_action?: string
+  finish_when?: string
+  merged_cleanup?: string
+}
+export async function saveSettings(s: SaveSettings) {
   return apiFetch<any>('/api/settings', jsonInit('PUT', s))
 }
 export interface MergedCleanup {
@@ -230,6 +279,18 @@ export async function cleanupMergedWorktrees(): Promise<{ cleaned: MergedCleanup
 }
 export async function createSession(body: { prompt: string; mode?: string; project_id?: string; task_id?: string }) {
   return apiFetch<any>('/api/sessions', jsonInit('POST', body))
+}
+export async function attachSession(
+  id: string,
+  body: { task_id?: string; create_title?: string; project_id?: string },
+): Promise<{ agent: AgentInfo; task_id: string | null }> {
+  return apiFetch(`/api/agent/${encodeURIComponent(id)}/attach`, jsonInit('POST', body))
+}
+export async function handoffSession(
+  id: string,
+  body: { project_id: string; task_id?: string; create_title?: string; mode?: string; prompt?: string },
+): Promise<{ id: string; name: string; project_id: string | null; task_id: string | null; mode: string; running: boolean }> {
+  return apiFetch(`/api/agent/${encodeURIComponent(id)}/handoff`, jsonInit('POST', body))
 }
 
 // ── tasks ───────────────────────────────────────────────────────────────────
@@ -549,6 +610,32 @@ export interface ProviderModel {
 
 export async function fetchProviderModels(name: string): Promise<{ models: ProviderModel[] }> {
   return apiFetch(`/api/settings/providers/${encodeURIComponent(name)}/models`)
+}
+
+export type ProbeProviderModelsResult =
+  | { ok: true; models: ProviderModel[]; latency_ms: number }
+  | { ok: false; status: number; detail: string; canManualFallback: boolean }
+
+export async function probeProviderModels(data: {
+  base_url: string
+  api_key: string
+  provider_name?: string
+}): Promise<ProbeProviderModelsResult> {
+  const res = await fetch('/api/settings/providers/models', jsonInit('POST', data))
+  const body = await res.json().catch(() => null)
+  if (res.ok) {
+    return {
+      ok: true,
+      models: Array.isArray(body?.models) ? body.models : [],
+      latency_ms: typeof body?.latency_ms === 'number' ? body.latency_ms : 0,
+    }
+  }
+  return {
+    ok: false,
+    status: res.status,
+    detail: body?.detail || `HTTP ${res.status}`,
+    canManualFallback: res.status === 422 || res.status === 404 || res.status === 405 || res.status === 501,
+  }
 }
 
 export async function updateProvider(name: string, data: { model?: string; base_url?: string; api_key?: string }): Promise<void> {

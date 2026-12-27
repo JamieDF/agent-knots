@@ -11,6 +11,9 @@ from pydantic import BaseModel
 
 
 class SaveSettingsRequest(BaseModel):
+    # The setup wizard also creates/updates a named default profile.
+    # None preserves the legacy settings-only behavior for other callers.
+    provider_name: str | None = None
     default_model: str = "openai/gpt-4o-mini"
     api_key: str = ""
     base_url: str = ""
@@ -36,6 +39,20 @@ class CreateSessionRequest(BaseModel):
     mode: str = "agent"
     task_id: str | None = None
     project_id: str | None = None
+
+
+class AttachSessionRequest(BaseModel):
+    task_id: str | None = None
+    create_title: str = ""
+    project_id: str = ""
+
+
+class HandoffSessionRequest(BaseModel):
+    project_id: str
+    task_id: str | None = None
+    create_title: str = ""
+    mode: str = "assistant"
+    prompt: str = ""
 
 
 class CheckpointRequest(BaseModel):
@@ -141,6 +158,12 @@ class AddProviderRequest(BaseModel):
     model: str = ""
     api_key: str = ""
     base_url: str = ""
+
+
+class ProbeProviderModelsRequest(BaseModel):
+    base_url: str = ""
+    api_key: str = ""
+    provider_name: str = ""
 
 
 class UpdatePolicyRequest(BaseModel):

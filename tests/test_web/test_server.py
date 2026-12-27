@@ -2834,6 +2834,130 @@ class TestMcpServersAPI:
 
 class TestProvidersAndIntegrationsAPI:
     @pytest.mark.asyncio
+    async def test_wizard_save_upserts_named_default_provider(self, authed_client):
+        from agent_knots import settings
+
+        settings.save(settings.Settings(
+            agent=settings.AgentSettings(
+                default_model="mistral-5-flash",
+                api_key="mistral-secret",
+                base_url="https://api.mistral.ai/v1",
+            ),
+            providers=[settings.ProviderProfile(
+                name="deepseek", model="deepseek-v4-flash", api_key="keep-me",
+            )],
+        ))
+        resp = await authed_client.put("/api/settings", json={
+            "provider_name": "mistral",
+            "default_model": "mistral-5-flash",
+            "api_key": "mistral-secret",
+            "base_url": "https://api.mistral.ai/v1",
+            "default_mode": "agent",
+        })
+
+        assert resp.status_code == 200
+        assert "mistral-secret" not in resp.text
+        saved = settings.load()
+        assert saved.default_provider == "mistral"
+        assert {p.name for p in saved.providers} == {"deepseek", "mistral"}
+        assert next(p for p in saved.providers if p.name == "deepseek").api_key == "keep-me"
+        assert (saved.agent.default_model, saved.agent.api_key, saved.agent.base_url) == (
+            "mistral-5-flash", "mistral-secret", "https://api.mistral.ai/v1",
+        )
+        profile = next(p for p in saved.providers if p.name == "mistral")
+        assert (profile.model, profile.api_key, profile.base_url) == (
+            "mistral-5-flash", "mistral-secret", "https://api.mistral.ai/v1",
+        )
+
+        # Reopening the wizard preserves an existing key sent back masked.
+        masked = (await authed_client.get("/api/settings")).json()["agent"]["api_key"]
+        resp = await authed_client.put("/api/settings", json={
+            "provider_name": "mistral",
+            "default_model": "mistral-5-0-nano",
+            "api_key": masked,
+            "base_url": "https://api.mistral.ai/v1",
+        })
+        assert resp.status_code == 200
+        saved = settings.load()
+        assert len(saved.providers) == 2
+        profile = next(p for p in saved.providers if p.name == "mistral")
+        assert (profile.model, profile.api_key) == ("mistral-5-0-nano", "mistral-secret")
+
+    @pytest.mark.asyncio
+    async def test_settings_save_preserves_short_masked_key(self, authed_client):
+        from agent_knots import settings
+
+        settings.save(settings.Settings(
+            agent=settings.AgentSettings(
+                default_model="old-model", api_key="key", base_url="https://old.example/v1",
+            ),
+        ))
+        masked = (await authed_client.get("/api/settings")).json()["agent"]["api_key"]
+        assert masked == "***"
+        resp = await authed_client.put("/api/settings", json={
+            "default_model": "new-model",
+            "api_key": masked,
+            "base_url": "https://new.example/v1",
+        })
+
+        assert resp.status_code == 200
+        assert settings.load().agent.api_key == "key"
+
+    @pytest.mark.asyncio
+    async def test_settings_save_without_provider_name_preserves_profiles(self, authed_client):
+        from agent_knots import settings
+
+        settings.save(settings.Settings(
+            providers=[settings.ProviderProfile(name="saved", model="old", api_key="keep-me")],
+            default_provider="saved",
+        ))
+        resp = await authed_client.put("/api/settings", json={
+            "default_model": "new", "api_key": "new-key",
+        })
+
+        assert resp.status_code == 200
+        saved = settings.load()
+        assert saved.default_provider == "saved"
+        assert [(p.name, p.model, p.api_key) for p in saved.providers] == [
+            ("saved", "old", "keep-me"),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_wizard_save_rejects_invalid_provider_name(self, authed_client):
+        for name in ("", "environment", "bad/name", "bad\\name"):
+            resp = await authed_client.put("/api/settings", json={
+                "provider_name": name, "default_model": "model", "api_key": "key",
+            })
+            assert resp.status_code == 400, name
+
+    @pytest.mark.asyncio
+    async def test_add_provider_rejects_invalid_names(self, authed_client):
+        from agent_knots import settings
+
+        for name in ("", "environment", "bad/name", "bad\\name"):
+            resp = await authed_client.post("/api/settings/providers", json={
+                "name": name, "model": "model", "api_key": "key",
+            })
+            assert resp.status_code == 400, name
+        assert settings.load().providers == []
+
+    @pytest.mark.asyncio
+    async def test_update_provider_preserves_short_masked_key(self, authed_client):
+        from agent_knots import settings
+
+        settings.save(settings.Settings(
+            agent=settings.AgentSettings(default_model="model", api_key="key"),
+            providers=[settings.ProviderProfile(name="saved", model="model", api_key="key")],
+            default_provider="saved",
+        ))
+        resp = await authed_client.patch("/api/settings/providers/saved", json={"api_key": "***"})
+
+        assert resp.status_code == 200
+        saved = settings.load()
+        assert saved.providers[0].api_key == "key"
+        assert saved.agent.api_key == "key"
+
+    @pytest.mark.asyncio
     async def test_no_providers_by_default(self, authed_client):
         resp = await authed_client.get("/api/settings")
         assert resp.json()["providers"] == []
@@ -2890,7 +3014,9 @@ class TestProvidersAndIntegrationsAPI:
     async def test_routing_saves_and_checks_names(self, authed_client):
         await authed_client.post("/api/settings/providers", json={"name": "minimax", "api_key": "k"})
         ok = await authed_client.put("/api/settings/routing", json={"lead": "minimax", "offline": "fallback"})
-        assert ok.json()["routing"] == {"lead": "minimax", "agents": "", "offline": "fallback"}
+        assert ok.json()["routing"] == {
+            "lead": "minimax", "lead_model": "", "agents": "", "agent_model": "", "offline": "fallback",
+        }
         assert (await authed_client.get("/api/settings")).json()["routing"]["lead"] == "minimax"
         assert (await authed_client.put("/api/settings/routing", json={"agents": "nope"})).status_code == 400
         assert (await authed_client.put("/api/settings/routing", json={"offline": "maybe"})).status_code == 400
@@ -2949,6 +3075,134 @@ class TestProvidersAndIntegrationsAPI:
             "https://api.mistral.ai/v1",
             "https://api.mistral.ai/openai/v1",
         ]
+
+    @pytest.mark.asyncio
+    async def test_probe_provider_models_stateless_discovery(self, authed_client, monkeypatch):
+        seen_calls = []
+
+        class FakeModels:
+            def __init__(self, api_key, base_url):
+                self.api_key = api_key
+                self.base_url = base_url
+
+            async def list(self):
+                seen_calls.append((self.api_key, self.base_url))
+                if self.api_key == "bad-key":
+                    request = Request("GET", f"{self.base_url}/models")
+                    raise APIStatusError(
+                        "Unauthorized", response=Response(401, request=request), body=None
+                    )
+                if self.base_url == "https://no-models.example.com/v1":
+                    request = Request("GET", f"{self.base_url}/models")
+                    raise APIStatusError(
+                        "Not Found", response=Response(404, request=request), body=None
+                    )
+                return SimpleNamespace(data=[
+                    SimpleNamespace(id="deepseek-chat", owned_by="deepseek"),
+                    SimpleNamespace(id="deepseek-reasoner", owned_by="deepseek"),
+                    SimpleNamespace(id="deepseek-chat", owned_by="deepseek"),
+                ])
+
+        class FakeClient:
+            def __init__(self, api_key, base_url):
+                self.models = FakeModels(api_key, base_url)
+
+        monkeypatch.setattr("openai.AsyncOpenAI", FakeClient)
+
+        # Success without saving anything
+        ok = await authed_client.post("/api/settings/providers/models", json={
+            "base_url": "https://api.deepseek.com/v1",
+            "api_key": "sk-good",
+            "provider_name": "deepseek",
+        })
+        assert ok.status_code == 200
+        body = ok.json()
+        assert body["models"] == [
+            {"id": "deepseek-chat", "owned_by": "deepseek"},
+            {"id": "deepseek-reasoner", "owned_by": "deepseek"},
+        ]
+        assert isinstance(body["latency_ms"], int)
+        # No profile was created by probing
+        assert (await authed_client.get("/api/settings")).json()["providers"] == []
+
+        # 401 key rejected
+        bad = await authed_client.post("/api/settings/providers/models", json={
+            "base_url": "https://api.deepseek.com/v1",
+            "api_key": "bad-key",
+            "provider_name": "deepseek",
+        })
+        assert bad.status_code == 401
+        assert "rejected" in bad.json()["detail"].lower()
+
+        # 422 unsupported /models endpoint (triggers manual fallback in UI)
+        no_list = await authed_client.post("/api/settings/providers/models", json={
+            "base_url": "https://no-models.example.com/v1",
+            "api_key": "sk-good",
+            "provider_name": "custom",
+        })
+        assert no_list.status_code == 422
+
+        # Missing API key on remote endpoint fails with 400
+        missing_key = await authed_client.post("/api/settings/providers/models", json={
+            "base_url": "https://api.deepseek.com/v1",
+            "api_key": "",
+            "provider_name": "deepseek",
+        })
+        assert missing_key.status_code == 400
+
+        # Local loopback server works without an API key
+        local_ok = await authed_client.post("/api/settings/providers/models", json={
+            "base_url": "http://localhost:11434/v1",
+            "api_key": "",
+            "provider_name": "ollama",
+        })
+        assert local_ok.status_code == 200
+        assert seen_calls[-1] == ("local", "http://localhost:11434/v1")
+
+    @pytest.mark.asyncio
+    async def test_setup_wizard_local_provider_without_key_marks_configured(self, authed_client):
+        resp = await authed_client.put("/api/settings", json={
+            "provider_name": "ollama",
+            "default_model": "qwen2.5-coder:14b",
+            "api_key": "",
+            "base_url": "http://localhost:11434/v1",
+            "default_mode": "agent",
+        })
+        assert resp.status_code == 200
+        assert resp.json()["configured"] is True
+        s = (await authed_client.get("/api/settings")).json()
+        assert s["configured"] is True
+        assert s["default_provider"] == "ollama"
+        assert s["providers"][0]["name"] == "ollama"
+        assert s["providers"][0]["base_url"] == "http://localhost:11434/v1"
+
+    @pytest.mark.asyncio
+    async def test_routing_persists_per_role_model_overrides(self, authed_client):
+        await authed_client.post("/api/settings/providers", json={
+            "name": "deepseek", "model": "deepseek-chat", "api_key": "k",
+            "base_url": "https://api.deepseek.com/v1",
+        })
+        resp = await authed_client.put("/api/settings/routing", json={
+            "lead": "deepseek",
+            "lead_model": "deepseek-reasoner",
+            "agents": "deepseek",
+            "agent_model": "deepseek-chat",
+        })
+        assert resp.status_code == 200
+        assert resp.json()["routing"] == {
+            "lead": "deepseek",
+            "lead_model": "deepseek-reasoner",
+            "agents": "deepseek",
+            "agent_model": "deepseek-chat",
+            "offline": "try",
+        }
+        # Deleting the provider clears both the provider and its model override
+        await authed_client.delete("/api/settings/providers/deepseek")
+        s = (await authed_client.get("/api/settings")).json()
+        assert s["routing"]["lead"] == ""
+        assert s["routing"]["lead_model"] == ""
+        assert s["routing"]["agents"] == ""
+        assert s["routing"]["agent_model"] == ""
 
     @pytest.mark.asyncio
     async def test_save_integrations_persists(self, authed_client):
@@ -4094,3 +4348,85 @@ class TestSessionWorkspaceAttachment:
         assert session.working_dir
         messages = [e.message for e in session._history if e.type == EventType.STATE_CHANGE]
         assert "No repo attached." in messages
+
+    @pytest.mark.asyncio
+    async def test_scratch_session_attaches_task_metadata_without_moving_workdir(
+        self, authed_client, session_manager, tmp_path, monkeypatch,
+    ):
+        self._fake_model(monkeypatch)
+        ws_dir = tmp_path / "ws-attach"
+        ws_dir.mkdir()
+        await authed_client.post(
+            "/api/workspaces",
+            json={"id": "ws-attach", "name": "Attach WS", "repository": str(ws_dir)},
+        )
+        task_id = (await authed_client.post(
+            "/api/tasks", json={"title": "Track scratch work", "project": "ws-attach", "status": "open"},
+        )).json()["id"]
+
+        created = await authed_client.post(
+            "/api/sessions", json={"prompt": "", "mode": "assistant"},
+        )
+        assert created.status_code == 200
+        sid = created.json()["id"]
+        session = session_manager.get(sid)
+        original_wd = session.working_dir
+
+        attach = await authed_client.post(f"/api/agent/{sid}/attach", json={"task_id": task_id})
+        assert attach.status_code == 200, attach.text
+        assert attach.json()["task_id"] == task_id
+        assert session.task_id == task_id
+        assert session.project_id == "ws-attach"
+        # Working directory stays bound to the scratch folder; repo edits need a workspace session.
+        assert session.working_dir == original_wd
+        assert (await authed_client.get(f"/api/tasks/{task_id}")).json()["status"] == "in_progress"
+        assert any("Attached to task" in e.message for e in session._history if e.type == EventType.STATE_CHANGE)
+
+        # Second attach on the same session is refused.
+        second_task = (await authed_client.post(
+            "/api/tasks", json={"title": "Second", "project": "ws-attach", "status": "open"},
+        )).json()["id"]
+        again = await authed_client.post(f"/api/agent/{sid}/attach", json={"task_id": second_task})
+        assert again.status_code == 400
+
+        # Creating & attaching a brand-new task directly works on a fresh scratch session.
+        fresh = (await authed_client.post("/api/sessions", json={"prompt": "", "mode": "assistant"})).json()["id"]
+        made = await authed_client.post(
+            f"/api/agent/{fresh}/attach", json={"create_title": "Freshly created", "project_id": "ws-attach"},
+        )
+        assert made.status_code == 200, made.text
+        new_tid = made.json()["task_id"]
+        assert new_tid and (await authed_client.get(f"/api/tasks/{new_tid}")).json()["title"] == "Freshly created"
+
+    @pytest.mark.asyncio
+    async def test_scratch_session_handoff_starts_workspace_session_with_context(
+        self, authed_client, session_manager, tmp_path, monkeypatch,
+    ):
+        self._fake_model(monkeypatch)
+        ws_dir = tmp_path / "ws-handoff"
+        ws_dir.mkdir()
+        await authed_client.post(
+            "/api/workspaces",
+            json={"id": "ws-handoff", "name": "Handoff WS", "repository": str(ws_dir)},
+        )
+
+        scratch_id = (await authed_client.post(
+            "/api/sessions", json={"prompt": "", "mode": "assistant"},
+        )).json()["id"]
+        scratch = session_manager.get(scratch_id)
+        scratch._broadcast(Event(type=EventType.USER, session_id=scratch_id, message="Let's fix auth"))
+        scratch._broadcast(Event(type=EventType.MESSAGE, session_id=scratch_id, message="Sounds good"))
+
+        resp = await authed_client.post(
+            f"/api/agent/{scratch_id}/handoff",
+            json={"project_id": "ws-handoff", "create_title": "Fix auth", "mode": "assistant"},
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["id"] != scratch_id
+        assert body["project_id"] == "ws-handoff"
+        assert body["task_id"]
+
+        ws_session = session_manager.get(body["id"])
+        assert ws_session.working_dir == str(ws_dir)
+        assert any("Continued in workspace session" in e.message for e in scratch._history if e.type == EventType.STATE_CHANGE)

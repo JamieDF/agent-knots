@@ -15,10 +15,11 @@ work.
   `SessionManager.start()` builds this manager for every session, so lead and
   subagent conversations can each use it.
 - **Memory and knowledge models:** memory curation and task summaries use
-  the curator provider from Settings → Memory through direct HTTP calls.
-  Knowledge document summaries use the Settings → Knowledge selection and
-  fall back to the curator provider. These calls do not use Strands
-  `aux_model`.
+  the curator provider from Settings → Memory when explicitly set, otherwise
+  fall back to the Settings → Runs **Helper model** (`compaction_provider`),
+  and then to the main default provider. Knowledge document summaries use the
+  Settings → Knowledge selection and fall back through the curator and Helper
+  model. These calls do not use Strands `aux_model`.
 - **Strands `aux_model`:** `SessionManager.start()` does not currently pass
   it to `Agent`. It applies only to SDK side calls that support it. Our
   custom compaction, memory, and knowledge calls need explicit model wiring.
@@ -30,11 +31,9 @@ support work for a session. The Runs settings use this name for compaction.
 The stored `compaction_provider` key is unchanged for compatibility.
 
 A helper model supports a session. A subagent performs work as a separate
-session. `aux_model` remains the Strands API detail.
-
-Later passes could explicitly use the same helper model for memory curation,
-task summaries, and knowledge summaries. A global default with role or
-session overrides is one design option under consideration.
+session. `aux_model` remains the Strands API detail. Memory curation, task
+summaries, and knowledge summaries now inherit the global Helper model when
+no dedicated override is set.
 
 ## Cancellation behavior
 

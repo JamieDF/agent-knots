@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { subscribeToAgent, type SSEEvent } from '../../lib/sse'
 import { answerAgent } from '../../lib/api'
+import { LeadMark } from '../../components/LeadMark'
 import Markdown from '../../components/Markdown'
 import { Badge } from '../../components/primitives'
 import { type EventItem, reduceEvent } from './types'
@@ -9,7 +10,7 @@ import { type EventItem, reduceEvent } from './types'
 export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onToggleDelegate, onOpenPreview, agentId, sessionEnded, agentName = 'agent', isLead }: {
   evt: EventItem
   agentName?: string
-  /** The lead's own chat: its mark is the filled "K" square. */
+  /** The lead's own chat: its mark is the agent-knots logo square. */
   isLead?: boolean
   collapsed: boolean
   onToggleCollapse: () => void
@@ -150,13 +151,14 @@ export function EventRow({ evt, collapsed, onToggleCollapse, delegateOpen, onTog
 export function AgentMessage({ name, ts, lead, children }: { name: string; ts: string; lead?: boolean; children: React.ReactNode }) {
   return (
     <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', margin: '14px 0' }}>
-      <span aria-hidden="true" style={lead ? {
-        width: 28, height: 28, flex: 'none', borderRadius: 'var(--r-sm)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-        background: 'var(--acc)', color: 'var(--acc-ink)', fontWeight: 700, fontSize: 13,
-      } : {
-        width: 30, height: 30, flex: 'none', borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-        background: 'var(--card)', border: 'var(--bw) solid var(--line)', fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: 13, color: 'var(--ink)',
-      }}>{lead ? 'K' : name.charAt(0)}</span>
+      {lead ? (
+        <LeadMark size={28} />
+      ) : (
+        <span aria-hidden="true" style={{
+          width: 30, height: 30, flex: 'none', borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+          background: 'var(--card)', border: 'var(--bw) solid var(--line)', fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: 13, color: 'var(--ink)',
+        }}>{name.charAt(0)}</span>
+      )}
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', marginBottom: 4 }}>
           <span style={{ fontWeight: 700, color: 'var(--ink)', fontFamily: lead ? undefined : 'var(--font-mono)', fontSize: lead ? 14 : 13 }}>{name}</span>

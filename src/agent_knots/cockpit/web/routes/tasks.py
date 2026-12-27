@@ -634,7 +634,9 @@ def create_router(session_manager: SessionManager) -> APIRouter:
                 model=provider.model,
                 messages=[{"role": "user", "content": prompt}],
             )
-            draft = _extract_json_object(resp.choices[0].message.content or "")
+            from agent_knots.provider import extract_message_text
+
+            draft = _extract_json_object(extract_message_text(resp.choices[0].message.content))
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"Draft generation failed: {e}")
 

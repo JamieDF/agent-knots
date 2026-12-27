@@ -23,9 +23,11 @@ from agent_knots import usage as usage_module
 from agent_knots.cockpit.web.auth import COOKIE_NAME, Auth, verify_token
 from agent_knots.cockpit.web.decorators import raises_as
 from agent_knots.cockpit.web.models import (
+    AttachSessionRequest,
     AutonomousRequest,
     CheckpointRequest,
     CreateSessionRequest,
+    HandoffSessionRequest,
 )
 from agent_knots.events import serialize_event
 from agent_knots.policies.store import PolicyStore
@@ -518,6 +520,116 @@ def create_router(session_manager: SessionManager, auth: Auth) -> APIRouter:
         """Stop and remove a session."""
         await session_manager.stop(agent_id)
         return {"status": "ok"}
+
+    @router.post("/api/agent/{agent_id}/attach")
+    async def agent_attach(agent_id: str, body: AttachSessionRequest):
+        """Attach an existing task (or create a new task and attach it) as
+        metadata on a live session without altering its working directory."""
+        task_id = (body.task_id or "").strip() or None
+        if not task_id:
+            title = body.create_title.strip()
+            if not title:
+                raise HTTPException(status_code=400, detail="Provide either task_id or create_title.")
+            session = session_manager.get(agent_id)
+            if session is None:
+                raise HTTPException(status_code=404, detail="Agent not found")
+            if session.role == "lead" or session.advisory:
+                raise HTTPException(status_code=400, detail="Lead and advisory sessions cannot be attached to a task.")
+            if session.task_id:
+                raise HTTPException(status_code=400, detail=f"Session is already attached to task {session.task_id}.")
+            project = body.project_id.strip() or (session.project_id or "")
+            if project and project_store().get(project) is None:
+                raise HTTPException(status_code=404, detail="Workspace not found")
+            from agent_knots.task.models import Task, TaskStatus, new_task_id
+
+            created = get_task_store().create(
+                Task(id=new_task_id(project), title=title, project=project, status=TaskStatus.OPEN)
+            )
+            task_id = created.id
+
+        try:
+            session = session_manager.attach_task(agent_id, task_id)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=str(e).strip("'\"")) from e
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        return {"agent": _agent_to_response(session), "task_id": session.task_id}
+
+    @router.post("/api/agent/{agent_id}/handoff")
+    async def agent_handoff(agent_id: str, body: HandoffSessionRequest):
+        """Start a new workspace-bound session (with repo worktree/branch)
+        seeded with the transcript context from a scratch session."""
+        if not provider_module.resolve_provider().is_configured:
+            raise HTTPException(status_code=400, detail="Settings not configured. Run setup first.")
+
+        project_id = body.project_id.strip()
+        if not project_id:
+            raise HTTPException(status_code=400, detail="Workspace is required for a workspace handoff.")
+        if project_store().get(project_id) is None:
+            raise HTTPException(status_code=404, detail="Workspace not found")
+        if session_manager.get(agent_id) is None:
+            raise HTTPException(status_code=404, detail="Agent not found")
+
+        task_id = (body.task_id or "").strip() or None
+        if task_id:
+            ts = get_task_store()
+            task = ts.get(task_id)
+            if task is None:
+                raise HTTPException(status_code=404, detail="Task not found")
+            if task.project and task.project != project_id and project_store().get(task.project) is not None:
+                raise HTTPException(status_code=400, detail=f"Task {task.id} is in workspace '{task.project}'.")
+            unmet = ts.unmet_dependencies(task)
+            if unmet:
+                blockers = ", ".join(f"{t.id} ({t.title})" for t in unmet)
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Cannot start — task is blocked by unfinished dependencies: {blockers}",
+                )
+            existing = next(
+                (s for s in session_manager.active if s.task_id == task_id and not s.advisory),
+                None,
+            )
+            if existing is not None:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"An agent ({existing.id}) is already working on this task.",
+                )
+        elif body.create_title.strip():
+            from agent_knots.task.models import Task, TaskStatus, new_task_id
+
+            created = get_task_store().create(
+                Task(
+                    id=new_task_id(project_id),
+                    title=body.create_title.strip(),
+                    project=project_id,
+                    status=TaskStatus.OPEN,
+                )
+            )
+            task_id = created.id
+
+        try:
+            new_session = await session_manager.handoff_to_workspace(
+                agent_id,
+                project_id=project_id,
+                task_id=task_id,
+                mode=body.mode or "assistant",
+                prompt=body.prompt,
+            )
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=str(e).strip("'\"")) from e
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        except RuntimeError as e:
+            raise HTTPException(status_code=500, detail=str(e)) from e
+
+        return {
+            "id": new_session.id,
+            "name": new_session.name,
+            "project_id": new_session.project_id,
+            "task_id": new_session.task_id,
+            "mode": new_session.mode,
+            "running": new_session.running,
+        }
 
     @router.post("/api/sessions")
     async def create_session(body: CreateSessionRequest):

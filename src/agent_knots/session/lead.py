@@ -417,6 +417,33 @@ def live_lead(session_manager: Any, project_id: str | None) -> Any:
     )
 
 
+def _session_has_conversation(session: Any) -> bool:
+    """True when the user or model has actually spoken in this lead session."""
+    from agent_knots.events import EventType
+
+    return any(
+        e.type in (EventType.USER, EventType.MESSAGE) and (e.message or "").strip()
+        for e in getattr(session, "_history", [])
+    )
+
+
+async def _shelve_or_discard(session_manager: Any, existing: Any) -> None:
+    """Keep a non-empty lead as DORMANT so the user can resume it later;
+    discard a completely blank one so switching doesn't litter History."""
+    if _session_has_conversation(existing):
+        await session_manager.park(existing.id)
+        return
+    await session_manager.stop(existing.id)
+    from agent_knots.config import db_path
+    from agent_knots.session.persist import delete_session
+    from agent_knots.storage import wastebin_store
+
+    delete_session(db_path(), existing.id)
+    ws = wastebin_store()
+    if ws.get(existing.id) is not None:
+        ws.delete(existing.id)
+
+
 async def get_or_start_lead(session_manager: Any, project_id: str | None) -> tuple[Any, str]:
     """The workspace's lead (None = global): already running, resumed from
     a dormant one, or started fresh. Returns (session, how) where how is
@@ -451,3 +478,88 @@ async def get_or_start_lead(session_manager: Any, project_id: str | None) -> tup
             allowed_tools=sorted(LEAD_ALLOWED_TOOLS),
         )
         return session, "started"
+
+
+async def start_new_lead(session_manager: Any, project_id: str | None) -> tuple[Any, str]:
+    """Start a fresh lead conversation for project_id, shelving the
+    previous conversation as DORMANT (if non-empty) so it can be resumed
+    later."""
+    async with _lock(session_manager, project_id):
+        existing = live_lead(session_manager, project_id)
+        if existing is not None:
+            await _shelve_or_discard(session_manager, existing)
+
+        session = await session_manager.start(
+            project_id=project_id,
+            role=LEAD_ROLE,
+            advisory=True,
+            allowed_tools=sorted(LEAD_ALLOWED_TOOLS),
+        )
+        return session, "started"
+
+
+async def resume_lead(session_manager: Any, session_id: str) -> tuple[Any, str]:
+    """Resume any saved lead session (dormant or previously ended) by id,
+    shelving whichever lead is currently active in that scope."""
+    from agent_knots.config import db_path
+    from agent_knots.session.persist import get_events, get_messages, get_session_row
+    from agent_knots.storage import session_recorder, wastebin_store
+
+    session_recorder().flush()
+    row = get_session_row(db_path(), session_id)
+    if row is None or row["data"].get("role") != LEAD_ROLE:
+        raise KeyError(f"Lead session {session_id!r} not found")
+
+    project_id = row.get("project_id") or None
+    async with _lock(session_manager, project_id):
+        existing = live_lead(session_manager, project_id)
+        if existing is not None and existing.id == session_id:
+            return existing, "running"
+        if existing is not None:
+            await _shelve_or_discard(session_manager, existing)
+
+        # Strip any prior "Session stopped." ended marker if this lead was
+        # previously stopped, and clear any wastebin tombstone now that it's live
+        # (without deleting session_messages/session_events).
+        history = [
+            evt for evt in get_events(db_path(), session_id)
+            if evt.get("type") != "ended"
+        ]
+        messages = get_messages(db_path(), row["id"]) or []
+        wastebin_store().drop_record(session_id)
+
+        session = await session_manager.start(
+            project_id=project_id,
+            role=LEAD_ROLE,
+            advisory=True,
+            allowed_tools=sorted(LEAD_ALLOWED_TOOLS),
+            resume_id=row["id"],
+            resume_name=row["data"].get("name", ""),
+            resume_messages=messages,
+            resume_history=history,
+            resume_started_at=row.get("started_at"),
+        )
+        return session, "resumed"
+
+
+async def delete_lead_session(session_manager: Any, session_id: str) -> bool:
+    """Permanently delete a lead session (live, dormant, or ended)."""
+    from agent_knots.config import db_path
+    from agent_knots.session.persist import delete_session, get_session_row
+    from agent_knots.storage import session_recorder, wastebin_store
+
+    session_recorder().flush()
+    live = session_manager.get(session_id)
+    row = get_session_row(db_path(), session_id)
+    if live is None and (row is None or row["data"].get("role") != LEAD_ROLE):
+        return False
+    if live is not None and live.role != LEAD_ROLE:
+        return False
+
+    if live is not None:
+        await session_manager.stop(session_id)
+    ws = wastebin_store()
+    if ws.get(session_id) is not None:
+        ws.delete(session_id)
+    delete_session(db_path(), session_id)
+    return True

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Card, Toggle, inputStyle } from '../../components/primitives'
 import {
-  fetchCuratorStatus, fetchMemorySettings, fetchSettings, reembedMemories, runMemoryTidy, runPromptReview, saveMemorySettings, testCuratorModel,
+  fetchCuratorStatus, fetchMemorySettings, fetchRunSettings, fetchSettings, reembedMemories, runMemoryTidy, runPromptReview, saveMemorySettings, testCuratorModel,
   testMemoryEndpoint, type CuratorStatus, type MemoryEndpointIn, type MemorySettings, type ProviderInfo,
 } from '../../lib/api'
 import { timeAgo } from '../../lib/format'
@@ -100,10 +100,18 @@ function EndpointEditor({ job, s, onSaved }: { job: Job; s: MemorySettings; onSa
 /** The curator's chat model: a provider from Settings → Models. */
 function CuratorModel({ s, onSave }: { s: MemorySettings; onSave: (c: MemorySettings['curator']) => void }) {
   const [providers, setProviders] = useState<ProviderInfo[]>([])
+  const [helperName, setHelperName] = useState('')
   const [test, setTest] = useState<{ ok: boolean; ms: number; detail: string } | null>(null)
   const [busy, setBusy] = useState(false)
-  useEffect(() => { fetchSettings().then(r => setProviders(r.providers)).catch(() => {}) }, [])
+  useEffect(() => {
+    fetchSettings().then(r => setProviders(r.providers)).catch(() => {})
+    fetchRunSettings().then(r => setHelperName(r.compaction_provider || '')).catch(() => {})
+  }, [])
   const def = providers.find(p => p.is_default)
+  const helper = helperName ? providers.find(p => p.name === helperName) : undefined
+  const fallbackLabel = helper
+    ? `Helper model (${helper.name}${helper.model ? ` · ${helper.model}` : ''})`
+    : `Main default model${def ? ` (${def.name}${def.model ? ` · ${def.model}` : ''})` : ''}`
   const run = async () => {
     setBusy(true); setTest(null)
     try { setTest(await testCuratorModel(s.curator.provider)) } catch (e) { setTest({ ok: false, ms: 0, detail: e instanceof Error ? e.message : 'Test failed' }) }
@@ -113,12 +121,12 @@ function CuratorModel({ s, onSave }: { s: MemorySettings; onSave: (c: MemorySett
     <div style={{ padding: '12px 0', borderTop: 'var(--bw) solid var(--line)' }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'baseline', marginBottom: 8 }}>
         <b style={{ color: 'var(--ink)' }}>Curator</b>
-        <span style={hint}>Reads sessions for memories and judges duplicates and contradictions. A chat model from Settings → Models.</span>
+        <span style={hint}>Reads sessions for memories and judges duplicates and contradictions. Defaults to the Helper model from Settings → Runs when set.</span>
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
         <select aria-label="Curator model" value={s.curator.provider} onChange={e => { setTest(null); onSave({ ...s.curator, provider: e.target.value }) }} style={{ ...select, maxWidth: '100%' }}>
-          <option value="">Main default model{def ? ` (${def.name}${def.model ? ` · ${def.model}` : ''})` : ''}</option>
-          {providers.filter(p => !p.is_default).map(p => <option key={p.name} value={p.name}>{p.name}{p.model ? ` · ${p.model}` : ''}</option>)}
+          <option value="">{fallbackLabel}</option>
+          {providers.map(p => <option key={p.name} value={p.name}>{p.name}{p.model ? ` · ${p.model}` : ''}{p.is_default ? ' (default)' : ''}</option>)}
         </select>
         <button className="btn-secondary btn-small" onClick={run} disabled={busy}>Test</button>
         {busy && <span role="status" style={hint}>Testing…</span>}

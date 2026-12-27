@@ -17,7 +17,12 @@ from typing import Any
 import httpx
 
 from agent_knots.memory.models import ModelError, ProbeResult
-from agent_knots.provider import ProviderConfig, resolve_provider, resolve_provider_profile
+from agent_knots.provider import (
+    ProviderConfig,
+    extract_message_text,
+    resolve_provider,
+    resolve_provider_profile,
+)
 
 # Tests swap in an httpx.MockTransport; None means real network.
 _transport: httpx.BaseTransport | None = None
@@ -32,10 +37,19 @@ REASONING_ALLOWANCE = 6000
 
 
 def provider_for(name: str) -> ProviderConfig | None:
-    """The curator's provider: a saved one by name, or the main default."""
+    """Support model for memory curation, task summaries, and knowledge
+    summaries: explicit override → Settings → Runs Helper model
+    (`compaction_provider`) → main default provider."""
     if name:
         p = resolve_provider_profile(name)
         if p is not None:
+            return p
+    from agent_knots import runs
+
+    helper = runs.load().compaction_provider
+    if helper:
+        p = resolve_provider_profile(helper)
+        if p is not None and p.is_configured:
             return p
     p = resolve_provider()
     return p if p.is_configured else None
@@ -95,7 +109,7 @@ def chat_json(provider: ProviderConfig, system: str, user: str, *, max_tokens: i
                 r = client.post(f"{base}/chat/completions", json=body, headers=headers)
             r.raise_for_status()
             choice = r.json()["choices"][0]
-            content = choice["message"]["content"] or ""
+            content = extract_message_text(choice["message"].get("content"))
     except httpx.HTTPStatusError as exc:
         raise ModelError(f"The curator model returned {exc.response.status_code}: "
                          f"{exc.response.text[:200]}") from exc

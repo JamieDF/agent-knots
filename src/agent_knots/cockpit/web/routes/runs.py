@@ -38,13 +38,21 @@ def _models_in_use() -> dict[str, dict[str, Any]]:
     by_name = {p["name"]: p for p in providers}
     for p in providers:
         add(p["model"], p)
+    from agent_knots import settings as app_settings
+
+    s = app_settings.load()
+    default_p = providers[0] if providers else None
+    if s.lead_model:
+        add(s.lead_model, by_name.get(s.lead_provider or "") or default_p)
+    if s.agent_model:
+        add(s.agent_model, by_name.get(s.agent_provider or "") or default_p)
     try:
         from agent_knots.workflows.store import WorkflowStore
 
         for wf in WorkflowStore().list():
             for r in wf.roles:
                 if r.model:
-                    add(r.model, by_name.get(r.provider or "") or (providers[0] if providers else None))
+                    add(r.model, by_name.get(r.provider or "") or default_p)
     except Exception:
         pass
     for mid in runs.load().models:

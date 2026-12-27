@@ -5,11 +5,7 @@ review.
 
 ## Recommended order
 
-1. **Chat first, attach later, and roadmap features.** Keep scratch
-   conversations lightweight and allow metadata attachment later. Use a new
-   workspace session when repo work is needed because working directories and
-   worktrees are bound at session start.
-2. **Scheduler routines and container isolation.** These remain the next
+1. **Scheduler routines and container isolation.** These remain the next
    substantial features.
 
 See [strands-features.md](strands-features.md) for current behavior, API
@@ -41,9 +37,10 @@ can change silently.
 ## Terminology
 
 **Helper model** is the term for an optional model that handles support work
-such as compaction. The Runs settings use this name now. Memory and knowledge
-summaries still have separate selectors. A helper model supports a session. A
-subagent is a separate worker session.
+such as compaction, memory curation, task summaries, and knowledge summaries.
+The Runs settings select it (`compaction_provider`), and Memory and Knowledge
+fall back to it automatically unless they set their own override. A helper
+model supports a session. A subagent is a separate worker session.
 
 ## Completed in the docs and install pass
 
@@ -87,6 +84,24 @@ subagent is a separate worker session.
 - Prompt caching is opt-in. It uses a stable session key and optional
   retention. Provider support varies. Explicit retention is ignored for
   Mistral. Cache hits are best-effort, not guaranteed.
+
+## Completed in the Chat-first, Helper model, and provider-first pass
+
+- **Chat first, attach later:** Agents now has a one-click **Quick chat**
+  button to open a lightweight scratch session. Live sessions without a task
+  can attach existing or newly created task metadata (`POST /api/agent/{id}/attach`)
+  without moving their bound working directory, or hand off recent context into
+  a new workspace/worktree session (`POST /api/agent/{id}/handoff`) when repo
+  edits are needed.
+- **Helper model unification:** Memory curation, task summaries, and knowledge
+  document summaries now fall back to the Settings → Runs **Helper model**
+  (`compaction_provider`) when no dedicated override is selected.
+- **Provider-first setup & split routing:** Setup Wizard and `+ Add provider`
+  use a 2-step provider-first flow with live `/models` discovery, provider
+  logos, keyless local endpoints, per-role model overrides, and Mistral list
+  content normalization.
+- **Lead session switching:** Lead Chat exposes a direct **+ New chat** button
+  and resumable **History** switching without destroying earlier conversations.
 
 ## Current verification notes
 

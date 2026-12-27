@@ -286,6 +286,16 @@ class WastebinStore:
         except Exception:
             pass
 
+    def drop_record(self, session_id: str) -> None:
+        """Remove only the wastebin tombstone row without touching
+        persisted session_events/session_messages or disk folders.
+        Used when resuming a previously stopped lead session."""
+        with self._write_lock:
+            self._conn.execute(
+                "DELETE FROM wastebin WHERE session_id = ?", (session_id,)
+            )
+            self._conn.commit()
+
     def _others_using(self, session_id: str, working_dir: str) -> bool:
         """Does any other entry point at this working directory?"""
         rows = self._conn.execute(

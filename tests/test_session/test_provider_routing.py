@@ -97,6 +97,86 @@ class TestWhoRunsWhat:
         assert SessionManager._routed_provider_name("", "ws1") == "secondary"
         assert SessionManager._resolve_provider_for_session("", "ws1")[0] == "s/model"
 
+    @pytest.mark.asyncio
+    async def test_per_role_model_overrides_reuse_one_provider_key(self, home, sessions_dir):
+        _two_profiles(
+            default_provider="primary",
+            lead_provider="primary",
+            lead_model="deepseek-reasoner",
+            agent_provider="",
+            agent_model="deepseek-coder",
+        )
+        mgr = SessionManager(sessions_dir)
+        lead = await mgr.start(role="lead", runtime_override="inprocess")
+        agent = await mgr.start(runtime_override="inprocess")
+        try:
+            assert (lead.model, lead.provider_name) == ("deepseek-reasoner", "primary")
+            assert (agent.model, agent.provider_name) == ("deepseek-coder", "primary")
+        finally:
+            await mgr.stop(lead.id)
+            await mgr.stop(agent.id)
+
+    @pytest.mark.asyncio
+    async def test_local_loopback_provider_starts_without_api_key(self, home, sessions_dir):
+        save_settings(Settings(
+            agent=AgentSettings(default_model="llama3", api_key="", base_url="http://localhost:11434/v1"),
+            providers=[
+                ProviderProfile(name="ollama", model="llama3", api_key="", base_url="http://localhost:11434/v1"),
+            ],
+            default_provider="ollama",
+        ))
+        assert provider_module.resolve_provider().is_configured is True
+        mgr = SessionManager(sessions_dir)
+        s = await mgr.start(runtime_override="inprocess")
+        try:
+            assert s.model == "llama3"
+            assert s._agent.model.client_args["api_key"] == "local"
+            assert s._agent.model.client_args["base_url"] == "http://localhost:11434/v1"
+        finally:
+            await mgr.stop(s.id)
+
+    def test_structured_list_delta_content_flattens_thinking_and_text(self):
+        """Regression: Mistral's native /v1 endpoint streams list-typed
+        delta.content blocks (thinking + text), which previously crashed
+        Strands' streaming accumulator with
+        `TypeError: can only concatenate str (not "list") to str`."""
+        from types import SimpleNamespace
+
+        from strands.event_loop.streaming import handle_content_block_delta
+
+        from agent_knots.session.manager import _build_compatible_openai_model
+
+        model = _build_compatible_openai_model(model_id="mistral-5-flash")
+        deferred: list[tuple[str, str]] = []
+        raw_list = [
+            {"type": "thinking", "thinking": [{"type": "text", "text": "Plan first. "}]},
+            {"type": "text", "text": "Hello!"},
+        ]
+        chunks, data_type = model._stream_text_content("text", raw_list, None, deferred)
+        assert data_type == "text"
+
+        state: dict = {"text": "", "current_tool_use": {}}
+        for chunk in chunks:
+            if "contentBlockDelta" in chunk:
+                state, _ = handle_content_block_delta(chunk["contentBlockDelta"], state)
+        assert state["reasoningText"] == "Plan first. "
+        assert state["text"] == "Hello!"
+
+        # Non-streaming response with list content also normalizes cleanly.
+        resp = SimpleNamespace(
+            choices=[SimpleNamespace(
+                message=SimpleNamespace(content=raw_list, tool_calls=None),
+                finish_reason="stop",
+            )],
+            usage=None,
+        )
+        non_stream_chunks = model._format_non_streaming_response(resp)
+        deltas = [c["contentBlockDelta"]["delta"] for c in non_stream_chunks if "contentBlockDelta" in c]
+        assert deltas == [
+            {"reasoningContent": {"text": "Plan first. "}},
+            {"text": "Hello!"},
+        ]
+
 
 class TestHelperModel:
     @pytest.mark.asyncio
@@ -164,6 +244,29 @@ class TestHelperModel:
             assert session._agent.conversation_manager._summary_model is None
         finally:
             await mgr.stop(session.id)
+
+    def test_memory_and_knowledge_inherit_global_helper_model_when_unset(self, home):
+        from agent_knots import runs
+        from agent_knots.memory import llm
+
+        _two_profiles(default_provider="primary")
+        runs.save(runs.from_dict({"compaction_provider": "secondary"}))
+
+        # No explicit override -> inherits Helper model (secondary).
+        inherited = llm.provider_for("")
+        assert inherited is not None
+        assert inherited.model == "s/model"
+
+        # Explicit override still wins over Helper model.
+        override = llm.provider_for("primary")
+        assert override is not None
+        assert override.model == "p/model"
+
+        # Empty Helper model -> falls back to main default (primary).
+        runs.save(runs.from_dict({"compaction_provider": ""}))
+        fallback = llm.provider_for("")
+        assert fallback is not None
+        assert fallback.model == "p/model"
 
 
 class TestReliabilitySettings:

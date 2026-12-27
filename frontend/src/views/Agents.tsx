@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import DeskLayout from '../components/DeskLayout'
 import NewSessionDialog from '../components/NewSessionDialog'
 import SetupWizard from '../components/SetupWizard'
@@ -7,7 +7,7 @@ import { isSetupWizardSkipped } from '../lib/setup'
 import WorkspaceDialog from '../components/WorkspaceDialog'
 import { Badge, Card, Progress, Seg, type Tone } from '../components/primitives'
 import {
-  createPlayground, fetchAgentHistory, fetchAgents, fetchModelHealth, fetchSettings, fetchTasks, fetchWorkspaces,
+  createPlayground, createSession, fetchAgentHistory, fetchAgents, fetchModelHealth, fetchSettings, fetchTasks, fetchWorkspaces,
   type AgentHistoryEntry, type AgentInfo, type ModelHealth, type TaskSummary, type Workspace,
 } from '../lib/api'
 import { shortTaskId } from '../lib/format'
@@ -71,6 +71,7 @@ function modelShort(model: string): string {
  * sessions and ended ones (kept across restarts) in one list, grouped. */
 function Agents() {
   const { workspace: scope } = useWorkspaceScope()
+  const navigate = useNavigate()
   const [live, setLive] = useState<AgentInfo[]>([])
   const [ended, setEnded] = useState<AgentHistoryEntry[]>([])
   const [tasks, setTasks] = useState<TaskSummary[]>([])
@@ -80,6 +81,7 @@ function Agents() {
   const [filter, setFilter] = useState<Filter>('all')
   const [showWizard, setShowWizard] = useState(false)
   const [showNewSession, setShowNewSession] = useState(false)
+  const [startingQuick, setStartingQuick] = useState(false)
   const [showNewWorkspace, setShowNewWorkspace] = useState(false)
   const [playground, setPlayground] = useState<{ busy: boolean; error: string }>({ busy: false, error: '' })
 
@@ -147,6 +149,18 @@ function Agents() {
     )
   }
 
+  const startQuickChat = async () => {
+    setStartingQuick(true)
+    try {
+      const s = await createSession({ prompt: '', mode: 'assistant' })
+      navigate(`/agent/${s.id}`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not start scratch chat')
+    } finally {
+      setStartingQuick(false)
+    }
+  }
+
   const plural = (n: number, w: string) => `${n} ${w}`
   return (
     <DeskLayout scale="full">
@@ -157,7 +171,17 @@ function Agents() {
             {scope ? `${wsName(scope)} · ` : ''}{plural(count('running'), 'running')} · {count('needs')} waiting on you · {tokensToday.toLocaleString()} tokens today
           </div>
         </div>
-        <button className="btn-primary" onClick={() => setShowNewSession(true)}>＋ New agent</button>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <button
+            className="btn-secondary"
+            onClick={startQuickChat}
+            disabled={startingQuick}
+            title="Start a lightweight scratch conversation — attach a task or workspace later"
+          >
+            {startingQuick ? 'Starting…' : 'Quick chat'}
+          </button>
+          <button className="btn-primary" onClick={() => setShowNewSession(true)}>＋ New agent</button>
+        </div>
       </div>
 
       {error && <Card style={{ marginBottom: 16, borderColor: 'var(--err)' }}><span style={{ color: 'var(--err)', fontSize: 13 }}>{error}; retrying…</span></Card>}
