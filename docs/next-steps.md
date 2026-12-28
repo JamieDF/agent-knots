@@ -5,8 +5,7 @@ review.
 
 ## Recommended order
 
-1. **Scheduler routines and container isolation.** These remain the next
-   substantial features.
+1. **Container isolation.** This remains the next substantial feature.
 
 See [strands-features.md](strands-features.md) for current behavior, API
 details, and security constraints.
@@ -102,6 +101,21 @@ model supports a session. A subagent is a separate worker session.
   content normalization.
 - **Lead session switching:** Lead Chat exposes a direct **+ New chat** button
   and resumable **History** switching without destroying earlier conversations.
+
+## Completed in the Scheduler + routines pass
+
+- **Triggers:** Cron (5-field standard expressions with live validation & next-run
+  preview), one-shot (`once`, auto-disables after running), and `git_poll`
+  (watches a workspace branch locally or via `git ls-remote origin` and fires
+  only when HEAD SHA changes).
+- **Execution & permissions:** Optional confined shell command step plus fully
+  configurable agent step (`none`, `read_only`, `worktree`, or `custom` tool
+  allowlist that automatically uses an isolated worktree if write tools are
+  selected), with optional per-routine provider and model overrides.
+- **Delivery & UI/CLI:** Delivers run outputs to Lead Chat (with a `ROUTINE`
+  badge), Memory, both, or run log only. Managed via the top-level **Routines**
+  screen (`/routines`, with starter templates, `Run now`, and expandable run
+  history) and `agent-knots routine` CLI commands.
 
 ## Current verification notes
 

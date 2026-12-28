@@ -1278,3 +1278,97 @@ export async function fetchMetrics(days: number, group: 'role' | 'model' | 'sess
   if (sessionId) q.set('session_id', sessionId)
   return apiFetch(`/api/metrics?${q}`)
 }
+
+// ── routines (scheduler) ────────────────────────────────────────────────────
+
+export interface ConfigurableTool {
+  name: string
+  group: string
+  label: string
+}
+
+export interface RoutineRunInfo {
+  id: string
+  routine_id: string
+  started_at: number
+  finished_at: number | null
+  status: 'running' | 'ok' | 'error' | 'skipped' | string
+  trigger_reason: string
+  command_output: string
+  command_exit_code: number | null
+  summary: string
+  output: string
+  session_id: string
+  delivered_to: string[]
+  error: string
+}
+
+export interface RoutineInfo {
+  id: string
+  name: string
+  description: string
+  project_id: string
+  enabled: boolean
+  trigger_kind: 'cron' | 'once' | 'git_poll'
+  cron_expr: string
+  run_at: number | null
+  poll_interval_minutes: number
+  git_branch: string
+  git_remote: boolean
+  command: string
+  command_timeout_s: number
+  agent_mode: 'none' | 'read_only' | 'worktree' | 'custom'
+  allowed_tools: string[]
+  prompt: string
+  provider: string
+  model: string
+  delivery: 'lead' | 'memory' | 'both' | 'log_only'
+  last_run_at: number | null
+  next_run_at: number | null
+  last_status: string
+  last_git_sha: string
+  created_at: number
+  updated_at: number
+  trigger_label: string
+  running: boolean
+  recent_runs?: RoutineRunInfo[]
+}
+
+export type RoutinePayload = Partial<Omit<RoutineInfo, 'id' | 'created_at' | 'updated_at' | 'trigger_label' | 'running' | 'recent_runs' | 'last_run_at' | 'next_run_at' | 'last_status' | 'last_git_sha'>>
+
+export interface CronValidation {
+  valid: boolean
+  normalized?: string
+  label?: string
+  error?: string
+  next_runs: number[]
+}
+
+export async function fetchRoutines(project = ''): Promise<{ routines: RoutineInfo[]; tools: ConfigurableTool[] }> {
+  const qs = project ? `?project=${encodeURIComponent(project)}` : ''
+  return apiFetch(`/api/routines${qs}`)
+}
+
+export async function createRoutine(data: RoutinePayload & { name: string }): Promise<RoutineInfo> {
+  return apiFetch('/api/routines', jsonInit('POST', data))
+}
+
+export async function updateRoutine(id: string, data: RoutinePayload): Promise<RoutineInfo> {
+  return apiFetch(`/api/routines/${encodeURIComponent(id)}`, jsonInit('PATCH', data))
+}
+
+export async function deleteRoutine(id: string): Promise<void> {
+  await apiFetch(`/api/routines/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+export async function runRoutineNow(id: string): Promise<{ run: RoutineRunInfo; routine: RoutineInfo | null }> {
+  return apiFetch(`/api/routines/${encodeURIComponent(id)}/run`, jsonInit('POST', {}))
+}
+
+export async function fetchRoutineRuns(id: string, limit = 30): Promise<{ runs: RoutineRunInfo[] }> {
+  return apiFetch(`/api/routines/${encodeURIComponent(id)}/runs?limit=${limit}`)
+}
+
+export async function validateCronExpr(expr: string): Promise<CronValidation> {
+  return apiFetch('/api/routines/validate-cron', jsonInit('POST', { expr }))
+}

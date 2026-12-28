@@ -544,9 +544,11 @@ class SessionManager:
         elif advisory:
             # A reviewer shares the writer's tree read-only: it can't use
             # the editor or shell, so give it read-only ways to see the work.
-            from agent_knots.session.lead import make_repo_read_tools
+            from agent_knots.session.lead import list_workspaces, make_repo_read_tools
 
             all_tools.extend(make_repo_read_tools(resolved_working_dir))
+            if allowed_tools and "list_workspaces" in allowed_tools:
+                all_tools.append(list_workspaces)
             if resolved_working_dir and allowed_tools and "run_check" in allowed_tools:
                 # ...and a way to run the tests there: run_check puts back
                 # anything the command changes (review_checks.py).

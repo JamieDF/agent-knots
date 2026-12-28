@@ -10,6 +10,7 @@ import TaskDetail from './views/TaskDetail'
 import TaskForm from './views/tasks/TaskForm'
 import Review from './views/Review'
 import Workflows from './views/Workflows'
+import RoutinesPage from './views/Routines'
 import MemoryPage from './views/Memory'
 import KnowledgePage from './views/Knowledge'
 import SettingsPage from './views/Settings'
@@ -56,6 +57,7 @@ createRoot(document.getElementById('root')!).render(
           <Route path="review/:id" element={<Review />} />
           <Route path="workflows" element={<Workflows />} />
           <Route path="workflows/:id" element={<Workflows />} />
+          <Route path="routines" element={<RoutinesPage />} />
           <Route path="memory" element={<MemoryPage />} />
           <Route path="memory/:id" element={<MemoryPage />} />
           <Route path="knowledge" element={<KnowledgePage />} />

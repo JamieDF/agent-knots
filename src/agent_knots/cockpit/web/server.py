@@ -35,6 +35,7 @@ from agent_knots.cockpit.web.routes import (
     playground,
     prompts,
     review,
+    routines,
     runs,
     tasks,
     tools,
@@ -76,10 +77,13 @@ def create_app(
         # Knowledge bases: re-checks folder, repo and web sources on schedule.
         from agent_knots.knowledge.ingest import refresh_loop
         knowledge_refresh = asyncio.create_task(refresh_loop())
+        # User-defined scheduled routines (cron, one-shot, git-poll).
+        from agent_knots.scheduler.runner import scheduler_loop
+        scheduler = asyncio.create_task(scheduler_loop(session_manager))
         try:
             yield
         finally:
-            for job in (sweeper, curator, knowledge_refresh):
+            for job in (sweeper, curator, knowledge_refresh, scheduler):
                 job.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await job
@@ -187,6 +191,7 @@ def create_app(
     app.include_router(mcp.create_router())
     app.include_router(tools.create_router())
     app.include_router(workflows.create_router())
+    app.include_router(routines.create_router(session_manager))
     app.include_router(review.create_router(session_manager))
     app.include_router(fs.create_router())
     app.include_router(models.create_router())
