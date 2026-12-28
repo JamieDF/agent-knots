@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 DDL = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -427,4 +427,27 @@ CREATE TABLE IF NOT EXISTS kb_activity (
 );
 
 CREATE INDEX IF NOT EXISTS idx_kb_activity_kb ON kb_activity(kb_id, id);
+
+-- Scheduled routines (cron, one-shot, git-poll) and their execution history.
+CREATE TABLE IF NOT EXISTS routines (
+    id          TEXT PRIMARY KEY,
+    project_id  TEXT NOT NULL DEFAULT '',
+    enabled     INTEGER NOT NULL DEFAULT 1,
+    next_run_at REAL,
+    updated_at  REAL NOT NULL,
+    data        TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_routines_project ON routines(project_id);
+CREATE INDEX IF NOT EXISTS idx_routines_due ON routines(enabled, next_run_at);
+
+CREATE TABLE IF NOT EXISTS routine_runs (
+    id          TEXT PRIMARY KEY,
+    routine_id  TEXT NOT NULL,
+    started_at  REAL NOT NULL,
+    status      TEXT NOT NULL,
+    data        TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_routine_runs_routine ON routine_runs(routine_id, started_at DESC);
 """

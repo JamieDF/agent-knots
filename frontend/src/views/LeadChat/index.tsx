@@ -438,9 +438,18 @@ function AgentReport({ evt, indent }: { evt: EventItem; indent: boolean }) {
   const [open, setOpen] = useState(false)
   const lines = (evt.message || '').split('\n')
   const isQuestion = lines[0].startsWith('[subagent question]')
-  const headline = lines[0].replace(/^\[subagent (result|question)\]\s*/, '')
+  const isRoutine = lines[0].startsWith('[routine:') || evt.data?.source === 'routine'
+  const headline = lines[0]
+    .replace(/^\[subagent (result|question)\]\s*/, '')
+    .replace(/^\[routine:\s*([^\]]+)\]\s*/, '$1 · ')
   const facts = !isQuestion ? lines[1] : ''
   const rest = lines.slice(isQuestion ? 1 : 2).join('\n')
+  const badgeStyle = isQuestion
+    ? { background: 'var(--warn-soft)', color: 'var(--warn-ink)' }
+    : isRoutine
+      ? { background: 'var(--acc-soft)', color: 'var(--acc)' }
+      : { background: 'var(--ok-soft)', color: 'var(--ink)' }
+  const badgeLabel = isQuestion ? 'QUESTION' : isRoutine ? 'ROUTINE' : 'AGENT REPORT'
   return (
     <div style={{ margin: indent ? '10px 0 10px 36px' : '10px 0', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r)', background: 'var(--card2)', overflow: 'hidden' }}>
       <button
@@ -450,8 +459,8 @@ function AgentReport({ evt, indent }: { evt: EventItem; indent: boolean }) {
       >
         <span style={{
           fontSize: 9.5, fontWeight: 700, letterSpacing: '0.05em', padding: '2px 6px', borderRadius: 'var(--r-xs)', flexShrink: 0, marginTop: 1,
-          background: isQuestion ? 'var(--warn-soft)' : 'var(--ok-soft)', color: isQuestion ? 'var(--warn-ink)' : 'var(--ink)',
-        }}>{isQuestion ? 'QUESTION' : 'AGENT REPORT'}</span>
+          ...badgeStyle,
+        }}>{badgeLabel}</span>
         <span style={{ flex: 1, minWidth: 0 }}>
           <span style={{ display: 'block', fontSize: 13, color: 'var(--ink)', fontWeight: 600 }}>{headline}</span>
           {facts && <span style={{ display: 'block', fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--ink2)', marginTop: 2 }}>{facts}</span>}
