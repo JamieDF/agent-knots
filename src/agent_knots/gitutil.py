@@ -86,18 +86,19 @@ def _git_diff_stat(repo: Path) -> list[dict]:
     return items
 
 
-def _git_diff_for_file(repo: Path, path: str) -> str:
+def _git_diff_for_file(repo: Path, path: str, *, context_lines: int | None = None) -> str:
     """Unified diff for one uncommitted file.
 
     Falls back to a --no-index diff against /dev/null for untracked
     files, which plain `git diff` renders as empty — the reviewer needs
     to see the contents of a file approve is about to commit.
     """
-    diff = _run_git(repo, ["diff", "--", path]).stdout
+    ctx = [f"-U{context_lines}"] if context_lines is not None else []
+    diff = _run_git(repo, ["diff", *ctx, "--", path]).stdout
     if diff.strip():
         return diff
     if path in _git_untracked(repo):
-        return _run_git(repo, ["diff", "--no-index", "--", "/dev/null", path]).stdout
+        return _run_git(repo, ["diff", "--no-index", *ctx, "--", "/dev/null", path]).stdout
     return diff
 
 
@@ -138,15 +139,20 @@ def _git_review_stat(repo: Path, base_commit: str | None) -> list[dict]:
     return [{**f, "committed": f["path"] not in uncommitted} for f in items]
 
 
-def _git_review_diff_for_file(repo: Path, base_commit: str | None, path: str) -> str:
+def _git_review_diff_for_file(
+    repo: Path, base_commit: str | None, path: str, *, context_lines: int | None = None,
+) -> str:
     """One file's diff for review: everything the branch changed in it
     since `base_commit`, uncommitted edits included. Falls back to the
-    uncommitted-only diff without a base, and for untracked files."""
+    uncommitted-only diff without a base, and for untracked files.
+    Pass a large `context_lines` (e.g. 999999) to return the full file
+    with diff annotations so the UI can expand unchanged context."""
+    ctx = [f"-U{context_lines}"] if context_lines is not None else []
     if base_commit:
-        diff = _run_git(repo, ["diff", base_commit, "--", path]).stdout
+        diff = _run_git(repo, ["diff", *ctx, base_commit, "--", path]).stdout
         if diff.strip():
             return diff
-    return _git_diff_for_file(repo, path)
+    return _git_diff_for_file(repo, path, context_lines=context_lines)
 
 
 def _github_url_from_remote(remote_url: str) -> str | None:

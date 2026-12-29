@@ -206,11 +206,17 @@ def create_router(session_manager: Any) -> APIRouter:
             file_count = 0
             total_added = 0
             total_deleted = 0
+            has_uncommitted = False
             if repo is not None:
                 stat = _review_stat(task, repo, session_manager)
                 file_count = len(stat)
                 total_added = sum(f["added"] for f in stat)
                 total_deleted = sum(f["deleted"] for f in stat)
+                has_uncommitted = any(not f["committed"] for f in stat)
+
+            criteria_total = len(task.acceptance_criteria)
+            criteria_met = sum(1 for c in task.acceptance_criteria if c in task.criteria_met)
+            last_prog = task.progress[-1] if task.progress else None
 
             items.append({
                 "has_repo": repo is not None,
@@ -227,6 +233,12 @@ def create_router(session_manager: Any) -> APIRouter:
                 "file_count": file_count,
                 "added": total_added,
                 "deleted": total_deleted,
+                "has_uncommitted": has_uncommitted,
+                "criteria_total": criteria_total,
+                "criteria_met": criteria_met,
+                "updated_at": task.updated_at,
+                "last_progress": last_prog.entry if last_prog else "",
+                "last_author": last_prog.caller if last_prog else "",
             })
         return {"tasks": items}
 
@@ -249,11 +261,16 @@ def create_router(session_manager: Any) -> APIRouter:
         }
 
     @router.get("/api/review/diff")
-    async def get_review_diff(task_id: str = Query(...), file: str = Query(...)):
+    async def get_review_diff(
+        task_id: str = Query(...),
+        file: str = Query(...),
+        full: bool = Query(False),
+    ):
         task = _task_or_404(task_id)
         repo = _require_repo(task)
         base = _task_review_base(task, repo, _task_session(task, session_manager))
-        return {"diff": _git_review_diff_for_file(repo, base, file)}
+        context_lines = 999_999 if full else None
+        return {"diff": _git_review_diff_for_file(repo, base, file, context_lines=context_lines)}
 
     @router.post("/api/review/approve")
     async def approve_review(body: ReviewApproveRequest):

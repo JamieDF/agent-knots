@@ -222,8 +222,11 @@
   Today only one writer session per task is active at a time (see
   "Duplicate-agent prevention" above); writers on different tasks each
   have their own worktree
-- [ ] Syntax-highlighted diffs — Review screen colors added/removed lines
-  today but doesn't syntax-highlight by language
+- [x] Syntax-highlighted diffs & two-part Review workbench — Review screen
+  pairs a top overview (KPI stats + filterable collapsible queue) with a
+  GitHub-style diff workbench supporting Unified and Split (side-by-side)
+  views, inline unchanged-context expansion, full-file toggle, and language
+  syntax highlighting
 - [ ] MCP servers — the registry exists but isn't wired into sessions;
   hidden in Settings until it is
 - [ ] Provider expansion — More direct LLM provider integrations
