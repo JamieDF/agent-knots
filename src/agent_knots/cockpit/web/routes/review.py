@@ -39,7 +39,9 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, Field
 
+from agent_knots.cockpit.web import review_explain
 from agent_knots.cockpit.web.models import (
     ReviewApproveRequest,
     ReviewDiscardRequest,
@@ -56,6 +58,7 @@ from agent_knots.gitutil import (
     task_branch,
     worktree_for_branch,
 )
+from agent_knots.memory.models import ModelError
 from agent_knots.project.models import resolve_finish
 from agent_knots.storage import project_store, task_store
 from agent_knots.task.lifecycle import (
@@ -63,6 +66,32 @@ from agent_knots.task.lifecycle import (
     maybe_pause_or_stop_finished_sessions,
 )
 from agent_knots.task.models import Task, TaskStatus
+
+
+class _ReviewExplainRequest(BaseModel):
+    task_id: str
+    refresh: bool = False
+
+
+class _ReviewExplainAskRequest(BaseModel):
+    task_id: str
+    question: str
+    file: str = ""
+    history: list[dict[str, str]] = Field(default_factory=list)
+
+
+def _collect_task_diffs(task: Task, session_manager: Any) -> dict[str, str]:
+    """Gather unified diffs for every changed file on a task's review branch."""
+    repo = _task_repo(task)
+    if repo is None:
+        return {}
+    session = _task_session(task, session_manager)
+    base = _task_review_base(task, repo, session)
+    diffs: dict[str, str] = {}
+    for entry in _review_stat(task, repo, session_manager):
+        path = entry["path"]
+        diffs[path] = _git_review_diff_for_file(repo, base, path)
+    return diffs
 
 
 def _task_or_404(task_id: str) -> Task:
@@ -206,11 +235,17 @@ def create_router(session_manager: Any) -> APIRouter:
             file_count = 0
             total_added = 0
             total_deleted = 0
+            has_uncommitted = False
             if repo is not None:
                 stat = _review_stat(task, repo, session_manager)
                 file_count = len(stat)
                 total_added = sum(f["added"] for f in stat)
                 total_deleted = sum(f["deleted"] for f in stat)
+                has_uncommitted = any(not f["committed"] for f in stat)
+
+            criteria_total = len(task.acceptance_criteria)
+            criteria_met = sum(1 for c in task.acceptance_criteria if c in task.criteria_met)
+            last_prog = task.progress[-1] if task.progress else None
 
             items.append({
                 "has_repo": repo is not None,
@@ -227,6 +262,12 @@ def create_router(session_manager: Any) -> APIRouter:
                 "file_count": file_count,
                 "added": total_added,
                 "deleted": total_deleted,
+                "has_uncommitted": has_uncommitted,
+                "criteria_total": criteria_total,
+                "criteria_met": criteria_met,
+                "updated_at": task.updated_at,
+                "last_progress": last_prog.entry if last_prog else "",
+                "last_author": last_prog.caller if last_prog else "",
             })
         return {"tasks": items}
 
@@ -249,11 +290,16 @@ def create_router(session_manager: Any) -> APIRouter:
         }
 
     @router.get("/api/review/diff")
-    async def get_review_diff(task_id: str = Query(...), file: str = Query(...)):
+    async def get_review_diff(
+        task_id: str = Query(...),
+        file: str = Query(...),
+        full: bool = Query(False),
+    ):
         task = _task_or_404(task_id)
         repo = _require_repo(task)
         base = _task_review_base(task, repo, _task_session(task, session_manager))
-        return {"diff": _git_review_diff_for_file(repo, base, file)}
+        context_lines = 999_999 if full else None
+        return {"diff": _git_review_diff_for_file(repo, base, file, context_lines=context_lines)}
 
     @router.post("/api/review/approve")
     async def approve_review(body: ReviewApproveRequest):
@@ -399,5 +445,40 @@ def create_router(session_manager: Any) -> APIRouter:
         task = store.set_status(task.id, TaskStatus.ABANDONED, actor="human")
         maybe_fire_role_triggers(session_manager, old_status, task.status.value, task)
         return {"status": "discarded", "task_status": task.status.value, "branch": branch, "branch_deleted": deleted}
+
+    @router.post("/api/review/explain")
+    async def explain_review(body: _ReviewExplainRequest):
+        """Generate a Helper-model guided walkthrough (overview, clickable
+        step-by-step file/line citations, and review checks) for a task."""
+        task = _task_or_404(body.task_id)
+        diffs = await asyncio.to_thread(_collect_task_diffs, task, session_manager)
+        try:
+            return await asyncio.to_thread(
+                review_explain.generate_walkthrough, task, diffs, refresh=body.refresh,
+            )
+        except ModelError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    @router.post("/api/review/explain/ask")
+    async def ask_review_explain(body: _ReviewExplainAskRequest):
+        """Answer a reviewer's follow-up question about a task's changes
+        using the configured Helper model."""
+        task = _task_or_404(body.task_id)
+        if not body.question.strip():
+            raise HTTPException(status_code=400, detail="Question cannot be empty.")
+        diffs = await asyncio.to_thread(_collect_task_diffs, task, session_manager)
+        try:
+            return await asyncio.to_thread(
+                review_explain.answer_question,
+                task,
+                diffs,
+                body.question,
+                active_file=body.file,
+                history=body.history,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except ModelError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     return router

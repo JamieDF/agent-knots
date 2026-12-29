@@ -125,12 +125,23 @@ ask. See [`docs/quickstart.md`](docs/quickstart.md).
   shared by every session in that workspace. Pointing straight at an
   existing folder is still supported, and is what every pre-existing
   workspace does.
-- **Review**: a dedicated screen for tasks sitting in review — see the
-  task's own details alongside its file changes, approve (per file or
-  all at once) to commit and move it to done, or reject with a reason
-  that goes straight back to the agent, same conversation. Works on
-  non-git workspaces too, where you review the task itself. Approving
-  commits; pushing is a separate, explicit action by default.
+- **Review**: a two-part review workbench for tasks sitting in review —
+  a top overview with KPI counters and a filterable, collapsible queue to
+  jump straight to any task, paired with a GitHub-style diff viewer
+  supporting **Unified** and **Split** (side-by-side) modes, inline
+  unchanged-context expansion, full-file viewing, line wrapping, and
+  language syntax highlighting. Includes a Helper-model **✦ Explain**
+  guided walkthrough rail with clickable diff-line highlights, risk
+  checks, follow-up Q&A, and one-click change-request pre-fill. Approve
+  (per file or all at once) to commit, clear the task cleanly from the
+  queue, and advance to the next review — or reject with notes straight
+  back to the agent. Works on non-git workspaces too.
+- **Routines**: user-configurable scheduled routines on 5-field cron,
+  one-shot, or `git_poll` triggers, combining an optional confined shell
+  command with configurable agent permissions (`none`, `read_only`,
+  `worktree`, or a custom tool allowlist) and delivery to Lead Chat,
+  Memory, both, or run log only. Managed from `/routines` or
+  `agent-knots routine`.
 - **Finishing a task**: approved work doesn't stop on its branch. Once a
   task is done, **Merge into main** lands it on the workspace's base
   branch — or **Open pull request** does it through GitHub instead, via

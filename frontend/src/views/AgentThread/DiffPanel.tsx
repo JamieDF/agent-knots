@@ -47,7 +47,7 @@ export function DiffPanel({ taskId, active }: { taskId: string | null; active: b
             <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--ok)' }}>+{d.added}</span>
             <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--err)' }}>−{d.deleted}</span>
           </button>
-          {open === d.file && <div style={{ margin: '4px 0 8px' }}><DiffView text={text[d.file]} /></div>}
+          {open === d.file && <div style={{ margin: '4px 0 8px' }}><DiffView text={text[d.file]} filename={d.file} /></div>}
         </div>
       ))}
     </div>

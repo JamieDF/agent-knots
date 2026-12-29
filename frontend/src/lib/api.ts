@@ -539,6 +539,12 @@ export interface ReviewTask {
   // here, the review is of the task itself.
   has_repo: boolean
   file_count: number; added: number; deleted: number
+  has_uncommitted?: boolean
+  criteria_total?: number
+  criteria_met?: number
+  updated_at?: number
+  last_progress?: string
+  last_author?: string
 }
 
 export interface ReviewDiff {
@@ -555,8 +561,10 @@ export async function fetchReviewDiffs(taskId: string): Promise<{ has_repo: bool
   return apiFetch(`/api/review/diffs?task_id=${encodeURIComponent(taskId)}`)
 }
 
-export async function fetchReviewDiffText(taskId: string, file: string): Promise<{ diff: string }> {
-  return apiFetch(`/api/review/diff?task_id=${encodeURIComponent(taskId)}&file=${encodeURIComponent(file)}`)
+export async function fetchReviewDiffText(taskId: string, file: string, full = false): Promise<{ diff: string }> {
+  const qs = new URLSearchParams({ task_id: taskId, file })
+  if (full) qs.set('full', 'true')
+  return apiFetch(`/api/review/diff?${qs.toString()}`)
 }
 
 export async function approveReview(
@@ -579,6 +587,48 @@ export async function discardReview(
   taskId: string, reason = '',
 ): Promise<{ status: string; task_status: string; branch: string; branch_deleted: boolean }> {
   return apiFetch('/api/review/discard', jsonInit('POST', { task_id: taskId, reason }))
+}
+
+export interface ReviewExplainStep {
+  title: string
+  file: string
+  start_line: number | null
+  end_line: number | null
+  explanation: string
+}
+
+export interface ReviewExplainCheck {
+  title: string
+  detail: string
+  file: string
+  suggestion: string
+}
+
+export interface ReviewWalkthrough {
+  overview: string
+  steps: ReviewExplainStep[]
+  checks: ReviewExplainCheck[]
+  model: string
+  cached: boolean
+}
+
+export interface ReviewAskResponse {
+  answer: string
+  suggested_change_request: string
+  model: string
+}
+
+export async function explainReview(taskId: string, refresh = false): Promise<ReviewWalkthrough> {
+  return apiFetch('/api/review/explain', jsonInit('POST', { task_id: taskId, refresh }))
+}
+
+export async function askReviewExplain(
+  taskId: string,
+  question: string,
+  file = '',
+  history: { q: string; a: string }[] = [],
+): Promise<ReviewAskResponse> {
+  return apiFetch('/api/review/explain/ask', jsonInit('POST', { task_id: taskId, question, file, history }))
 }
 
 // ── wastebin ────────────────────────────────────────────────────────────────
