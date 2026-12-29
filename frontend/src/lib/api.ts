@@ -589,6 +589,48 @@ export async function discardReview(
   return apiFetch('/api/review/discard', jsonInit('POST', { task_id: taskId, reason }))
 }
 
+export interface ReviewExplainStep {
+  title: string
+  file: string
+  start_line: number | null
+  end_line: number | null
+  explanation: string
+}
+
+export interface ReviewExplainCheck {
+  title: string
+  detail: string
+  file: string
+  suggestion: string
+}
+
+export interface ReviewWalkthrough {
+  overview: string
+  steps: ReviewExplainStep[]
+  checks: ReviewExplainCheck[]
+  model: string
+  cached: boolean
+}
+
+export interface ReviewAskResponse {
+  answer: string
+  suggested_change_request: string
+  model: string
+}
+
+export async function explainReview(taskId: string, refresh = false): Promise<ReviewWalkthrough> {
+  return apiFetch('/api/review/explain', jsonInit('POST', { task_id: taskId, refresh }))
+}
+
+export async function askReviewExplain(
+  taskId: string,
+  question: string,
+  file = '',
+  history: { q: string; a: string }[] = [],
+): Promise<ReviewAskResponse> {
+  return apiFetch('/api/review/explain/ask', jsonInit('POST', { task_id: taskId, question, file, history }))
+}
+
 // ── wastebin ────────────────────────────────────────────────────────────────
 
 export async function fetchWastebin(): Promise<{ entries: WastebinEntry[] }> {

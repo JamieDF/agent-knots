@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import DeskLayout from '../components/DeskLayout'
 import DiffView from '../components/DiffView'
 import { Badge, Card, Dialog, Field, Seg, inputStyle } from '../components/primitives'
 import type { Tone } from '../components/primitives/Badge'
 import {
-  approveReview, discardReview, fetchReviewDiffText, fetchReviewDiffs, fetchReviewTasks, fetchTask,
-  mergeTask, openTaskPullRequest, rejectReview,
-  type ReviewDiff, type ReviewTask, type TaskDetail, type TaskFinishState,
+  approveReview, askReviewExplain, discardReview, explainReview, fetchReviewDiffText,
+  fetchReviewDiffs, fetchReviewTasks, fetchTask, mergeTask, openTaskPullRequest, rejectReview,
+  type ReviewDiff, type ReviewExplainStep, type ReviewTask, type ReviewWalkthrough,
+  type TaskDetail, type TaskFinishState,
 } from '../lib/api'
 import { shortTaskId, timeAgo } from '../lib/format'
 
@@ -42,6 +43,41 @@ function priorityTone(p: string): Tone {
   if (p === 'high') return 'warn'
   if (p === 'medium') return 'acc'
   return 'mut'
+}
+
+/** Staggered pulsing 3-dot ellipsis indicator for active Helper model work. */
+function AnimatedDots() {
+  return (
+    <span className="ak-dots" aria-hidden="true">
+      <span /><span /><span />
+    </span>
+  )
+}
+
+/** Render inline backtick spans (`foo`) as crisp monospace code pills. */
+function renderInlineCode(text: string): ReactNode {
+  const parts = text.split(/(`[^`]+`)/g)
+  if (parts.length === 1) return text
+  return parts.map((part, i) => {
+    if (part.length >= 2 && part.startsWith('`') && part.endsWith('`')) {
+      return (
+        <code
+          key={i}
+          style={{
+            fontFamily: 'var(--font-mono)',
+            fontSize: '0.92em',
+            padding: '1px 4px',
+            borderRadius: 4,
+            background: 'color-mix(in srgb, var(--acc) 11%, var(--card2))',
+            color: 'var(--ink)',
+          }}
+        >
+          {part.slice(1, -1)}
+        </code>
+      )
+    }
+    return <Fragment key={i}>{part}</Fragment>
+  })
 }
 
 /** Review — two-part layout:
@@ -423,12 +459,82 @@ function ReviewWorkbench({
   const [fullFile, setFullFile] = useState(false)
   const [wrapLines, setWrapLines] = useState(true)
   const [briefOpen, setBriefOpen] = useState(() => loadSavedDiffMode() !== 'split' || window.innerWidth >= 1440)
+  const [rightTab, setRightTab] = useState<'brief' | 'explain'>('brief')
+  const [walkthrough, setWalkthrough] = useState<ReviewWalkthrough | null>(null)
+  const [explainLoading, setExplainLoading] = useState(false)
+  const [explainError, setExplainError] = useState('')
+  const [activeStepIdx, setActiveStepIdx] = useState<number | null>(null)
+  const [qaTurns, setQaTurns] = useState<{ q: string; a: string; suggestion: string }[]>([])
+  const [qaInput, setQaInput] = useState('')
+  const [qaPending, setQaPending] = useState('')
+  const [qaLoading, setQaLoading] = useState(false)
+  const [qaError, setQaError] = useState('')
   const [rejectTarget, setRejectTarget] = useState<'all' | string | null>(null)
   const [reason, setReason] = useState('')
   const [discarding, setDiscarding] = useState(false)
   const [error, setError] = useState('')
   const [sending, setSending] = useState(false)
   const [approving, setApproving] = useState(false)
+
+  const loadWalkthrough = useCallback((refresh = false) => {
+    setExplainLoading(true)
+    setExplainError('')
+    explainReview(taskId, refresh)
+      .then(res => {
+        setWalkthrough(res)
+        if (refresh) setActiveStepIdx(null)
+      })
+      .catch(e => setExplainError(e instanceof Error ? e.message : 'Could not generate walkthrough'))
+      .finally(() => setExplainLoading(false))
+  }, [taskId])
+
+  const openExplainTab = () => {
+    setBriefOpen(true)
+    setRightTab('explain')
+    if (!walkthrough && !explainLoading) loadWalkthrough(false)
+  }
+
+  const handleSelectStep = (idx: number, step: ReviewExplainStep) => {
+    if (activeStepIdx === idx) {
+      setActiveStepIdx(null)
+      return
+    }
+    setActiveStepIdx(idx)
+    if (step.file && diffs.some(d => d.file === step.file)) {
+      setSelected(step.file)
+    }
+  }
+
+  const handleAskQuestion = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const q = qaInput.trim()
+    if (!q || qaLoading) return
+    setQaLoading(true)
+    setQaPending(q)
+    setQaInput('')
+    setQaError('')
+    try {
+      const res = await askReviewExplain(
+        taskId,
+        q,
+        selected ?? '',
+        qaTurns.map(({ q: prevQ, a: prevA }) => ({ q: prevQ, a: prevA })),
+      )
+      setQaTurns(prev => [...prev, { q, a: res.answer, suggestion: res.suggested_change_request }])
+    } catch (err) {
+      setQaError(err instanceof Error ? err.message : 'Could not answer question')
+      setQaInput(q)
+    } finally {
+      setQaPending('')
+      setQaLoading(false)
+    }
+  }
+
+  const openPrefilledChangeRequest = (file: string, note: string) => {
+    const target = file && diffs.some(d => d.file === file) ? file : 'all'
+    setRejectTarget(target)
+    setReason(note)
+  }
 
   const handleDiffMode = (m: DiffMode) => {
     setDiffMode(m)
@@ -538,6 +644,10 @@ function ReviewWorkbench({
   const metCount = task.acceptance_criteria.filter(c => task.criteria_met.includes(c)).length
   const sel = diffs.find(d => d.file === selected)
   const baseLabel = `Before (${task.finish?.base || 'main'})`
+  const activeStep = activeStepIdx !== null && walkthrough ? walkthrough.steps[activeStepIdx] ?? null : null
+  const highlightLines = activeStep && (!activeStep.file || activeStep.file === selected) && activeStep.start_line !== null
+    ? { start: activeStep.start_line, end: activeStep.end_line ?? activeStep.start_line }
+    : null
   // When there are no file diffs (e.g. non-git workspace), the diff toolbar is hidden,
   // so always show the brief rail so criteria & agent summary remain visible.
   const showBrief = briefOpen || diffs.length === 0
@@ -692,6 +802,31 @@ function ReviewWorkbench({
             </button>
             <button
               type="button"
+              aria-pressed={showBrief && rightTab === 'explain'}
+              onClick={() => {
+                if (showBrief && rightTab === 'explain') setRightTab('brief')
+                else openExplainTab()
+              }}
+              style={{
+                minHeight: 34,
+                padding: '0 11px',
+                borderRadius: 'var(--r-sm)',
+                fontSize: 12,
+                fontWeight: 600,
+                whiteSpace: 'nowrap',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                border: `1px solid ${showBrief && rightTab === 'explain' ? 'var(--acc)' : 'color-mix(in srgb, var(--acc) 45%, var(--line))'}`,
+                background: showBrief && rightTab === 'explain' ? 'var(--acc)' : 'var(--acc-soft)',
+                color: showBrief && rightTab === 'explain' ? 'var(--acc-ink, #fff)' : 'var(--acc)',
+                cursor: 'pointer',
+              }}
+            >
+              {explainLoading ? <>✦ Explaining <AnimatedDots /></> : '✦ Walkthrough'}
+            </button>
+            <button
+              type="button"
               aria-pressed={briefOpen}
               onClick={() => setBriefOpen(o => !o)}
               style={{
@@ -707,7 +842,7 @@ function ReviewWorkbench({
                 cursor: 'pointer',
               }}
             >
-              {briefOpen ? 'Hide brief' : 'Show brief'}
+              {briefOpen ? 'Hide panel' : 'Show panel'}
             </button>
           </div>
         </div>
@@ -747,6 +882,7 @@ function ReviewWorkbench({
                 mode={diffMode}
                 fullFile={fullFile}
                 wrapLines={wrapLines}
+                highlightLines={highlightLines}
                 expandable
                 resetKey={`${taskId}:${selected ?? ''}`}
                 beforeLabel={baseLabel}
@@ -760,49 +896,315 @@ function ReviewWorkbench({
           <aside
             className="review-side"
             style={{
-              width: 280,
-              padding: 16,
+              width: rightTab === 'explain' ? 340 : 290,
               borderLeft: '1px solid var(--line)',
               background: 'var(--card)',
+              display: 'flex',
+              flexDirection: 'column',
             }}
           >
-            {task.acceptance_criteria.length > 0 && (
-              <div style={{ marginBottom: 16 }}>
-                <div className="section-label">Acceptance criteria · {metCount}/{task.acceptance_criteria.length}</div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
-                  {task.acceptance_criteria.map(c => {
-                    const met = task.criteria_met.includes(c)
-                    return (
-                      <div key={c} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 12.5, lineHeight: 1.45 }}>
-                        <Badge tone={met ? 'ok' : 'warn'}>{met ? '✓' : '!'}</Badge>
-                        <span style={{ color: 'var(--ink)' }}>
-                          {c}
-                          {met ? '' : <span style={{ color: 'var(--warn-ink)', fontWeight: 600 }}> · not met</span>}
-                        </span>
+            {/* Pattern 2 Rail Switcher: Brief | ✦ Explain */}
+            <div style={{
+              padding: 10,
+              borderBottom: '1px solid var(--line)',
+              background: 'var(--card2)',
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: 6,
+            }}>
+              <button
+                type="button"
+                aria-pressed={rightTab === 'brief'}
+                onClick={() => setRightTab('brief')}
+                style={{
+                  minHeight: 32,
+                  padding: '4px 8px',
+                  borderRadius: 'var(--r-sm)',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  border: `1px solid ${rightTab === 'brief' ? 'var(--acc)' : 'var(--line)'}`,
+                  background: rightTab === 'brief' ? 'var(--acc)' : 'var(--card)',
+                  color: rightTab === 'brief' ? 'var(--acc-ink, #fff)' : 'var(--ink2)',
+                }}
+              >
+                Brief{task.acceptance_criteria.length > 0 ? ` · ${metCount}/${task.acceptance_criteria.length}` : ''}
+              </button>
+              <button
+                type="button"
+                aria-pressed={rightTab === 'explain'}
+                onClick={openExplainTab}
+                style={{
+                  minHeight: 32,
+                  padding: '4px 8px',
+                  borderRadius: 'var(--r-sm)',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  border: `1px solid ${rightTab === 'explain' ? 'var(--acc)' : 'var(--line)'}`,
+                  background: rightTab === 'explain' ? 'var(--acc)' : 'var(--card)',
+                  color: rightTab === 'explain' ? 'var(--acc-ink, #fff)' : 'var(--acc)',
+                }}
+              >
+                {explainLoading || qaLoading ? <>✦ Working <AnimatedDots /></> : '✦ Explain'}
+              </button>
+            </div>
+
+            {rightTab === 'brief' ? (
+              <div style={{ padding: 16 }}>
+                {task.acceptance_criteria.length > 0 && (
+                  <div style={{ marginBottom: 16 }}>
+                    <div className="section-label">Acceptance criteria · {metCount}/{task.acceptance_criteria.length}</div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
+                      {task.acceptance_criteria.map(c => {
+                        const met = task.criteria_met.includes(c)
+                        return (
+                          <div key={c} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 12.5, lineHeight: 1.45 }}>
+                            <Badge tone={met ? 'ok' : 'warn'}>{met ? '✓' : '!'}</Badge>
+                            <span style={{ color: 'var(--ink)' }}>
+                              {c}
+                              {met ? '' : <span style={{ color: 'var(--warn-ink)', fontWeight: 600 }}> · not met</span>}
+                            </span>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {lastProgress && (
+                  <div style={{ marginBottom: 16, paddingTop: task.acceptance_criteria.length > 0 ? 14 : 0, borderTop: task.acceptance_criteria.length > 0 ? '1px solid var(--line)' : 'none' }}>
+                    <div className="section-label">Agent summary</div>
+                    <div style={{ marginTop: 6, fontSize: 12.5, lineHeight: 1.55, color: 'var(--ink)' }}>{lastProgress}</div>
+                  </div>
+                )}
+
+                <div style={{
+                  paddingTop: (task.acceptance_criteria.length > 0 || lastProgress) ? 14 : 0,
+                  borderTop: (task.acceptance_criteria.length > 0 || lastProgress) ? '1px solid var(--line)' : 'none',
+                  fontSize: 12,
+                  color: 'var(--mut)',
+                  lineHeight: 1.55,
+                }}>
+                  {hasRepo ? 'Approving commits pending changes and moves the task to Done.' : 'Approving moves the task to Done.'}
+                  {thenWhat && <> This workspace then finishes tasks with “{thenWhat}”.</>}
+                </div>
+              </div>
+            ) : (
+              <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 14, maxHeight: '72vh', overflowY: 'auto' }}>
+                {explainLoading && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    style={{
+                      padding: 14,
+                      borderRadius: 'var(--r-sm)',
+                      border: '1px solid color-mix(in srgb, var(--acc) 35%, var(--line))',
+                      background: 'color-mix(in srgb, var(--acc) 7%, var(--card2))',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, fontWeight: 600, color: 'var(--acc)' }}>
+                      <span>✦ Analyzing changes</span>
+                      <AnimatedDots />
+                    </div>
+                    <div style={{ fontSize: 11.5, color: 'var(--mut)', lineHeight: 1.45 }}>
+                      Reading task criteria, agent notes, and diffs with your Helper model…
+                    </div>
+                  </div>
+                )}
+
+                {explainError && (
+                  <div role="alert" style={{ padding: 10, borderRadius: 'var(--r-sm)', border: '1px solid var(--err)', color: 'var(--err)', fontSize: 12.5, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <span>{explainError}</span>
+                    <button type="button" className="btn-secondary btn-small" onClick={() => loadWalkthrough(true)}>Retry</button>
+                  </div>
+                )}
+
+                {walkthrough && !explainLoading && (
+                  <>
+                    {/* Overview */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                        <span className="section-label" style={{ margin: 0 }}>Justification</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <Badge tone="acc">{walkthrough.model}</Badge>
+                          <button
+                            type="button"
+                            title="Regenerate walkthrough"
+                            onClick={() => loadWalkthrough(true)}
+                            style={{ background: 'transparent', border: 'none', color: 'var(--mut)', cursor: 'pointer', fontSize: 12, padding: '2px 4px' }}
+                          >
+                            ↻
+                          </button>
+                        </div>
                       </div>
-                    )
-                  })}
+                      <p style={{ margin: 0, fontSize: 12.5, lineHeight: 1.55, color: 'var(--ink)' }}>{renderInlineCode(walkthrough.overview)}</p>
+                    </div>
+
+                    {/* Clickable Walkthrough Steps */}
+                    {walkthrough.steps.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        <div className="section-label" style={{ margin: 0 }}>Walkthrough · click to highlight</div>
+                        {walkthrough.steps.map((step, idx) => {
+                          const active = activeStepIdx === idx
+                          const lineSpan = step.start_line !== null
+                            ? (step.end_line && step.end_line !== step.start_line
+                                ? `lines ${step.start_line}–${step.end_line}`
+                                : `line ${step.start_line}`)
+                            : ''
+                          return (
+                            <button
+                              key={`${step.title}-${idx}`}
+                              type="button"
+                              onClick={() => handleSelectStep(idx, step)}
+                              style={{
+                                width: '100%',
+                                textAlign: 'left',
+                                padding: 10,
+                                borderRadius: 'var(--r-sm)',
+                                border: `1px solid ${active ? 'var(--acc)' : 'var(--line)'}`,
+                                background: active ? 'color-mix(in srgb, var(--acc) 10%, var(--card))' : 'var(--card2)',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 4,
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                                <span style={{
+                                  width: 20,
+                                  height: 20,
+                                  borderRadius: 999,
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  flexShrink: 0,
+                                  background: active ? 'var(--acc)' : 'var(--card)',
+                                  color: active ? 'var(--acc-ink, #fff)' : 'var(--ink)',
+                                  border: `1px solid ${active ? 'var(--acc)' : 'var(--line)'}`,
+                                }}>
+                                  {idx + 1}
+                                </span>
+                                <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink)' }}>{step.title}</span>
+                              </div>
+                              {(step.file || lineSpan) && (
+                                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--acc)', paddingLeft: 27 }}>
+                                  {step.file}{step.file && lineSpan ? ' · ' : ''}{lineSpan}
+                                </div>
+                              )}
+                              <div style={{ fontSize: 12, lineHeight: 1.5, color: 'var(--mut)', paddingLeft: 27 }}>
+                                {renderInlineCode(step.explanation)}
+                              </div>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
+
+                    {/* Worth Double-Checking */}
+                    {walkthrough.checks.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        <div className="section-label" style={{ margin: 0, color: 'var(--warn-ink)' }}>Worth double-checking</div>
+                        {walkthrough.checks.map((chk, idx) => (
+                          <div
+                            key={`${chk.title}-${idx}`}
+                            style={{
+                              padding: 10,
+                              borderRadius: 'var(--r-sm)',
+                              border: '1px solid var(--line)',
+                              background: 'var(--card2)',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 4,
+                            }}
+                          >
+                            <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--warn-ink)' }}>{chk.title}</div>
+                            <div style={{ fontSize: 12, lineHeight: 1.5, color: 'var(--ink2)' }}>{renderInlineCode(chk.detail)}</div>
+                            <div>
+                              <button
+                                type="button"
+                                onClick={() => openPrefilledChangeRequest(chk.file, chk.suggestion || `${chk.title}: ${chk.detail}`)}
+                                style={{
+                                  marginTop: 2,
+                                  padding: 0,
+                                  background: 'transparent',
+                                  border: 'none',
+                                  color: 'var(--acc)',
+                                  fontSize: 11.5,
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                → Turn into change request
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {/* Follow-up Q&A */}
+                <div style={{ paddingTop: 12, borderTop: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div className="section-label" style={{ margin: 0 }}>Ask about this review</div>
+                  {qaTurns.map((turn, i) => (
+                    <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                      <div style={{ fontWeight: 600, color: 'var(--ink)' }}>You: {turn.q}</div>
+                      <div style={{ paddingLeft: 10, borderLeft: '2px solid var(--acc)', color: 'var(--ink2)', lineHeight: 1.5 }}>
+                        {renderInlineCode(turn.a)}
+                      </div>
+                      {turn.suggestion && (
+                        <button
+                          type="button"
+                          onClick={() => openPrefilledChangeRequest(selected ?? '', turn.suggestion)}
+                          style={{ alignSelf: 'flex-start', paddingLeft: 10, background: 'transparent', border: 'none', color: 'var(--acc)', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}
+                        >
+                          → Turn into change request
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  {qaLoading && qaPending && (
+                    <div role="status" aria-live="polite" style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                      <div style={{ fontWeight: 600, color: 'var(--ink)' }}>You: {qaPending}</div>
+                      <div style={{ paddingLeft: 10, borderLeft: '2px solid var(--acc)', color: 'var(--acc)', display: 'flex', alignItems: 'center', gap: 7, fontWeight: 500 }}>
+                        <span>✦ Thinking</span>
+                        <AnimatedDots />
+                      </div>
+                    </div>
+                  )}
+                  {qaError && <div style={{ fontSize: 12, color: 'var(--err)' }}>{qaError}</div>}
+                  <form onSubmit={handleAskQuestion} style={{ display: 'flex', gap: 6 }}>
+                    <input
+                      aria-label="Ask about this review"
+                      value={qaInput}
+                      onChange={e => setQaInput(e.target.value)}
+                      placeholder="Ask why something was done…"
+                      disabled={qaLoading}
+                      style={{ ...inputStyle, flex: 1, minWidth: 0, fontSize: 12, padding: '6px 10px' }}
+                    />
+                    <button
+                      type="submit"
+                      className="btn-primary btn-small"
+                      disabled={!qaInput.trim() || qaLoading}
+                      style={{ minHeight: 34, padding: '0 12px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                    >
+                      {qaLoading ? <AnimatedDots /> : 'Ask'}
+                    </button>
+                  </form>
                 </div>
               </div>
             )}
-
-            {lastProgress && (
-              <div style={{ marginBottom: 16, paddingTop: task.acceptance_criteria.length > 0 ? 14 : 0, borderTop: task.acceptance_criteria.length > 0 ? '1px solid var(--line)' : 'none' }}>
-                <div className="section-label">Agent summary</div>
-                <div style={{ marginTop: 6, fontSize: 12.5, lineHeight: 1.55, color: 'var(--ink)' }}>{lastProgress}</div>
-              </div>
-            )}
-
-            <div style={{
-              paddingTop: (task.acceptance_criteria.length > 0 || lastProgress) ? 14 : 0,
-              borderTop: (task.acceptance_criteria.length > 0 || lastProgress) ? '1px solid var(--line)' : 'none',
-              fontSize: 12,
-              color: 'var(--mut)',
-              lineHeight: 1.55,
-            }}>
-              {hasRepo ? 'Approving commits pending changes and moves the task to Done.' : 'Approving moves the task to Done.'}
-              {thenWhat && <> This workspace then finishes tasks with “{thenWhat}”.</>}
-            </div>
           </aside>
         )}
       </div>

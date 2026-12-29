@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 export interface DiffViewProps {
   text?: string
@@ -7,6 +7,9 @@ export interface DiffViewProps {
   fullFile?: boolean
   /** Soft-wrap long lines instead of horizontal scrolling/clipping. */
   wrapLines?: boolean
+  /** Optional 1-indexed line range to highlight and scroll into view
+   * (used by the guided Explain walkthrough). */
+  highlightLines?: { start: number; end: number } | null
   /** When true (typically with a full-context git diff `-U999999`), unchanged
    * regions outside +/-3 lines of a change fold into clickable GitHub-style
    * "Expand N unchanged lines" bars unless `fullFile` is true. */
@@ -82,11 +85,18 @@ function parseUnifiedDiff(raw: string): { rows: DiffRow[]; binary: boolean } {
   return { rows, binary: false }
 }
 
+function rowMatchesHighlight(r: DiffRow | null, hl?: { start: number; end: number } | null): boolean {
+  if (!r || !hl) return false
+  const ln = r.newLine ?? r.oldLine
+  return ln !== null && ln >= hl.start && ln <= hl.end
+}
+
 function buildSegments(
   rows: DiffRow[],
   expandable: boolean,
   fullFile: boolean,
   expandedGaps: Set<string>,
+  highlightLines?: { start: number; end: number } | null,
 ): Segment[] {
   // Drop raw @@ hunk headers when we're folding full-context diffs cleanly
   // (we render our own interactive expand bars instead).
@@ -102,7 +112,7 @@ function buildSegments(
 
   const visible = new Array<boolean>(body.length).fill(false)
   for (let i = 0; i < body.length; i++) {
-    if (body[i].kind !== 'eq') {
+    if (body[i].kind !== 'eq' || rowMatchesHighlight(body[i], highlightLines)) {
       const start = Math.max(0, i - CONTEXT_LINES)
       const end = Math.min(body.length - 1, i + CONTEXT_LINES)
       for (let j = start; j <= end; j++) visible[j] = true
@@ -275,6 +285,8 @@ const DEL_BG = 'color-mix(in srgb, var(--err) 13%, var(--card))'
 const DEL_GUTTER_BG = 'color-mix(in srgb, var(--err) 20%, var(--card))'
 const EMPTY_BG = 'color-mix(in srgb, var(--mut) 7%, var(--card))'
 const EXPAND_BG = 'color-mix(in srgb, var(--acc) 9%, var(--card2))'
+const HL_BG = 'color-mix(in srgb, var(--acc) 17%, var(--card))'
+const HL_GUTTER_BG = 'color-mix(in srgb, var(--acc) 26%, var(--card))'
 
 const gutterCellStyle: React.CSSProperties = {
   width: 44,
@@ -312,11 +324,13 @@ function DiffView({
   mode = 'unified',
   fullFile = false,
   wrapLines = false,
+  highlightLines = null,
   expandable = false,
   resetKey = '',
   beforeLabel = 'Before',
   afterLabel,
 }: DiffViewProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null)
   const [expandedState, setExpandedState] = useState<{ key: string; ids: Set<string> }>({
     key: resetKey,
     ids: new Set(),
@@ -342,9 +356,20 @@ function DiffView({
   const lang = useMemo(() => detectLang(filename), [filename])
   const parsed = useMemo(() => (text === undefined ? null : parseUnifiedDiff(text)), [text])
   const segments = useMemo(
-    () => (parsed ? buildSegments(parsed.rows, expandable, fullFile, expandedGaps) : []),
-    [parsed, expandable, fullFile, expandedGaps],
+    () => (parsed ? buildSegments(parsed.rows, expandable, fullFile, expandedGaps, highlightLines) : []),
+    [parsed, expandable, fullFile, expandedGaps, highlightLines],
   )
+
+  // Scroll smoothly to the first highlighted line when a walkthrough step is selected.
+  const hlStart = highlightLines?.start ?? null
+  const hlEnd = highlightLines?.end ?? null
+  useEffect(() => {
+    if (hlStart === null) return
+    const first = containerRef.current?.querySelector('[data-diff-hl="true"]')
+    if (first && typeof first.scrollIntoView === 'function') {
+      first.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+  }, [hlStart, hlEnd, resetKey, text])
 
   if (text === undefined) {
     return <div style={{ fontSize: 12.5, color: 'var(--mut)', padding: '12px 2px' }}>Loading the diff…</div>
@@ -415,7 +440,7 @@ function DiffView({
         </div>
       )}
 
-      <div style={{
+      <div ref={containerRef} style={{
         border: '1px solid var(--line)',
         borderRadius: 'var(--r-sm)',
         overflow: 'auto',
@@ -447,12 +472,17 @@ function DiffView({
                           </tr>
                         )
                       }
-                      const rowBg = r.kind === 'add' ? ADD_BG : r.kind === 'del' ? DEL_BG : 'transparent'
-                      const gutBg = r.kind === 'add' ? ADD_GUTTER_BG : r.kind === 'del' ? DEL_GUTTER_BG : 'transparent'
-                      const gutColor = r.kind === 'add' ? 'var(--ok)' : r.kind === 'del' ? 'var(--err)' : 'var(--mut)'
+                      const hl = rowMatchesHighlight(r, highlightLines)
+                      const rowBg = hl ? HL_BG : r.kind === 'add' ? ADD_BG : r.kind === 'del' ? DEL_BG : 'transparent'
+                      const gutBg = hl ? HL_GUTTER_BG : r.kind === 'add' ? ADD_GUTTER_BG : r.kind === 'del' ? DEL_GUTTER_BG : 'transparent'
+                      const gutColor = hl ? 'var(--acc)' : r.kind === 'add' ? 'var(--ok)' : r.kind === 'del' ? 'var(--err)' : 'var(--mut)'
                       const sign = r.kind === 'add' ? '+' : r.kind === 'del' ? '−' : ' '
                       return (
-                        <tr key={`${sIdx}-${rIdx}`} style={{ background: rowBg }}>
+                        <tr
+                          key={`${sIdx}-${rIdx}`}
+                          data-diff-hl={hl ? 'true' : undefined}
+                          style={{ background: rowBg, boxShadow: hl ? 'inset 3px 0 0 var(--acc)' : undefined }}
+                        >
                           <td style={{ ...gutterCellStyle, background: gutBg, color: gutColor }}>{r.oldLine ?? ''}</td>
                           <td style={{ ...gutterCellStyle, background: gutBg, color: gutColor }}>{r.newLine ?? ''}</td>
                           <td aria-hidden="true" style={{ ...signCellStyle, background: gutBg, color: gutColor }}>{sign}</td>
@@ -503,17 +533,24 @@ function DiffView({
                       }
                       const L = p.left
                       const R = p.right
-                      const lBg = !L ? EMPTY_BG : L.kind === 'del' ? DEL_BG : 'transparent'
-                      const lGutBg = !L ? EMPTY_BG : L.kind === 'del' ? DEL_GUTTER_BG : 'transparent'
-                      const lGutColor = L?.kind === 'del' ? 'var(--err)' : 'var(--mut)'
-                      const rBg = !R ? EMPTY_BG : R.kind === 'add' ? ADD_BG : 'transparent'
-                      const rGutBg = !R ? EMPTY_BG : R.kind === 'add' ? ADD_GUTTER_BG : 'transparent'
-                      const rGutColor = R?.kind === 'add' ? 'var(--ok)' : 'var(--mut)'
+                      const lHl = rowMatchesHighlight(L, highlightLines)
+                      const rHl = rowMatchesHighlight(R, highlightLines)
+                      const anyHl = lHl || rHl
+                      const lBg = !L ? EMPTY_BG : lHl ? HL_BG : L.kind === 'del' ? DEL_BG : 'transparent'
+                      const lGutBg = !L ? EMPTY_BG : lHl ? HL_GUTTER_BG : L.kind === 'del' ? DEL_GUTTER_BG : 'transparent'
+                      const lGutColor = lHl ? 'var(--acc)' : L?.kind === 'del' ? 'var(--err)' : 'var(--mut)'
+                      const rBg = !R ? EMPTY_BG : rHl ? HL_BG : R.kind === 'add' ? ADD_BG : 'transparent'
+                      const rGutBg = !R ? EMPTY_BG : rHl ? HL_GUTTER_BG : R.kind === 'add' ? ADD_GUTTER_BG : 'transparent'
+                      const rGutColor = rHl ? 'var(--acc)' : R?.kind === 'add' ? 'var(--ok)' : 'var(--mut)'
                       const splitCodeBase: React.CSSProperties = wrapLines
                         ? { ...codeCellStyle, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }
                         : { ...codeCellStyle, overflow: 'hidden', textOverflow: 'ellipsis' }
                       return (
-                        <tr key={`${sIdx}-${pIdx}`}>
+                        <tr
+                          key={`${sIdx}-${pIdx}`}
+                          data-diff-hl={anyHl ? 'true' : undefined}
+                          style={{ boxShadow: anyHl ? 'inset 3px 0 0 var(--acc)' : undefined }}
+                        >
                           <td style={{ ...gutterCellStyle, width: 42, minWidth: 42, background: lGutBg, color: lGutColor }}>{L?.oldLine ?? ''}</td>
                           <td aria-hidden="true" style={{ ...signCellStyle, width: 18, minWidth: 18, background: lGutBg, color: lGutColor }}>{L?.kind === 'del' ? '−' : ''}</td>
                           <td style={{ ...splitCodeBase, background: lBg, borderRight: '1px solid var(--line)' }}>

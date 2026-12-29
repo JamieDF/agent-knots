@@ -36,10 +36,12 @@ can change silently.
 ## Terminology
 
 **Helper model** is the term for an optional model that handles support work
-such as compaction, memory curation, task summaries, and knowledge summaries.
-The Runs settings select it (`compaction_provider`), and Memory and Knowledge
-fall back to it automatically unless they set their own override. A helper
-model supports a session. A subagent is a separate worker session.
+such as compaction, memory curation, task summaries, knowledge summaries,
+and Review **✦ Explain** walkthroughs/Q&A.
+The Runs settings select it (`compaction_provider`), and Memory, Knowledge,
+and Review Explain fall back to it automatically unless a dedicated override
+is set. A helper model supports a session. A subagent is a separate worker
+session.
 
 ## Completed in the docs and install pass
 
@@ -116,6 +118,29 @@ model supports a session. A subagent is a separate worker session.
   badge), Memory, both, or run log only. Managed via the top-level **Routines**
   screen (`/routines`, with starter templates, `Run now`, and expandable run
   history) and `agent-knots routine` CLI commands.
+
+## Completed in the Review workbench & Explain pass
+
+- **Two-part Review layout (`/review`):** Top overview with 4 KPI counters
+  (`Waiting on review`, `Ready to approve`, `Needs attention`, `Total diff
+  volume`) and a collapsible, filterable jump queue (`All`, `Ready`,
+  `Needs attention`, `Urgent`), paired with an interactive workbench below.
+  Approving, sending back, or discarding immediately removes the task from
+  both queue and workbench, advances to the next waiting review, and shows
+  a dismissible confirmation banner with one-click **Merge into `main`** /
+  **Open pull request** when commits are ready.
+- **GitHub-style DiffView:** Supports **Unified** and **Split** (side-by-side)
+  modes with aligned line numbers, inline clickable `⇕ Expand N unchanged lines`
+  context bars backed by `GET /api/review/diff?full=true` (`-U999999`),
+  one-click **Full file** and **Wrap** toggles, and lightweight Atelier-themed
+  language syntax highlighting (shared with Agent Thread's Diff tab).
+- **Helper-model `✦ Explain` walkthrough rail:** Switches the right rail
+  between `Brief` and `✦ Explain` (`POST /api/review/explain` with
+  diff-hash caching + `POST /api/review/explain/ask` for follow-up Q&A).
+  Generates a structured justification overview, clickable numbered steps that
+  switch files and highlight exact diff line ranges, `Worth double-checking`
+  risk callouts with one-click `→ Turn into change request`, and animated
+  working ellipsis indicators while the Helper model runs.
 
 ## Current verification notes
 

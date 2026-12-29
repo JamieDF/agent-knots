@@ -113,3 +113,116 @@ async def test_review_tasks_metadata_and_full_file_diff(env):
         assert "line_01 = 1" in full_diff
         assert "line_15 = 999" in full_diff
         assert "line_30 = 30" in full_diff
+
+
+@pytest.mark.asyncio
+async def test_review_explain_walkthrough_cache_and_ask(env, monkeypatch):
+    import json
+
+    import httpx
+
+    from agent_knots.cockpit.web import review_explain
+    from agent_knots.memory import llm
+    from agent_knots.provider import ProviderConfig
+
+    tmp_path, sdir = env
+    review_explain.clear_cache()
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "user.email", "test@local")
+    _git(repo, "config", "user.name", "Test")
+    (repo / "auth.py").write_text("def valid(x):\n    return x > 0\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "init")
+    _git(repo, "checkout", "-b", "knots/test-explain")
+    (repo / "auth.py").write_text("def valid(x, leeway=30):\n    return (x + leeway) > 0\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "add leeway")
+
+    project_store().create(Project(id="p1", name="P1", repository=str(repo), default_branch="main"))
+    task = task_store().create(Task(
+        id=new_task_id("p1"),
+        title="Add leeway to auth check",
+        project="p1",
+        status=TaskStatus.REVIEW,
+        priority=Priority.HIGH,
+        review_gate=ReviewGate.MANUAL,
+        branch="knots/test-explain",
+        acceptance_criteria=["Accept 30s leeway"],
+        criteria_met=["Accept 30s leeway"],
+    ))
+
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        payload = json.loads(request.content.decode())
+        user_msg = payload["messages"][-1]["content"]
+        if "Reviewer question:" in user_msg:
+            content = json.dumps({
+                "answer": "30 seconds matches typical NTP clock skew across workers.",
+                "suggested_change_request": "Clamp leeway to >= 0.",
+            })
+        else:
+            content = json.dumps({
+                "overview": "Adds a 30s default leeway parameter to avoid false rejections.",
+                "steps": [{
+                    "title": "Add default leeway parameter",
+                    "file": "auth.py",
+                    "start_line": 1,
+                    "end_line": 2,
+                    "explanation": "Introduces leeway=30 while remaining backwards-compatible.",
+                }],
+                "checks": [{
+                    "title": "Negative leeway guard",
+                    "detail": "Confirm callers cannot pass negative leeway.",
+                    "file": "auth.py",
+                    "suggestion": "Reject negative leeway values in valid().",
+                }],
+            })
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    monkeypatch.setattr(llm, "provider_for", lambda _name: ProviderConfig(
+        model="helper-test-model", api_key="k", base_url="http://mock.local/v1",
+    ))
+    monkeypatch.setattr(llm, "_transport", httpx.MockTransport(handler))
+
+    token = load_or_create_token(cockpit_token_file())
+    mgr = SessionManager(sdir)
+    app = create_app(mgr)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        c.cookies.set("agent-knots-session", token)
+
+        r1 = await c.post("/api/review/explain", json={"task_id": task.id})
+        assert r1.status_code == 200, r1.text
+        d1 = r1.json()
+        assert d1["model"] == "helper-test-model"
+        assert d1["cached"] is False
+        assert len(d1["steps"]) == 1 and d1["steps"][0]["file"] == "auth.py"
+        assert d1["steps"][0]["start_line"] == 1 and d1["steps"][0]["end_line"] == 2
+        assert len(d1["checks"]) == 1
+        assert calls == 1
+
+        # Second call hits cache without another LLM call
+        r2 = await c.post("/api/review/explain", json={"task_id": task.id})
+        assert r2.status_code == 200
+        assert r2.json()["cached"] is True
+        assert calls == 1
+
+        # Follow-up question works
+        qa = await c.post("/api/review/explain/ask", json={
+            "task_id": task.id,
+            "question": "Why 30 seconds?",
+            "file": "auth.py",
+            "history": [],
+        })
+        assert qa.status_code == 200, qa.text
+        qdata = qa.json()
+        assert "NTP" in qdata["answer"]
+        assert "Clamp leeway" in qdata["suggested_change_request"]
+        assert calls == 2
+

@@ -165,6 +165,31 @@ code {
   opacity: .4;
   animation: knots-pulse 1.6s ease-out infinite;
 }
+
+/* Staggered animated ellipsis dots for helper/explain working indicators. */
+@keyframes knots-dot {
+  0%, 80%, 100% { opacity: .25; transform: translateY(0); }
+  40% { opacity: 1; transform: translateY(-2px); }
+}
+.ak-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  vertical-align: middle;
+}
+.ak-dots span {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  display: inline-block;
+  animation: knots-dot 1.2s ease-in-out infinite;
+}
+.ak-dots span:nth-child(2) { animation-delay: 0.2s; }
+.ak-dots span:nth-child(3) { animation-delay: 0.4s; }
+@media (prefers-reduced-motion: reduce) {
+  .ak-dots span { animation: none; opacity: .7; }
+}
 @media (prefers-reduced-motion: reduce) {
   .ak-pulse::after { animation: none; }
 }
