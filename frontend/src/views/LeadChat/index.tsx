@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import {
   deleteLeadSession, fetchAgents, fetchLeadSessions, fetchModelHealth, fetchSettings, interruptAgent, messageLead,
   openLead, resumeLead, startNewLead,
@@ -44,6 +44,8 @@ interface Pending { id: number; text: string }
  * this same conversation. See session/lead.py. */
 export default function LeadChat() {
   const { workspace } = useWorkspaceScope()
+  const location = useLocation()
+  const navigate = useNavigate()
   const [phase, setPhase] = useState<Phase>('loading')
   const [error, setError] = useState('')
   const [lead, setLead] = useState<AgentInfo | null>(null)
@@ -53,6 +55,7 @@ export default function LeadChat() {
   const [providers, setProviders] = useState<ModelHealth[]>([])
   useEffect(() => { fetchModelHealth().then(d => setProviders(d.models)).catch(() => {}) }, [])
   const [draft, setDraft] = useState('')
+  const [pendingFocusDraft, setPendingFocusDraft] = useState(false)
   const [pending, setPending] = useState<Pending[]>([])
   const [openDelegates, setOpenDelegates] = useState<Set<number>>(new Set())
   const [collapsedThinks, setCollapsedThinks] = useState<Set<number>>(new Set())
@@ -97,6 +100,26 @@ export default function LeadChat() {
   }, [workspace])
 
   useEffect(() => { open() }, [open])
+
+  // Accept pre-filled composer drafts passed via router state (e.g. "Build with Lead" from /routines).
+  useEffect(() => {
+    const incoming = (location.state as { draft?: unknown } | null)?.draft
+    if (typeof incoming === 'string' && incoming) {
+      setDraft(incoming)
+      setPendingFocusDraft(true)
+      navigate(location.pathname, { replace: true, state: null })
+    }
+  }, [location.pathname, location.state, navigate])
+
+  useEffect(() => {
+    if (!pendingFocusDraft || phase !== 'ready') return
+    const el = inputRef.current
+    if (!el) return
+    el.focus()
+    const len = el.value.length
+    el.setSelectionRange(len, len)
+    setPendingFocusDraft(false)
+  }, [pendingFocusDraft, phase])
 
   // Live events for the lead.
   useEffect(() => {

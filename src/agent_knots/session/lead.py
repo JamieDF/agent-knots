@@ -38,6 +38,8 @@ LEAD_ALLOWED_TOOLS = frozenset({
     # tasks
     "create_task", "read_task", "list_tasks", "update_task", "update_task_status",
     "log_progress", "add_step", "mark_criterion_met",
+    # scheduled routines
+    "list_routines", "create_routine", "update_routine",
     # subagents and the user
     "spawn_agent", "list_agents", "check_agent", "message_agent", "stop_agent", "ask_user",
     "propose_plan",
@@ -83,7 +85,13 @@ def make_lead_tools(
     instead, uncommitted changes included. (Not `agent`: Strands fills a
     parameter of that name with the Agent itself and hides it from the
     model.)"""
-    return [*make_repo_read_tools(working_dir, worktree_of), list_workspaces]
+    return [
+        *make_repo_read_tools(working_dir, worktree_of),
+        list_workspaces,
+        list_routines,
+        create_routine,
+        update_routine,
+    ]
 
 
 def child_worktree(session_manager: Any, lead_id: str, agent: str) -> str | dict:
@@ -399,6 +407,186 @@ def list_workspaces() -> dict:
             continue
         out.append({"id": p.id, "name": p.name, "has_repo": bool(p.repository)})
     return {"workspaces": out}
+
+
+@_tool_dec(description="List scheduled routines (cron, one-shot, git-poll).")
+def list_routines(project_id: str = "") -> dict:
+    """List scheduled routines, optionally filtered by workspace ID.
+
+    Args:
+        project_id: Optional workspace ID to filter by. Empty returns all routines.
+
+    Returns:
+        List of routines with id, name, trigger, schedule, agent_mode, delivery, and status.
+    """
+    from agent_knots.scheduler.cron import describe_cron
+    from agent_knots.storage import routine_store
+
+    routines = routine_store().list(project_id=project_id.strip() or None)
+    out = []
+    for r in routines:
+        if r.trigger_kind == "cron":
+            schedule = f"{describe_cron(r.cron_expr)} ({r.cron_expr})"
+        elif r.trigger_kind == "git_poll":
+            schedule = f"git_poll every {r.poll_interval_minutes}m ({r.git_branch or 'default branch'})"
+        else:
+            schedule = "one-shot"
+        out.append({
+            "id": r.id,
+            "name": r.name,
+            "project_id": r.project_id,
+            "enabled": r.enabled,
+            "trigger_kind": r.trigger_kind,
+            "schedule": schedule,
+            "command": r.command,
+            "agent_mode": r.agent_mode,
+            "delivery": r.delivery,
+            "last_status": r.last_status,
+        })
+    return {"routines": out}
+
+
+@_tool_dec(description="Create a new scheduled routine (cron, one-shot, or git_poll).")
+def create_routine(
+    name: str,
+    trigger_kind: str = "cron",
+    cron_expr: str = "0 9 * * 1-5",
+    run_at: float | None = None,
+    poll_interval_minutes: int = 15,
+    git_branch: str = "",
+    git_remote: bool = False,
+    command: str = "",
+    agent_mode: str = "read_only",
+    allowed_tools: list[str] | None = None,
+    prompt: str = "",
+    delivery: str = "lead",
+    project_id: str = "",
+    description: str = "",
+    enabled: bool = True,
+) -> dict:
+    """Create and save a scheduled routine so it appears on the Routines screen.
+
+    Args:
+        name: Human-readable routine name.
+        trigger_kind: One of "cron", "once", or "git_poll".
+        cron_expr: Standard 5-field cron expression (used when trigger_kind="cron").
+        run_at: Unix timestamp in seconds (required when trigger_kind="once").
+        poll_interval_minutes: Minutes between checks when trigger_kind="git_poll".
+        git_branch: Optional branch to watch for git_poll (empty = workspace default).
+        git_remote: If True, poll remote origin via git ls-remote instead of local HEAD.
+        command: Optional shell command to run before (or instead of) the agent step.
+        agent_mode: "none" (command only), "read_only", "worktree", or "custom".
+        allowed_tools: Tool names when agent_mode="custom".
+        prompt: Prompt for the agent step (required unless agent_mode="none").
+        delivery: Where results go — "lead", "memory", "both", or "log_only".
+        project_id: Optional workspace ID (empty = global). Required for git_poll.
+        description: Optional short description.
+        enabled: Whether the routine starts enabled.
+
+    Returns:
+        Created routine summary or {"error": "..."} if validation fails.
+    """
+    from agent_knots.scheduler.cron import describe_cron
+    from agent_knots.scheduler.models import Routine, new_routine_id
+    from agent_knots.scheduler.store import validate_routine
+    from agent_knots.storage import routine_store
+
+    routine = Routine(
+        id=new_routine_id(),
+        name=name.strip(),
+        description=description.strip(),
+        project_id=project_id.strip(),
+        enabled=enabled,
+        trigger_kind=trigger_kind.strip() or "cron",
+        cron_expr=cron_expr.strip() or "0 9 * * 1-5",
+        run_at=run_at,
+        poll_interval_minutes=max(1, int(poll_interval_minutes or 15)),
+        git_branch=git_branch.strip(),
+        git_remote=bool(git_remote),
+        command=command.strip(),
+        agent_mode=agent_mode.strip() or "read_only",
+        allowed_tools=list(allowed_tools or []),
+        prompt=prompt.strip(),
+        delivery=delivery.strip() or "lead",
+    )
+    try:
+        validate_routine(routine)
+        saved = routine_store().create(routine)
+    except ValueError as exc:
+        return {"error": str(exc)}
+    return {
+        "id": saved.id,
+        "name": saved.name,
+        "project_id": saved.project_id,
+        "trigger_kind": saved.trigger_kind,
+        "schedule": describe_cron(saved.cron_expr) if saved.trigger_kind == "cron" else saved.trigger_kind,
+        "agent_mode": saved.agent_mode,
+        "delivery": saved.delivery,
+        "enabled": saved.enabled,
+        "next_run_at": saved.next_run_at,
+    }
+
+
+@_tool_dec(description="Update an existing scheduled routine (schedule, prompt, command, permissions, delivery, or enabled state).")
+def update_routine(
+    routine_id: str,
+    enabled: bool | None = None,
+    cron_expr: str | None = None,
+    prompt: str | None = None,
+    command: str | None = None,
+    agent_mode: str | None = None,
+    delivery: str | None = None,
+) -> dict:
+    """Update fields on an existing routine.
+
+    Args:
+        routine_id: Routine ID (e.g. "rt-...").
+        enabled: Pause (False) or enable (True).
+        cron_expr: Updated 5-field cron expression.
+        prompt: Updated agent prompt.
+        command: Updated optional shell command.
+        agent_mode: Updated agent mode ("none", "read_only", "worktree", "custom").
+        delivery: Updated delivery target ("lead", "memory", "both", "log_only").
+
+    Returns:
+        Updated routine summary or {"error": "..."}.
+    """
+    from agent_knots.scheduler.store import compute_next_run, validate_routine
+    from agent_knots.storage import routine_store
+
+    store = routine_store()
+    existing = store.get(routine_id.strip())
+    if existing is None:
+        return {"error": f"Routine {routine_id!r} not found."}
+
+    if enabled is not None:
+        existing.enabled = enabled
+    if cron_expr is not None:
+        existing.cron_expr = cron_expr.strip()
+    if prompt is not None:
+        existing.prompt = prompt.strip()
+    if command is not None:
+        existing.command = command.strip()
+    if agent_mode is not None:
+        existing.agent_mode = agent_mode.strip()
+    if delivery is not None:
+        existing.delivery = delivery.strip()
+
+    try:
+        validate_routine(existing)
+        existing.next_run_at = compute_next_run(existing)
+        saved = store.save(existing)
+    except ValueError as exc:
+        return {"error": str(exc)}
+    return {
+        "id": saved.id,
+        "name": saved.name,
+        "enabled": saved.enabled,
+        "trigger_kind": saved.trigger_kind,
+        "agent_mode": saved.agent_mode,
+        "delivery": saved.delivery,
+        "next_run_at": saved.next_run_at,
+    }
 
 
 # ── get or start ─────────────────────────────────────────────────────────

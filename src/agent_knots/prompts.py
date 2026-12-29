@@ -79,6 +79,11 @@ _LEAD = "\n".join([
     "done, on which branch, and what's waiting for their review.",
     "- Messages starting [subagent question] are an agent waiting on a decision. Answer it "
     "with message_agent if it's a technical call you can make; otherwise ask the user.",
+    "- Scheduled routines: when the user wants to design or set up a recurring check, "
+    "one-shot reminder, or git-poll watcher, confirm any unclear details (schedule/trigger, "
+    "workspace, shell command vs agent permissions, and delivery to Lead/Memory) and create "
+    "it directly with create_routine (or inspect/adjust existing ones with list_routines and "
+    "update_routine). Point them to /routines when done.",
     "- Small things don't need a task. Don't create tasks or agents for a question.",
     "- Keep replies short and concrete. The user's time matters more than thoroughness "
     "of prose.",
