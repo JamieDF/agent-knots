@@ -34,6 +34,7 @@ function TaskDialog({ open, onClose, onSaved, task, initialStatus }: Props) {
   const [priority, setPriority] = useState('medium')
   const [status, setStatus] = useState(initialStatus || 'open')
   const [reviewGate, setReviewGate] = useState('manual')
+  const [autoDispatch, setAutoDispatch] = useState(false)
   const [tags, setTags] = useState<string[]>([])
   const [tagDraft, setTagDraft] = useState('')
   const [criteria, setCriteria] = useState<string[]>([])
@@ -55,6 +56,7 @@ function TaskDialog({ open, onClose, onSaved, task, initialStatus }: Props) {
       setPriority(task.priority)
       setStatus(task.status)
       setReviewGate(task.review_gate)
+      setAutoDispatch(!!task.auto_dispatch)
       setTags(task.tags)
       setCriteria(task.acceptance_criteria)
       setSteps(task.steps.map(s => s.title))
@@ -62,6 +64,7 @@ function TaskDialog({ open, onClose, onSaved, task, initialStatus }: Props) {
     } else {
       setTitle(''); setDescription(''); setPriority('medium')
       setStatus(initialStatus || 'open'); setReviewGate('manual')
+      setAutoDispatch(false)
       setTags([]); setCriteria([]); setSteps([]); setDependencies([])
     }
     setError('')
@@ -126,12 +129,13 @@ function TaskDialog({ open, onClose, onSaved, task, initialStatus }: Props) {
       if (isEdit && task) {
         await updateTask(task.id, {
           title: title.trim(), description, priority, status,
-          review_gate: reviewGate, tags, acceptance_criteria: criteria, steps,
-          dependencies,
+          review_gate: reviewGate, auto_dispatch: autoDispatch,
+          tags, acceptance_criteria: criteria, steps, dependencies,
         })
       } else {
         await createTask({
-          title: title.trim(), description, priority, review_gate: reviewGate,
+          title: title.trim(), description, priority, status: initialStatus || 'open',
+          review_gate: reviewGate, auto_dispatch: autoDispatch,
           tags, acceptance_criteria: criteria, project: workspace || undefined,
           dependencies,
         })
@@ -190,6 +194,22 @@ function TaskDialog({ open, onClose, onSaved, task, initialStatus }: Props) {
             {REVIEW_GATES.map(g => <option key={g.value} value={g.value}>{g.label}</option>)}
           </select>
         </Field>
+
+        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '8px 10px', borderRadius: 'var(--r-sm)', background: 'var(--card2)', border: 'var(--bw) solid var(--line2)', fontSize: 13, color: 'var(--ink)', cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            aria-label="Good to go (auto-pickup)"
+            checked={autoDispatch}
+            onChange={e => setAutoDispatch(e.target.checked)}
+            style={{ marginTop: 2, accentColor: 'var(--acc)' }}
+          />
+          <span>
+            <strong style={{ display: 'block', fontWeight: 600 }}>⚡ Good to go (auto-pickup)</strong>
+            <span style={{ display: 'block', fontSize: 11.5, color: 'var(--mut)', marginTop: 1 }}>
+              Allow this workspace's auto-dispatcher to pick up this task automatically when Open and dependencies are done.
+            </span>
+          </span>
+        </label>
 
         <Field label="Tags">
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, padding: '6px 8px', border: 'var(--bw) solid var(--line2)', borderRadius: 'var(--r-sm)', background: 'var(--card2)' }}>

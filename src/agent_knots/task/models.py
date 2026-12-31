@@ -130,6 +130,11 @@ class Task:
 
     # Assignment.
     assigned_to: str = ""
+    # Opt-in flag ("Good to go"): when True on an Open task in a workspace
+    # with auto_assign enabled, the background dispatcher may automatically
+    # move the task to in_progress and start a worker agent up to the
+    # workspace's max_concurrent limit.
+    auto_dispatch: bool = False
 
     # Where this task's branch was merged, "" meaning not merged. Without
     # it, "done but its work is still only on a branch" is invisible —

@@ -3,6 +3,7 @@ agent-assisted drafting. Also owns the role-trigger auto-start logic
 that fires when a task's status transition crosses a workflow stage
 boundary (Workflows screen)."""
 
+import asyncio
 import copy
 import secrets
 from pathlib import Path
@@ -116,6 +117,7 @@ def _task_to_response(task: Task, store: TaskStore | None = None) -> dict:
         "project": task.project,
         "review_gate": task.review_gate.value,
         "assigned_to": task.assigned_to,
+        "auto_dispatch": task.auto_dispatch,
         "created_at": task.created_at,
         "updated_at": task.updated_at,
         "created_by": task.created_by,
@@ -372,6 +374,7 @@ def create_router(session_manager: SessionManager) -> APIRouter:
                 "project": t.project,
                 "parent": t.parent,
                 "assigned_to": t.assigned_to,
+                "auto_dispatch": t.auto_dispatch,
                 "created_at": t.created_at,
                 "updated_at": t.updated_at,
                 "created_by": t.created_by,
@@ -460,8 +463,13 @@ def create_router(session_manager: SessionManager) -> APIRouter:
             required_credentials=[str(x) for x in body.required_credentials],
             steps=[Step(id=f"s-{secrets.token_hex(3)}", title=str(t)) for t in body.steps],
             parent=body.parent or "",
+            auto_dispatch=bool(body.auto_dispatch),
         )
         store.create(task)
+        if task.auto_dispatch and task.status == TaskStatus.OPEN and task.project:
+            from agent_knots.workflows.dispatcher import schedule_dispatch_soon
+
+            schedule_dispatch_soon(session_manager, task.project)
         return _task_to_response(task, store)
 
     async def _maybe_pause_or_stop_finished_sessions(new_status: str, task: Task) -> None:
@@ -494,6 +502,25 @@ def create_router(session_manager: SessionManager) -> APIRouter:
             if s.task_id == after.id and not s.advisory:
                 await session_manager.deliver(s.id, note, source="user")
 
+    @router.get("/api/tasks/{task_id}/gates")
+    async def check_task_gates(task_id: str, status: str = Query(...)):
+        """Dry-run evaluation of configured workflow entry gates for moving
+        `task_id` into `status`."""
+        from agent_knots.workflows.gates import evaluate_stage_gates
+
+        store = task_store()
+        task = store.get(task_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        try:
+            target = TaskStatus(status)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        evaluation = await asyncio.to_thread(
+            evaluate_stage_gates, task, target.value, task_store_instance=store,
+        )
+        return evaluation.to_dict()
+
     @router.patch("/api/tasks/{task_id}")
     async def update_task(task_id: str, body: UpdateTaskRequest):
         """Update a task's status, priority, assignment, or content fields.
@@ -520,8 +547,23 @@ def create_router(session_manager: SessionManager) -> APIRouter:
 
         old_status = task.status.value
         if body.status:
+            from fastapi.responses import JSONResponse
+
+            from agent_knots.workflows.gates import StageGateError
+
             try:
-                task = store.set_status(task_id, TaskStatus(body.status), actor="human")
+                task = await asyncio.to_thread(
+                    store.set_status,
+                    task_id,
+                    TaskStatus(body.status),
+                    actor="human",
+                    force_gates=body.force_gates,
+                )
+            except StageGateError as e:
+                return JSONResponse(
+                    status_code=409,
+                    content={"detail": str(e), "gate_failure": e.evaluation.to_dict()},
+                )
             except ValueError as e:
                 raise HTTPException(status_code=400, detail=str(e))
             await _maybe_pause_or_stop_finished_sessions(task.status.value, task)
@@ -557,6 +599,9 @@ def create_router(session_manager: SessionManager) -> APIRouter:
             _check_parent(store, task, body.parent)
             task.parent = body.parent
             dirty = True
+        if body.auto_dispatch is not None:
+            task.auto_dispatch = bool(body.auto_dispatch)
+            dirty = True
         if body.acceptance_criteria is not None:
             # criteria_met is keyed by criterion text, so preserving it
             # here is automatic — no matching needed, just don't touch it.
@@ -584,6 +629,14 @@ def create_router(session_manager: SessionManager) -> APIRouter:
 
         if body.assign is not None:
             task = store.assign(task_id, body.assign)
+
+        if task.project and (
+            (task.auto_dispatch and task.status == TaskStatus.OPEN)
+            and (body.auto_dispatch is True or body.status == TaskStatus.OPEN.value)
+        ):
+            from agent_knots.workflows.dispatcher import schedule_dispatch_soon
+
+            schedule_dispatch_soon(session_manager, task.project)
 
         return _task_to_response(task, store)
 

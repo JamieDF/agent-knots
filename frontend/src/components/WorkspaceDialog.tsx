@@ -37,6 +37,8 @@ function WorkspaceDialog({ workspace, onClose, onSaved }: Props) {
   const [finishWhen, setFinishWhen] = useState(workspace?.finish_when || '')
   const [instructions, setInstructions] = useState(workspace?.custom_instructions || '')
   const [readRepo, setReadRepo] = useState(workspace?.read_repo_instructions ?? false)
+  const [autoAssign, setAutoAssign] = useState(workspace?.auto_assign ?? false)
+  const [maxConcurrent, setMaxConcurrent] = useState(workspace?.max_concurrent ?? 2)
   const [ghAvailable, setGhAvailable] = useState(true)
   const [providers, setProviders] = useState<ProviderInfo[]>([])
   const [showPicker, setShowPicker] = useState(false)
@@ -77,6 +79,7 @@ function WorkspaceDialog({ workspace, onClose, onSaved }: Props) {
         await updateWorkspace(workspace.id, {
           name, runtime, provider, finish_action: finishAction, finish_when: finishWhen,
           custom_instructions: instructions, read_repo_instructions: readRepo,
+          auto_assign: autoAssign, max_concurrent: Math.max(1, Math.min(20, maxConcurrent)),
           ...(workspace.managed ? {} : { repository }),
         })
       } else {
@@ -85,6 +88,7 @@ function WorkspaceDialog({ workspace, onClose, onSaved }: Props) {
           name: name.trim(), repository, runtime, provider,
           finish_action: finishAction, finish_when: finishWhen,
           custom_instructions: instructions, read_repo_instructions: readRepo,
+          auto_assign: autoAssign, max_concurrent: Math.max(1, Math.min(20, maxConcurrent)),
           managed, init_git: managed && !repository.trim() && initGit,
         })
       }
@@ -219,6 +223,35 @@ function WorkspaceDialog({ workspace, onClose, onSaved }: Props) {
             {providers.map(p => <option key={p.name} value={p.name}>{p.name} ({p.model})</option>)}
           </select>
         </Field>
+        <div style={{ padding: '10px 12px', borderRadius: 'var(--r-sm)', background: 'var(--card2)', border: 'var(--bw) solid var(--line2)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, color: 'var(--ink)', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              aria-label="Auto-pick ready tasks"
+              checked={autoAssign}
+              onChange={e => setAutoAssign(e.target.checked)}
+              style={{ marginTop: 2, accentColor: 'var(--acc)' }}
+            />
+            <span>
+              <strong style={{ display: 'block', fontWeight: 600 }}>⚡ Auto-pick ready tasks</strong>
+              <span style={{ display: 'block', fontSize: 11.5, color: 'var(--mut)', marginTop: 1 }}>
+                Automatically start worker agents on Open tasks marked “Good to go” when capacity is free.
+              </span>
+            </span>
+          </label>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingLeft: 22, opacity: autoAssign ? 1 : 0.55 }}>
+            <span style={{ fontSize: 12.5, color: 'var(--ink2)' }}>Max concurrent agents</span>
+            <input
+              aria-label="Max concurrent agents"
+              type="number"
+              min={1}
+              max={20}
+              value={maxConcurrent}
+              onChange={e => setMaxConcurrent(Math.max(1, Math.min(20, Number(e.target.value) || 1)))}
+              style={{ ...inputStyle, width: 72, textAlign: 'center' }}
+            />
+          </div>
+        </div>
         <Field label="Instructions for this workspace" hint="Added to the prompt of every agent here, the lead's too.">
           <textarea
             aria-label="Workspace instructions"

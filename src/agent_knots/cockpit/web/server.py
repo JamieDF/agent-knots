@@ -80,10 +80,13 @@ def create_app(
         # User-defined scheduled routines (cron, one-shot, git-poll).
         from agent_knots.scheduler.runner import scheduler_loop
         scheduler = asyncio.create_task(scheduler_loop(session_manager))
+        # Automatic task queue dispatcher for opt-in workspaces.
+        from agent_knots.workflows.dispatcher import dispatcher_loop
+        dispatcher = asyncio.create_task(dispatcher_loop(session_manager))
         try:
             yield
         finally:
-            for job in (sweeper, curator, knowledge_refresh, scheduler):
+            for job in (sweeper, curator, knowledge_refresh, scheduler, dispatcher):
                 job.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await job

@@ -51,11 +51,19 @@ async def maybe_pause_or_stop_finished_sessions(
     if new_status == "review":
         for session in [s for s in session_manager.active if s.task_id == task.id]:
             await session_manager.set_autonomous(session.id, False)
+        if task.project:
+            from agent_knots.workflows.dispatcher import schedule_dispatch_soon
+
+            schedule_dispatch_soon(session_manager, task.project)
         return
     if new_status not in ("done", "abandoned"):
         return
     for session in [s for s in session_manager.active if s.task_id == task.id]:
         await session_manager.stop(session.id)
+    if task.project:
+        from agent_knots.workflows.dispatcher import schedule_dispatch_soon
+
+        schedule_dispatch_soon(session_manager, task.project)
 
 
 def maybe_fire_role_triggers(
@@ -82,6 +90,10 @@ def maybe_fire_role_triggers(
         triggers.append(Trigger.IS_STARTED)
     if new_stage.key == "review":
         triggers.append(Trigger.ENTERS_REVIEW)
+
+    from agent_knots.workflows.gates import schedule_stage_on_enter_actions
+
+    schedule_stage_on_enter_actions(session_manager, old_status, new_status, task)
 
     for trigger in triggers:
         for role in [r for r in workflow.roles if r.enabled and r.trigger == trigger]:

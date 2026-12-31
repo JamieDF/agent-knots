@@ -205,7 +205,7 @@ def create_router(session_manager: Any = None) -> APIRouter:
             finish_when=body.finish_when,
             tags=body.tags,
             auto_assign=body.auto_assign,
-            max_concurrent=body.max_concurrent,
+            max_concurrent=max(1, min(20, int(body.max_concurrent))),
             custom_instructions=body.custom_instructions,
             read_repo_instructions=body.read_repo_instructions,
         )
@@ -214,6 +214,11 @@ def create_router(session_manager: Any = None) -> APIRouter:
         seeded = 0
         if body.seed_tasks and repository:
             seeded = seed_from_manifest(Path(repository), ws.id)
+
+        if ws.auto_assign and session_manager is not None:
+            from agent_knots.workflows.dispatcher import schedule_dispatch_soon
+
+            schedule_dispatch_soon(session_manager, ws.id)
 
         return {
             "status": "ok", "id": ws.id, "repository": ws.repository,
@@ -258,7 +263,7 @@ def create_router(session_manager: Any = None) -> APIRouter:
         if body.auto_assign is not None:
             ws.auto_assign = body.auto_assign
         if body.max_concurrent is not None:
-            ws.max_concurrent = body.max_concurrent
+            ws.max_concurrent = max(1, min(20, int(body.max_concurrent)))
         if body.archived is not None:
             ws.archived = body.archived
         if body.custom_instructions is not None:
@@ -266,7 +271,27 @@ def create_router(session_manager: Any = None) -> APIRouter:
         if body.read_repo_instructions is not None:
             ws.read_repo_instructions = body.read_repo_instructions
         store.update(ws)
+        if ws.auto_assign and not ws.archived and session_manager is not None and (
+            body.auto_assign is True or body.max_concurrent is not None
+        ):
+            from agent_knots.workflows.dispatcher import schedule_dispatch_soon
+
+            schedule_dispatch_soon(session_manager, ws.id)
         return {"status": "ok"}
+
+    @router.post("/api/workspaces/{workspace_id}/dispatch")
+    async def dispatch_workspace_queue(workspace_id: str):
+        """Immediately run one auto-dispatch pass for this workspace."""
+        store = project_store()
+        ws = store.get(workspace_id)
+        if ws is None:
+            raise HTTPException(status_code=404, detail="Workspace not found")
+        if session_manager is None:
+            return {"dispatched": []}
+        from agent_knots.workflows.dispatcher import dispatch_workspace
+
+        dispatched = await dispatch_workspace(session_manager, ws.id)
+        return {"dispatched": dispatched}
 
     @router.delete("/api/workspaces/{workspace_id}")
     @raises_as(404)

@@ -16,15 +16,65 @@ from agent_knots.workflows.models import (
     DEFAULT_WORKFLOW_ID,
     Role,
     Stage,
+    StageActions,
+    StageGates,
     Trigger,
     Workflow,
 )
+
+
+def _gates_to_dict(g: StageGates) -> dict[str, Any]:
+    return {
+        "require_criteria_met": g.require_criteria_met,
+        "require_deps_done": g.require_deps_done,
+        "require_branch_up_to_date": g.require_branch_up_to_date,
+        "require_clean_worktree": g.require_clean_worktree,
+        "test_command": g.test_command,
+        "test_timeout_s": g.test_timeout_s,
+    }
+
+
+def _gates_from_dict(d: Any) -> StageGates:
+    if not isinstance(d, dict):
+        return StageGates()
+    return StageGates(
+        require_criteria_met=bool(d.get("require_criteria_met", False)),
+        require_deps_done=bool(d.get("require_deps_done", False)),
+        require_branch_up_to_date=bool(d.get("require_branch_up_to_date", False)),
+        require_clean_worktree=bool(d.get("require_clean_worktree", False)),
+        test_command=str(d.get("test_command") or "").strip(),
+        test_timeout_s=max(5, min(3600, int(d.get("test_timeout_s") or 120))),
+    )
+
+
+def _actions_to_dict(a: StageActions) -> dict[str, Any]:
+    return {
+        "notify_lead": a.notify_lead,
+        "notify_message": a.notify_message,
+        "shell_command": a.shell_command,
+        "shell_timeout_s": a.shell_timeout_s,
+        "routine_id": a.routine_id,
+    }
+
+
+def _actions_from_dict(d: Any) -> StageActions:
+    if not isinstance(d, dict):
+        return StageActions()
+    return StageActions(
+        notify_lead=bool(d.get("notify_lead", False)),
+        notify_message=str(d.get("notify_message") or "").strip(),
+        shell_command=str(d.get("shell_command") or "").strip(),
+        shell_timeout_s=max(5, min(3600, int(d.get("shell_timeout_s") or 120))),
+        routine_id=str(d.get("routine_id") or "").strip(),
+    )
 
 
 def _stage_to_dict(s: Stage) -> dict[str, Any]:
     return {
         "key": s.key, "label": s.label, "statuses": s.statuses,
         "enabled": s.enabled, "required": s.required,
+        "gates": _gates_to_dict(s.gates),
+        "on_enter": _actions_to_dict(s.on_enter),
     }
 
 
@@ -32,6 +82,8 @@ def _stage_from_dict(d: dict[str, Any]) -> Stage:
     return Stage(
         key=d["key"], label=d["label"], statuses=d.get("statuses", []),
         enabled=d.get("enabled", True), required=d.get("required", False),
+        gates=_gates_from_dict(d.get("gates")),
+        on_enter=_actions_from_dict(d.get("on_enter")),
     )
 
 

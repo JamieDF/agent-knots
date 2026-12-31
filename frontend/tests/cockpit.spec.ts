@@ -133,18 +133,23 @@ test.describe('authenticated API', () => {
   })
 
   test('settings save preserves existing key', async ({ page }) => {
-    // Save settings WITHOUT touching the API key (empty string = preserve).
-    const res = await page.request.put(`${BASE}/api/settings`, {
-      data: {
-        default_model: 'minimax-m2.7',
-        api_key: '',  // empty = preserve existing key
-        base_url: '',
-        default_mode: 'agent',
-      },
-    })
-    expect(res.status()).toBe(200)
-    const data = await res.json()
-    expect(data.status).toBe('ok')
+    const original = dumpSettingsBlob()
+    try {
+      // Save settings WITHOUT touching the API key (empty string = preserve).
+      const res = await page.request.put(`${BASE}/api/settings`, {
+        data: {
+          default_model: 'minimax-m2.7',
+          api_key: '',  // empty = preserve existing key
+          base_url: '',
+          default_mode: 'agent',
+        },
+      })
+      expect(res.status()).toBe(200)
+      const data = await res.json()
+      expect(data.status).toBe('ok')
+    } finally {
+      restoreSettingsBlob(original)
+    }
   })
 
 })
@@ -1756,7 +1761,7 @@ test.describe('workflows screen', () => {
       await page.getByRole('tab', { name: /^Draft/ }).click()
       await page.getByRole('button', { name: 'Planner settings' }).click()
       await page.getByLabel('Planner model').fill('gpt-4o')
-      await page.getByLabel('WF E2E').check()
+      await page.getByRole('checkbox', { name: 'WF E2E' }).check()
       await page.locator('button:text-is("Save")').click()
       await page.waitForTimeout(800)
       await expect(page.locator('text=✓ Saved')).toBeVisible()
@@ -1840,7 +1845,7 @@ test.describe('review screen', () => {
     // the task's own URL opens it directly.
     await page.goto(`${BASE}/review/${task.id}`)
     await page.waitForTimeout(800)
-    await expect(page.locator('text=Review page task')).toBeVisible({ timeout: 5000 })
+    await expect(page.getByRole('link', { name: 'Review page task' })).toBeVisible({ timeout: 5000 })
     await expect(page.getByRole('tab', { name: /a\.txt/ })).toBeVisible()
     await expect(page.locator('text=1 file pending')).toBeVisible()
     // The added line shows in the diff.
@@ -1848,7 +1853,7 @@ test.describe('review screen', () => {
 
     await page.getByRole('button', { name: 'Approve', exact: true }).click()
     await page.waitForTimeout(500)
-    await expect(page.locator('text=every file committed')).toBeVisible()
+    await expect(page.locator('text=changes committed and moved to Done')).toBeVisible()
 
     const log = execSync('git log --oneline', { cwd: repo }).toString()
     expect(log.split('\n').filter(Boolean).length).toBe(2)
@@ -1971,11 +1976,14 @@ test.describe('settings screen', () => {
       await page.locator('button:has-text("+ Add provider")').click()
       await page.waitForTimeout(300)
       await page.getByLabel('Provider name').fill('e2e-provider')
+      await page.getByLabel('Base URL').fill('https://api.example.com/v1')
       await page.getByLabel('API key').fill('sk-e2e-test-key')
-      await page.locator('button:text-is("Add")').click()
+      await page.getByRole('button', { name: 'Or enter model ID manually without testing' }).click()
+      await page.getByLabel('Model ID').fill('gpt-4o-mini')
+      await page.locator('button:text-is("Add provider")').click()
       await page.waitForTimeout(500)
 
-      await expect(page.locator('text=e2e-provider')).toBeVisible()
+      await expect(page.getByRole('listitem').filter({ hasText: 'e2e-provider' })).toBeVisible()
       expect(await page.content()).not.toContain('sk-e2e-test-key')
 
       await page.getByRole('listitem').filter({ hasText: 'e2e-provider' }).getByRole('button', { name: 'Make default' }).click()

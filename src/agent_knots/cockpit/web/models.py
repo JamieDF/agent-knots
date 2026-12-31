@@ -77,6 +77,7 @@ class CreateTaskRequest(BaseModel):
     required_credentials: list = []
     steps: list = []  # step title strings
     parent: str = ""  # the task this one is part of
+    auto_dispatch: bool = False
 
 
 class UpdateTaskRequest(BaseModel):
@@ -93,6 +94,8 @@ class UpdateTaskRequest(BaseModel):
     out_of_scope: list | None = None
     required_credentials: list | None = None
     parent: str | None = None  # "" clears it
+    auto_dispatch: bool | None = None
+    force_gates: bool = False
 
 
 class ToggleCriterionRequest(BaseModel):

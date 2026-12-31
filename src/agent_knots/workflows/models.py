@@ -21,6 +21,65 @@ class Trigger(StrEnum):
 
 
 @dataclass
+class StageGates:
+    """Entry rules checked before a task may move into a stage.
+
+    Enforced strictly for agents; humans may explicitly override failed
+    stage gates with a logged audit note (built-in invariants like
+    criteria on Done and review_gate still apply separately).
+    """
+    require_criteria_met: bool = False
+    require_deps_done: bool = False
+    require_branch_up_to_date: bool = False
+    require_clean_worktree: bool = False
+    test_command: str = ""
+    test_timeout_s: int = 120
+
+    def has_any(self) -> bool:
+        return bool(
+            self.require_criteria_met
+            or self.require_deps_done
+            or self.require_branch_up_to_date
+            or self.require_clean_worktree
+            or self.test_command.strip()
+        )
+
+    def count(self) -> int:
+        return sum([
+            int(self.require_criteria_met),
+            int(self.require_deps_done),
+            int(self.require_branch_up_to_date),
+            int(self.require_clean_worktree),
+            int(bool(self.test_command.strip())),
+        ])
+
+
+@dataclass
+class StageActions:
+    """Automatic actions fired when a task enters a stage (in addition to
+    any workflow agent role triggered on that transition)."""
+    notify_lead: bool = False
+    notify_message: str = ""
+    shell_command: str = ""
+    shell_timeout_s: int = 120
+    routine_id: str = ""
+
+    def has_any(self) -> bool:
+        return bool(
+            self.notify_lead
+            or self.shell_command.strip()
+            or self.routine_id.strip()
+        )
+
+    def count(self) -> int:
+        return sum([
+            int(self.notify_lead),
+            int(bool(self.shell_command.strip())),
+            int(bool(self.routine_id.strip())),
+        ])
+
+
+@dataclass
 class Stage:
     """A board column. statuses maps one or more TaskStatus values onto
     this column (e.g. "Open" covers both open and planned)."""
@@ -29,6 +88,8 @@ class Stage:
     statuses: list[str] = field(default_factory=list)
     enabled: bool = True
     required: bool = False  # e.g. draft/done can't be disabled
+    gates: StageGates = field(default_factory=StageGates)
+    on_enter: StageActions = field(default_factory=StageActions)
 
 
 @dataclass

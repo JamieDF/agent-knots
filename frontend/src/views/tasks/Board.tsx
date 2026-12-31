@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { updateTask, createSession, type TaskSummary } from '../../lib/api'
+import { ApiError, updateTask, createSession, type GateEvaluation, type TaskSummary } from '../../lib/api'
 import { enabledStages, stageForStatus } from '../../lib/stages'
 import { priorityBadge } from '../../lib/statusColors'
 import { createdByLabel, shortTaskId } from '../../lib/format'
 import { computeAgentState, AGENT_STATE_TOKENS } from '../../lib/agentState'
 import { useTaskList } from '../../lib/useTaskList'
+import GateFailureDialog from '../../components/GateFailureDialog'
 import TaskDialog from '../../components/TaskDialog'
 import { Badge, Progress, Spinner } from '../../components/primitives'
 
@@ -16,18 +17,37 @@ function Board({ reloadSignal }: { reloadSignal?: number } = {}) {
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [dragOverStage, setDragOverStage] = useState<string | null>(null)
   const [moveError, setMoveError] = useState<string | null>(null)
+  const [gateBlock, setGateBlock] = useState<{ taskId: string; taskTitle: string; targetStatus: string; evaluation: GateEvaluation } | null>(null)
+  const [forcingGate, setForcingGate] = useState(false)
   const [moreColumns, setMoreColumns] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
   const { tasks, setTasks, load, loading, workspace, allStages } = useTaskList(reloadSignal)
 
-  const handleMove = async (taskId: string, newStatus: string) => {
+  const handleMove = async (taskId: string, newStatus: string, forceGates = false) => {
     try {
-      await updateTask(taskId, { status: newStatus })
+      await updateTask(taskId, { status: newStatus, ...(forceGates ? { force_gates: true } : {}) })
       setTasks(prev => prev.map(t => t.id === taskId ? { ...t, status: newStatus } : t))
       setMoveError(null)
+      setGateBlock(null)
     } catch (e) {
-      setMoveError(e instanceof Error ? e.message : 'Failed to move task')
+      if (e instanceof ApiError && e.gateFailure) {
+        const t = tasks.find(x => x.id === taskId)
+        setGateBlock({ taskId, taskTitle: t?.title ?? taskId, targetStatus: newStatus, evaluation: e.gateFailure })
+        setMoveError(null)
+      } else {
+        setMoveError(e instanceof Error ? e.message : 'Failed to move task')
+      }
+    }
+  }
+
+  const confirmForceMove = async () => {
+    if (!gateBlock) return
+    setForcingGate(true)
+    try {
+      await handleMove(gateBlock.taskId, gateBlock.targetStatus, true)
+    } finally {
+      setForcingGate(false)
     }
   }
 
@@ -168,6 +188,15 @@ function Board({ reloadSignal }: { reloadSignal?: number } = {}) {
         />
       )}
 
+      <GateFailureDialog
+        open={gateBlock !== null}
+        taskTitle={gateBlock?.taskTitle}
+        evaluation={gateBlock?.evaluation ?? null}
+        forcing={forcingGate}
+        onCancel={() => setGateBlock(null)}
+        onForce={confirmForceMove}
+      />
+
       {moveError && (
         <div style={{
           position: 'fixed', bottom: 16, left: '50%', transform: 'translateX(-50%)', zIndex: 200,
@@ -226,10 +255,13 @@ function TaskCard({ task, dragging, onDragStart, onDragEnd, onOpen, onStart, onO
       </div>
       <div style={{ fontSize: 14, fontWeight: 500, color: 'var(--ink)', lineHeight: 1.35 }}>{task.title}</div>
 
-      {(showProject || task.status === 'blocked' || task.blocked_by_deps || task.status === 'planned' || (task.priority === 'high' || task.priority === 'urgent')
+      {(showProject || task.status === 'blocked' || task.blocked_by_deps || task.status === 'planned' || (task.auto_dispatch && (task.status === 'open' || task.status === 'draft')) || (task.priority === 'high' || task.priority === 'urgent')
         || (task.steps_count > 0 && task.status !== 'done' && task.status !== 'abandoned')) && (
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
           {showProject && task.project && <Badge tone="mut">{task.project}</Badge>}
+          {task.auto_dispatch && (task.status === 'open' || task.status === 'draft') && (
+            <Badge tone="ok" title="Good to go — eligible for automatic workspace pickup">⚡ Good to go</Badge>
+          )}
           {(task.priority === 'high' || task.priority === 'urgent') && <Badge tone="warn">{priorityBadge(task.priority)[0]}</Badge>}
           {/* Only the states the column doesn't already say. */}
           {task.status === 'blocked' && <Badge tone="warn">▲ Blocked</Badge>}
