@@ -310,3 +310,35 @@ class TestRoutinesAPI:
             deleted = await c.delete(f"/api/routines/{rid}")
             assert deleted.status_code == 200
             assert (await c.get(f"/api/routines/{rid}")).status_code == 404
+
+
+def test_lead_routine_tools_create_list_and_update(env):
+    from agent_knots.session.lead import (
+        LEAD_ALLOWED_TOOLS,
+        create_routine,
+        list_routines,
+        update_routine,
+    )
+
+    assert {"list_routines", "create_routine", "update_routine"}.issubset(LEAD_ALLOWED_TOOLS)
+
+    bad = create_routine(name="Bad cron", cron_expr="not valid", prompt="Hi")
+    assert "error" in bad
+
+    created = create_routine(
+        name="Lead-built digest",
+        trigger_kind="cron",
+        cron_expr="0 9 * * 1-5",
+        agent_mode="read_only",
+        prompt="Summarize open tasks",
+        delivery="lead",
+    )
+    assert "error" not in created
+    rid = created["id"]
+
+    listed = list_routines()
+    assert any(r["id"] == rid and r["name"] == "Lead-built digest" for r in listed["routines"])
+
+    updated = update_routine(rid, enabled=False, delivery="both")
+    assert updated["enabled"] is False
+    assert updated["delivery"] == "both"

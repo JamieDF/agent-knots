@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import ConfirmDialog from '../../components/ConfirmDialog'
 import DeskLayout from '../../components/DeskLayout'
 import { Badge, Card, Seg, Spinner, Toggle, type Tone } from '../../components/primitives'
@@ -90,6 +90,7 @@ function deliveryLabel(d: RoutineInfo['delivery']): string {
 
 export default function RoutinesPage() {
   const { workspace: scope } = useWorkspaceScope()
+  const navigate = useNavigate()
   const [routines, setRoutines] = useState<RoutineInfo[]>([])
   const [tools, setTools] = useState<ConfigurableTool[]>([])
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
@@ -208,6 +209,13 @@ export default function RoutinesPage() {
   const enabledCount = routines.filter(r => r.enabled).length
   const failedCount = routines.filter(r => r.last_status === 'error').length
 
+  const buildWithLead = () => {
+    const draft = scope
+      ? `Help me design and create a scheduled routine for ${wsName(scope)}. I want it to `
+      : 'Help me design and create a scheduled routine. I want it to '
+    navigate('/', { state: { draft } })
+  }
+
   return (
     <DeskLayout scale="full">
       <div className="page-head">
@@ -217,7 +225,21 @@ export default function RoutinesPage() {
             {scope ? `${wsName(scope)} · ` : ''}{enabledCount} enabled · {routines.length - enabledCount} paused{failedCount ? ` · ${failedCount} failed` : ''}
           </div>
         </div>
-        <button className="btn-primary" onClick={() => openCreate()}>＋ New routine</button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={buildWithLead}
+            style={{
+              borderColor: 'color-mix(in srgb, var(--acc) 45%, var(--line))',
+              background: 'var(--acc-soft)',
+              color: 'var(--acc)',
+            }}
+          >
+            ✦ Build with Lead
+          </button>
+          <button type="button" className="btn-primary" onClick={() => openCreate()}>＋ New routine</button>
+        </div>
       </div>
 
       {error && (
