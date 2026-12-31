@@ -208,8 +208,14 @@
   `Run now`, run history, and `agent-knots routine` CLI
 - [ ] Pluggable memory backends — a `MemoryBackend` interface with
   Hindsight as an optional alternative to the built-in store
-- [ ] Workflow stage gates — per-stage entry rules (tests pass, deps
-  done, branch up to date) and on-enter actions beyond starting a role
+- [x] Workflow stage gates & auto-dispatch queue — per-stage entry rules
+  (criteria met, deps done, branch up to date, clean worktree, test command
+  passes) enforced strictly for agents with a logged human Force-move
+  override; on-enter actions beyond starting a role (Notify Lead chat, run
+  shell command, or trigger a scheduled routine); plus opt-in workspace
+  auto-pickup (`auto_assign` + `max_concurrent` capacity) that automatically
+  drains `Open` tasks marked **"Good to go"** (`auto_dispatch`) in priority
+  and FIFO order while freeing slots as tasks move into Review/Done
 - [ ] Container runtime — Podman/Docker isolation with full filesystem +
   network sandboxing. Managed workspaces are the enabling step: agent-knots
   owns the directory, so mounting it into a container is a bind-mount of our

@@ -8,7 +8,13 @@ from agent_knots.cockpit.web.decorators import raises_as
 from agent_knots.cockpit.web.models import ToggleRequest, UpdateRoleRequest
 from agent_knots.storage import project_store
 from agent_knots.workflows.models import Trigger, Workflow
-from agent_knots.workflows.store import WorkflowStore, _role_from_dict, _stage_from_dict
+from agent_knots.workflows.store import (
+    WorkflowStore,
+    _actions_to_dict,
+    _gates_to_dict,
+    _role_from_dict,
+    _stage_from_dict,
+)
 
 
 def _role_to_response(role) -> dict:
@@ -34,6 +40,8 @@ def _stage_to_response(s) -> dict:
         "statuses": s.statuses,
         "enabled": s.enabled,
         "required": s.required,
+        "gates": _gates_to_dict(s.gates),
+        "on_enter": _actions_to_dict(s.on_enter),
     }
 
 

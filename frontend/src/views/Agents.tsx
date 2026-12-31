@@ -124,6 +124,7 @@ function Agents() {
   const groups: [string, Row[], string?][] = [
     ['Needs you', shown.filter(r => r.state === 'needs').sort(byStart)],
     ['Running', shown.filter(r => r.state === 'running').sort(byStart)],
+    ['Failed', shown.filter(r => r.live && r.state === 'failed').sort(byStart)],
     ['Idle', shown.filter(r => r.state === 'idle').sort(byStart), 'Finished a turn; open for another message.'],
     ['Finished today', shown.filter(r => !r.live && (r.ended ?? 0) >= today).sort((a, b) => (b.ended ?? 0) - (a.ended ?? 0))],
   ]

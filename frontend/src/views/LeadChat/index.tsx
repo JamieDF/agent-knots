@@ -439,17 +439,19 @@ function AgentReport({ evt, indent }: { evt: EventItem; indent: boolean }) {
   const lines = (evt.message || '').split('\n')
   const isQuestion = lines[0].startsWith('[subagent question]')
   const isRoutine = lines[0].startsWith('[routine:') || evt.data?.source === 'routine'
+  const isWorkflow = lines[0].startsWith('[workflow:') || evt.data?.source === 'workflow'
   const headline = lines[0]
     .replace(/^\[subagent (result|question)\]\s*/, '')
     .replace(/^\[routine:\s*([^\]]+)\]\s*/, '$1 · ')
+    .replace(/^\[workflow:\s*([^\]]+)\]\s*/, '$1 · ')
   const facts = !isQuestion ? lines[1] : ''
   const rest = lines.slice(isQuestion ? 1 : 2).join('\n')
   const badgeStyle = isQuestion
     ? { background: 'var(--warn-soft)', color: 'var(--warn-ink)' }
-    : isRoutine
+    : isRoutine || isWorkflow
       ? { background: 'var(--acc-soft)', color: 'var(--acc)' }
       : { background: 'var(--ok-soft)', color: 'var(--ink)' }
-  const badgeLabel = isQuestion ? 'QUESTION' : isRoutine ? 'ROUTINE' : 'AGENT REPORT'
+  const badgeLabel = isQuestion ? 'QUESTION' : isRoutine ? 'ROUTINE' : isWorkflow ? 'WORKFLOW' : 'AGENT REPORT'
   return (
     <div style={{ margin: indent ? '10px 0 10px 36px' : '10px 0', border: 'var(--bw) solid var(--line)', borderRadius: 'var(--r)', background: 'var(--card2)', overflow: 'hidden' }}>
       <button

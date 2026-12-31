@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import {
-  fetchTask, updateTask, deleteTask, toggleCriterion, createSession, fetchTaskAgents, fetchTaskHistory, answerAgent,
+  ApiError, fetchTask, updateTask, deleteTask, toggleCriterion, createSession, fetchTaskAgents, fetchTaskHistory, answerAgent,
   mergeTask, openTaskPullRequest, pushWorkspaceBranch, fetchWorkflows, fetchWorkspaces,
-  type TaskDetail as TDetail, type WorkflowInfo, type AgentInfo, type PastSession,
+  type GateEvaluation, type TaskDetail as TDetail, type WorkflowInfo, type AgentInfo, type PastSession,
 } from '../lib/api'
 import { useWorkspaceScope } from '../lib/workspaceContext'
 import { priorityBadge, statusBadge, statusStyle } from '../lib/statusColors'
@@ -12,6 +12,7 @@ import { createdByLabel, shortTaskId, timeAgo } from '../lib/format'
 import { useClickOutside } from '../lib/useClickOutside'
 import { Badge, Card, Spinner } from '../components/primitives'
 import DeskLayout from '../components/DeskLayout'
+import GateFailureDialog from '../components/GateFailureDialog'
 import { LeadMark } from '../components/LeadMark'
 import Markdown from '../components/Markdown'
 import TaskHeader from './tasks/TaskHeader'
@@ -31,6 +32,8 @@ function TaskDetail() {
   const { workspace } = useWorkspaceScope()
   const [task, setTask] = useState<TDetail | null>(null)
   const [loading, setLoading] = useState(true)
+  const [gateBlock, setGateBlock] = useState<{ targetStatus: string; evaluation: GateEvaluation } | null>(null)
+  const [forcingGate, setForcingGate] = useState(false)
   // The kebab menu in the header. useRef + useClickOutside mirrors the
   // pattern in WorkspaceSwitcher so it closes on an
   // outside mousedown without each call site re-rolling the listener.
@@ -120,13 +123,28 @@ function TaskDetail() {
     }
   }
 
-  const handleMove = async (status: string) => {
+  const handleMove = async (status: string, forceGates = false) => {
     if (!id) return
     setError('')
     try {
-      setTask(await updateTask(id, { status }))
+      setTask(await updateTask(id, { status, ...(forceGates ? { force_gates: true } : {}) }))
+      setGateBlock(null)
     } catch (e) {
-      setError(e instanceof Error ? e.message : `Couldn't move it to ${status}`)
+      if (e instanceof ApiError && e.gateFailure) {
+        setGateBlock({ targetStatus: status, evaluation: e.gateFailure })
+      } else {
+        setError(e instanceof Error ? e.message : `Couldn't move it to ${status}`)
+      }
+    }
+  }
+
+  const confirmForceMove = async () => {
+    if (!gateBlock) return
+    setForcingGate(true)
+    try {
+      await handleMove(gateBlock.targetStatus, true)
+    } finally {
+      setForcingGate(false)
     }
   }
 
@@ -134,6 +152,20 @@ function TaskDetail() {
     if (!id) return
     await deleteTask(id)
     navigate('/tasks')
+  }
+
+  const handleToggleAutoDispatch = async () => {
+    if (!id || !task) return
+    setError('')
+    try {
+      const next = !task.auto_dispatch
+      const patch: { auto_dispatch: boolean; status?: string } = { auto_dispatch: next }
+      // If a draft task is marked Good to go directly from Task Detail, move it to Open too so auto-pickup can claim it.
+      if (next && task.status === 'draft') patch.status = 'open'
+      setTask(await updateTask(id, patch))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not update auto-pickup setting')
+    }
   }
 
   if (loading) return <DeskLayout scale="narrow"><Card style={{ display: 'flex', justifyContent: 'center', padding: 40 }}><Spinner /></Card></DeskLayout>
@@ -345,6 +377,24 @@ function TaskDetail() {
             <Row l="Priority" v={<Badge tone={priorityBadge(task.priority)[1]}>{priorityBadge(task.priority)[0]}</Badge>} />
             {workflow && <Row l="Workflow" v={<a href={`/workflows/${workflow.id}`} onClick={e => { e.preventDefault(); navigate(`/workflows/${workflow.id}`) }}>⇄ {workflow.name}</a>} />}
             <Row l="Review" v={REVIEW_GATE_LABELS[task.review_gate] || task.review_gate} />
+            <Row l="Auto-pickup" v={
+              <button
+                onClick={handleToggleAutoDispatch}
+                disabled={task.status === 'done' || task.status === 'abandoned'}
+                title={task.auto_dispatch ? 'Click to turn off auto-pickup for this task' : 'Mark Good to go so an auto-pickup workspace can start an agent on it automatically'}
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 5,
+                  padding: '3px 9px', borderRadius: 99, fontSize: 12, fontWeight: 600,
+                  background: task.auto_dispatch ? 'var(--ok-soft)' : 'var(--card2)',
+                  color: task.auto_dispatch ? 'var(--ok)' : 'var(--mut)',
+                  border: `var(--bw) solid ${task.auto_dispatch ? 'var(--ok)' : 'var(--line2)'}`,
+                  cursor: task.status === 'done' || task.status === 'abandoned' ? 'default' : 'pointer',
+                  opacity: task.status === 'done' || task.status === 'abandoned' ? 0.6 : 1,
+                }}
+              >
+                {task.auto_dispatch ? '⚡ Good to go' : 'Manual start'}
+              </button>
+            } />
             {task.branch && <Row l="Branch" v={task.branch} mono />}
             {task.branch && (
               <Row l="Pull request" v={task.pull_request_url
@@ -443,6 +493,15 @@ function TaskDetail() {
           )}
         </div>
       </div>
+
+      <GateFailureDialog
+        open={gateBlock !== null}
+        taskTitle={task.title}
+        evaluation={gateBlock?.evaluation ?? null}
+        forcing={forcingGate}
+        onCancel={() => setGateBlock(null)}
+        onForce={confirmForceMove}
+      />
     </DeskLayout>
   )
 }

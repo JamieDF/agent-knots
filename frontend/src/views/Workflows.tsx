@@ -6,9 +6,45 @@ import { Card, Dialog, Spinner, Toggle, inputStyle } from '../components/primiti
 import { ProviderChip } from '../components/ProviderChip'
 import { KbPicker } from './Knowledge/KbPicker'
 import {
-  assignWorkflow, createWorkflow, deleteWorkflow, fetchSettings, fetchTasks, fetchWorkflow, fetchWorkflows, fetchWorkspaces, saveWorkflow,
-  type ProviderInfo, type RoleInfo, type StageInfo, type WorkflowInfo, type Workspace,
+  assignWorkflow, createWorkflow, deleteWorkflow, fetchRoutines, fetchSettings, fetchTasks, fetchWorkflow, fetchWorkflows, fetchWorkspaces, saveWorkflow, updateWorkspace,
+  type ProviderInfo, type RoleInfo, type RoutineInfo, type StageActionsInfo, type StageGatesInfo, type StageInfo, type WorkflowInfo, type Workspace,
 } from '../lib/api'
+
+const EMPTY_GATES: StageGatesInfo = {
+  require_criteria_met: false,
+  require_deps_done: false,
+  require_branch_up_to_date: false,
+  require_clean_worktree: false,
+  test_command: '',
+  test_timeout_s: 120,
+}
+
+const EMPTY_ACTIONS: StageActionsInfo = {
+  notify_lead: false,
+  notify_message: '',
+  shell_command: '',
+  shell_timeout_s: 120,
+  routine_id: '',
+}
+
+function stageGates(s: StageInfo): StageGatesInfo {
+  return { ...EMPTY_GATES, ...(s.gates ?? {}) }
+}
+
+function stageActions(s: StageInfo): StageActionsInfo {
+  return { ...EMPTY_ACTIONS, ...(s.on_enter ?? {}) }
+}
+
+function countStageGates(s: StageInfo): number {
+  const g = stageGates(s)
+  return Number(g.require_criteria_met) + Number(g.require_deps_done) + Number(g.require_branch_up_to_date)
+    + Number(g.require_clean_worktree) + Number(Boolean(g.test_command.trim()))
+}
+
+function countStageActions(s: StageInfo): number {
+  const a = stageActions(s)
+  return Number(a.notify_lead) + Number(Boolean(a.shell_command.trim())) + Number(Boolean(a.routine_id.trim()))
+}
 
 const TRIGGERS: [string, string][] = [
   ['leaves_draft', 'Task leaves Draft'],
@@ -102,7 +138,35 @@ function WorkflowList() {
                   <CardRow label="Review">
                     {on.some(r => r.trigger === 'enters_review') ? 'Reviewer agent, then you approve' : 'Manual review'}
                   </CardRow>
+                  <CardRow label="Gates">
+                    {(() => {
+                      const totalGates = w.stages.reduce((n, s) => n + countStageGates(s), 0)
+                      const totalActions = w.stages.reduce((n, s) => n + countStageActions(s), 0)
+                      if (!totalGates && !totalActions) return <span style={{ color: 'var(--mut)' }}>Defaults only (Done criteria)</span>
+                      return (
+                        <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>
+                          {totalGates > 0 && <Pill tone="acc">⚑ {totalGates} gate{totalGates === 1 ? '' : 's'}</Pill>}
+                          {totalActions > 0 && <Pill tone="ok">⚡ {totalActions} on-enter action{totalActions === 1 ? '' : 's'}</Pill>}
+                        </span>
+                      )
+                    })()}
+                  </CardRow>
                   <CardRow label="When done">{whenDone(w)}</CardRow>
+                  <CardRow label="Auto-pickup">
+                    {(() => {
+                      const activeWs = w.used_by
+                        .map(wsId => workspaces.find(x => x.id === wsId))
+                        .filter((ws): ws is Workspace => Boolean(ws && ws.auto_assign))
+                      if (activeWs.length === 0) return <span style={{ color: 'var(--mut)' }}>Off (manual start)</span>
+                      return (
+                        <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>
+                          {activeWs.map(ws => (
+                            <Pill key={ws.id} tone="ok">⚡ {ws.name} · max {ws.max_concurrent}</Pill>
+                          ))}
+                        </span>
+                      )
+                    })()}
+                  </CardRow>
                   <CardRow label="Used by" last>
                     {w.used_by.length ? w.used_by.map(nameOf).join(', ') : <span style={{ color: 'var(--mut)' }}>No workspace yet</span>}
                   </CardRow>
@@ -144,6 +208,7 @@ function WorkflowEditor({ id }: { id: string }) {
   const [usedBy, setUsedBy] = useState<string[]>([])
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
   const [providers, setProviders] = useState<ProviderInfo[]>([])
+  const [routines, setRoutines] = useState<RoutineInfo[]>([])
   const [selected, setSelected] = useState('review')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -163,6 +228,7 @@ function WorkflowEditor({ id }: { id: string }) {
     load()
     fetchWorkspaces().then(d => setWorkspaces(d.workspaces)).catch(() => {})
     fetchSettings().then(s => setProviders(s.providers)).catch(() => {})
+    fetchRoutines().then(d => setRoutines(d.routines)).catch(() => {})
   }, [load])
 
   if (!orig) return <DeskLayout><div style={{ padding: 40, color: 'var(--mut)' }}>{error || <Spinner />}</div></DeskLayout>
@@ -172,6 +238,14 @@ function WorkflowEditor({ id }: { id: string }) {
     || JSON.stringify([...usedBy].sort()) !== JSON.stringify([...orig.used_by].sort())
 
   const setStage = (key: string, change: Partial<StageInfo>) => { setSaved(false); setStages(ss => ss.map(st => st.key === key ? { ...st, ...change } : st)) }
+  const setStageGate = (key: string, change: Partial<StageGatesInfo>) => {
+    setSaved(false)
+    setStages(ss => ss.map(st => st.key === key ? { ...st, gates: { ...stageGates(st), ...change } } : st))
+  }
+  const setStageAction = (key: string, change: Partial<StageActionsInfo>) => {
+    setSaved(false)
+    setStages(ss => ss.map(st => st.key === key ? { ...st, on_enter: { ...stageActions(st), ...change } } : st))
+  }
   const setRole = (key: string, change: Partial<RoleInfo>) => { setSaved(false); setRoles(rs => rs.map(r => r.key === key ? { ...r, ...change } : r)) }
 
   const save = async () => {
@@ -195,6 +269,15 @@ function WorkflowEditor({ id }: { id: string }) {
   }
 
   const nameOf = (wsId: string) => workspaces.find(w => w.id === wsId)?.name ?? wsId
+  const patchWorkspaceAuto = async (wsId: string, patch: { auto_assign?: boolean; max_concurrent?: number }) => {
+    setWorkspaces(prev => prev.map(w => w.id === wsId ? { ...w, ...patch } : w))
+    try {
+      await updateWorkspace(wsId, patch)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not update workspace capacity')
+      fetchWorkspaces().then(d => setWorkspaces(d.workspaces)).catch(() => {})
+    }
+  }
   const stage = stages.find(st => st.key === selected) ?? stages[0]
   const trigger = stage ? TRIGGER_OF_STAGE[stage.key] : undefined
   const here = roles.filter(r => trigger && r.trigger === trigger)
@@ -254,6 +337,12 @@ function WorkflowEditor({ id }: { id: string }) {
                     {starters.map(r => (
                       <span key={r.key} style={{ fontSize: 11.5, fontWeight: 600, color: r.enabled ? 'var(--acc)' : 'var(--mut)' }}>◎ {r.name}{r.enabled ? ' starts' : ' · off'}</span>
                     ))}
+                    {countStageGates(st) > 0 && (
+                      <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--warn-ink)' }}>⚑ {countStageGates(st)} gate{countStageGates(st) === 1 ? '' : 's'}</span>
+                    )}
+                    {countStageActions(st) > 0 && (
+                      <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ok)' }}>⚡ {countStageActions(st)} action{countStageActions(st) === 1 ? '' : 's'}</span>
+                    )}
                     {st.key === 'done' && <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--warn-ink)' }}>⚑ you approve</span>}
                   </button>
                 </div>
@@ -262,38 +351,147 @@ function WorkflowEditor({ id }: { id: string }) {
           </div>
         </Section>
 
-        {stage && (
+        {stage && (() => {
+          const gates = stageGates(stage)
+          const actions = stageActions(stage)
+          const gateCount = countStageGates(stage)
+          const actionCount = countStageActions(stage)
+          return (
           <Section title={`${stage.label} stage`} badge="selected">
             <div className="stage-rules">
-              <Panel title={`To enter ${stage.label}`} badge="coming later">
+              <Panel title={`To enter ${stage.label}`} badge={gateCount > 0 ? `${gateCount} active` : 'open'}>
                 {stage.key === 'done' ? (
-                  <Check on locked label="Every acceptance criterion is marked met" sub="Enforced: this isn't a setting." />
+                  <Check on locked label="Every acceptance criterion is marked met" sub="Always enforced for Done." />
                 ) : (
-                  <>
-                    <Check on={false} locked label="Every acceptance criterion is marked met" />
-                    <Check on={false} locked label="Test command passes" sub="Runs in the task's branch" />
-                    <Check on={false} locked label="Everything it depends on is done" />
-                  </>
+                  <Check
+                    on={gates.require_criteria_met}
+                    onChange={v => setStageGate(stage.key, { require_criteria_met: v })}
+                    label="Every acceptance criterion is marked met"
+                  />
                 )}
-                <div style={{ fontSize: 12, color: 'var(--mut)', marginTop: 4 }}>Gates like these aren't checked yet. Today a task can enter any stage except Done freely.</div>
+                {stage.key === 'in_progress' ? (
+                  <Check on locked label="Everything it depends on is done" sub="Always enforced when starting a task." />
+                ) : (
+                  <Check
+                    on={gates.require_deps_done}
+                    onChange={v => setStageGate(stage.key, { require_deps_done: v })}
+                    label="Everything it depends on is done"
+                  />
+                )}
+                <Check
+                  on={gates.require_branch_up_to_date}
+                  onChange={v => setStageGate(stage.key, { require_branch_up_to_date: v })}
+                  label="Branch is up to date with base branch"
+                  sub="Requires HEAD to include the latest base branch commit (skipped on non-git workspaces)."
+                />
+                <Check
+                  on={gates.require_clean_worktree}
+                  onChange={v => setStageGate(stage.key, { require_clean_worktree: v })}
+                  label="Working tree is clean"
+                  sub="Refuses entry if uncommitted files remain in the task's worktree."
+                />
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 92px', gap: 8, marginTop: 4 }}>
+                  <Labeled label="Test / check command (optional)">
+                    <input
+                      aria-label={`Test command to enter ${stage.label}`}
+                      value={gates.test_command}
+                      onChange={e => setStageGate(stage.key, { test_command: e.target.value })}
+                      placeholder="e.g. pytest -q"
+                      style={{ ...inputStyle, minHeight: 38, fontFamily: 'var(--font-mono)', fontSize: 12.5 }}
+                    />
+                  </Labeled>
+                  <Labeled label="Timeout (s)">
+                    <input
+                      aria-label={`Test timeout for ${stage.label}`}
+                      type="number"
+                      min={5}
+                      max={3600}
+                      value={gates.test_timeout_s}
+                      onChange={e => setStageGate(stage.key, { test_timeout_s: Math.max(5, Number(e.target.value) || 120) })}
+                      style={{ ...inputStyle, minHeight: 38 }}
+                    />
+                  </Labeled>
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--mut)', marginTop: 2 }}>
+                  Enforced strictly for agents; humans can force-move with an audit note if a gate fails.
+                </div>
               </Panel>
 
-              <Panel title={`When a task enters ${stage.label}`}>
-                {!trigger ? (
-                  <div style={{ fontSize: 13, color: 'var(--mut)' }}>No agent can start here yet. Agents start when a task leaves Draft, is started, or enters Review.</div>
-                ) : (
+              <Panel title={`When a task enters ${stage.label}`} badge={actionCount > 0 ? `${actionCount} action${actionCount === 1 ? '' : 's'}` : undefined}>
+                {trigger ? (
                   <>
-                    {here.length === 0 && <div style={{ fontSize: 13, color: 'var(--mut)' }}>Nothing happens on its own.</div>}
+                    {here.length === 0 && <div style={{ fontSize: 12.5, color: 'var(--mut)' }}>No agent role auto-starts here.</div>}
                     {here.map(r => <RoleCard key={r.key} r={r} providers={providers} setRole={setRole} />)}
                     {addable.length > 0 && (
                       <select aria-label="Add an agent here" value="" onChange={e => e.target.value && setRole(e.target.value, { trigger, enabled: true })}
-                        style={{ ...inputStyle, minHeight: 40, width: 'auto', alignSelf: 'center', color: 'var(--acc)', fontWeight: 600, background: 'transparent', border: 'none' }}>
-                        <option value="">＋ Add an agent</option>
+                        style={{ ...inputStyle, minHeight: 36, width: 'auto', alignSelf: 'flex-start', color: 'var(--acc)', fontWeight: 600, background: 'transparent', border: 'none' }}>
+                        <option value="">＋ Add an agent role</option>
                         {addable.map(r => <option key={r.key} value={r.key}>{r.name}</option>)}
                       </select>
                     )}
                   </>
+                ) : (
+                  <div style={{ fontSize: 12.5, color: 'var(--mut)' }}>Agent roles auto-start on Leaving Draft, In progress, or Review.</div>
                 )}
+
+                <div style={{ borderTop: '1px solid var(--line)', paddingTop: 10, marginTop: 4, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div className="section-label" style={{ margin: 0 }}>On-enter actions</div>
+
+                  <Check
+                    on={actions.notify_lead}
+                    onChange={v => setStageAction(stage.key, { notify_lead: v })}
+                    label="Notify Lead chat"
+                    sub="Posts a workflow update to the workspace's Lead conversation."
+                  />
+                  {actions.notify_lead && (
+                    <Labeled label="Notification note (optional)">
+                      <input
+                        aria-label={`Lead notification note for ${stage.label}`}
+                        value={actions.notify_message}
+                        onChange={e => setStageAction(stage.key, { notify_message: e.target.value })}
+                        placeholder="e.g. Ready for human sign-off."
+                        style={{ ...inputStyle, minHeight: 38, fontSize: 12.5 }}
+                      />
+                    </Labeled>
+                  )}
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 92px', gap: 8 }}>
+                    <Labeled label="Run shell command (optional)">
+                      <input
+                        aria-label={`On-enter shell command for ${stage.label}`}
+                        value={actions.shell_command}
+                        onChange={e => setStageAction(stage.key, { shell_command: e.target.value })}
+                        placeholder="e.g. npm run build"
+                        style={{ ...inputStyle, minHeight: 38, fontFamily: 'var(--font-mono)', fontSize: 12.5 }}
+                      />
+                    </Labeled>
+                    <Labeled label="Timeout (s)">
+                      <input
+                        aria-label={`On-enter shell timeout for ${stage.label}`}
+                        type="number"
+                        min={5}
+                        max={3600}
+                        value={actions.shell_timeout_s}
+                        onChange={e => setStageAction(stage.key, { shell_timeout_s: Math.max(5, Number(e.target.value) || 120) })}
+                        style={{ ...inputStyle, minHeight: 38 }}
+                      />
+                    </Labeled>
+                  </div>
+
+                  <Labeled label="Trigger scheduled routine (optional)">
+                    <select
+                      aria-label={`On-enter routine for ${stage.label}`}
+                      value={actions.routine_id}
+                      onChange={e => setStageAction(stage.key, { routine_id: e.target.value })}
+                      style={{ ...inputStyle, minHeight: 38, fontSize: 12.5 }}
+                    >
+                      <option value="">None</option>
+                      {routines.map(rt => (
+                        <option key={rt.id} value={rt.id}>{rt.name}{rt.enabled ? '' : ' (paused)'}</option>
+                      ))}
+                    </select>
+                  </Labeled>
+                </div>
               </Panel>
 
               <Panel title={`Moving on from ${stage.label}`}>
@@ -324,7 +522,8 @@ function WorkflowEditor({ id }: { id: string }) {
               </Panel>
             </div>
           </Section>
-        )}
+          )
+        })()}
 
         {byHand.length > 0 && (
           <Section title="Agents you start by hand" sub="These never start on their own. Change “Starts when” to tie one to a stage.">
@@ -334,22 +533,46 @@ function WorkflowEditor({ id }: { id: string }) {
           </Section>
         )}
 
-        <Section title="About and workspaces" sub={orig.is_default ? 'Workspaces not set to another workflow use this one.' : 'Untick a workspace to send it back to the default workflow.'}>
+        <Section title="About and workspaces" sub={orig.is_default ? 'Workspaces not set to another workflow use this one. Configure auto-pickup and agent capacity per workspace below.' : 'Untick a workspace to send it back to the default workflow. Configure auto-pickup and capacity per workspace below.'}>
           <textarea aria-label="Workflow description" value={description} rows={2} placeholder="What this workflow is for"
             onChange={e => { setSaved(false); setDescription(e.target.value) }} style={{ ...inputStyle, resize: 'vertical', marginBottom: 10 }} />
           {workspaces.length === 0 ? <span style={{ fontSize: 13, color: 'var(--mut)' }}>No workspaces yet.</span> : (
-            <div style={{ display: 'flex', flexDirection: 'column' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {workspaces.map(ws => {
                 const checked = usedBy.includes(ws.id)
                 const locked = orig.is_default && checked
                 return (
-                  <label key={ws.id} style={{ display: 'flex', gap: 10, alignItems: 'center', minHeight: 44, fontSize: 13.5, color: 'var(--ink)', cursor: locked ? 'default' : 'pointer' }}>
-                    <input type="checkbox" checked={checked} disabled={locked}
-                      onChange={e => { setSaved(false); setUsedBy(u => e.target.checked ? [...u, ws.id] : u.filter(x => x !== ws.id)) }}
-                      style={{ width: 18, height: 18 }} />
-                    <span>{ws.name}</span>
-                    {locked && <span style={{ fontSize: 12, color: 'var(--mut)' }}>(pick another workflow for it to move it)</span>}
-                  </label>
+                  <div key={ws.id} style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', minHeight: 46, padding: '6px 10px', borderRadius: 'var(--r-sm)', background: 'var(--card2)', border: 'var(--bw) solid var(--line)' }}>
+                    <label style={{ display: 'flex', gap: 10, alignItems: 'center', flex: '1 1 200px', fontSize: 13.5, color: 'var(--ink)', cursor: locked ? 'default' : 'pointer' }}>
+                      <input type="checkbox" checked={checked} disabled={locked}
+                        onChange={e => { setSaved(false); setUsedBy(u => e.target.checked ? [...u, ws.id] : u.filter(x => x !== ws.id)) }}
+                        style={{ width: 18, height: 18 }} />
+                      <span style={{ fontWeight: 600 }}>{ws.name}</span>
+                      {locked && <span style={{ fontSize: 11.5, color: 'var(--mut)' }}>(default)</span>}
+                    </label>
+                    <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <label style={{ display: 'inline-flex', gap: 6, alignItems: 'center', fontSize: 12.5, color: ws.auto_assign ? 'var(--ok)' : 'var(--mut)', cursor: 'pointer' }}>
+                        <Toggle
+                          checked={ws.auto_assign}
+                          onChange={on => patchWorkspaceAuto(ws.id, { auto_assign: on })}
+                          label={`Auto-pickup for ${ws.name}`}
+                        />
+                        <span>{ws.auto_assign ? '⚡ Auto-pickup on' : 'Auto-pickup off'}</span>
+                      </label>
+                      <label style={{ display: 'inline-flex', gap: 6, alignItems: 'center', fontSize: 12, color: 'var(--mut)', opacity: ws.auto_assign ? 1 : 0.55 }}>
+                        <span>Max agents</span>
+                        <input
+                          aria-label={`Max concurrent agents for ${ws.name}`}
+                          type="number"
+                          min={1}
+                          max={20}
+                          value={ws.max_concurrent}
+                          onChange={e => patchWorkspaceAuto(ws.id, { max_concurrent: Math.max(1, Math.min(20, Number(e.target.value) || 1)) })}
+                          style={{ ...inputStyle, width: 62, minHeight: 32, padding: '4px 6px', textAlign: 'center', fontFamily: 'var(--font-mono)', fontSize: 12.5 }}
+                        />
+                      </label>
+                    </div>
+                  </div>
                 )
               })}
             </div>
@@ -423,13 +646,19 @@ function Panel({ title, badge, children }: { title: string; badge?: string; chil
   )
 }
 
-function Check({ on, locked, label, sub }: { on: boolean; locked?: boolean; label: string; sub?: string }) {
+function Check({ on, locked, onChange, label, sub }: { on: boolean; locked?: boolean; onChange?: (checked: boolean) => void; label: string; sub?: string }) {
   return (
-    <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', minHeight: 36, opacity: locked && !on ? 0.6 : 1 }}>
-      <input type="checkbox" checked={on} disabled={locked} readOnly style={{ width: 18, height: 18, marginTop: 1, accentColor: 'var(--acc)' }} />
+    <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', minHeight: 34, opacity: locked && !on ? 0.6 : 1, cursor: locked ? 'default' : 'pointer' }}>
+      <input
+        type="checkbox"
+        checked={on}
+        disabled={locked}
+        onChange={e => onChange?.(e.target.checked)}
+        style={{ width: 17, height: 17, marginTop: 2, accentColor: 'var(--acc)', cursor: locked ? 'default' : 'pointer' }}
+      />
       <span>
-        <span style={{ display: 'block', fontSize: 13.5, color: 'var(--ink)' }}>{label}</span>
-        {sub && <span style={{ display: 'block', fontSize: 12, color: 'var(--mut)' }}>{sub}</span>}
+        <span style={{ display: 'block', fontSize: 13, color: 'var(--ink)' }}>{label}</span>
+        {sub && <span style={{ display: 'block', fontSize: 11.5, color: 'var(--mut)', lineHeight: 1.4 }}>{sub}</span>}
       </span>
     </label>
   )
@@ -439,7 +668,7 @@ function Check({ on, locked, label, sub }: { on: boolean; locked?: boolean; labe
 // the rules are visible; not settings.
 const MOVES: Record<string, [string, string, string?][]> = {
   draft: [['Open', 'agent or you']],
-  open: [['In progress', 'agent or you', 'Starting an agent on it moves it here.']],
+  open: [['In progress', 'agent or you', 'Starting an agent moves it here, or auto-pickup pulls tasks marked “Good to go” up to workspace capacity.']],
   in_progress: [['Review', 'agent or you', 'An agent sends it here when it thinks the criteria are met.'], ['Blocked', 'automatic', 'While an agent waits on your answer.']],
   review: [
     ['Done', 'only you', "Agents can't approve their own work. This is enforced, not a setting."],
@@ -528,7 +757,7 @@ export default Workflows
 function CardRow({ label, children, last }: { label: string; children: ReactNode; last?: boolean }) {
   return (
     <div style={{ display: 'flex', gap: 12, alignItems: 'center', minHeight: 40, padding: '4px 0', borderBottom: last ? undefined : '1px solid var(--line)', fontSize: 13 }}>
-      <span style={{ width: 70, flex: 'none', color: 'var(--mut)' }}>{label}</span>
+      <span style={{ width: 88, flex: 'none', color: 'var(--mut)' }}>{label}</span>
       <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', color: 'var(--ink)', minWidth: 0 }}>{children}</span>
     </div>
   )

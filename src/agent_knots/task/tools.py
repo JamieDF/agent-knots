@@ -73,8 +73,15 @@ def _create_task_impl(
     project: str,
     created_by: str = "user",
     parent: str = "",
+    status: str = "",
+    auto_dispatch: bool = False,
 ) -> dict:
-    validation = validate_task_output({"title": title, "priority": priority})
+    resolved_status = status or ("open" if auto_dispatch else "draft")
+    validation = validate_task_output({
+        "title": title,
+        "priority": priority,
+        "status": resolved_status,
+    })
     if not validation["valid"]:
         return {"error": "; ".join(validation["errors"])}
 
@@ -83,11 +90,13 @@ def _create_task_impl(
         id=new_task_id(project),
         title=title,
         description=description,
+        status=TaskStatus(resolved_status),
         priority=Priority(priority),
         acceptance_criteria=acceptance_criteria or [],
         project=project,
         created_by=created_by,
         parent=parent,
+        auto_dispatch=bool(auto_dispatch),
     )
     store.create(task)
     return {
@@ -96,6 +105,7 @@ def _create_task_impl(
         "status": task.status.value,
         "priority": task.priority.value,
         "project": task.project,
+        "auto_dispatch": task.auto_dispatch,
     }
 
 
@@ -105,6 +115,8 @@ def create_task(
     description: str = "",
     priority: str = "medium",
     acceptance_criteria: list[str] | None = None,
+    status: str = "",
+    auto_dispatch: bool = False,
 ) -> dict:
     """Create a new task.
 
@@ -113,12 +125,20 @@ def create_task(
         description: Longer context about the task.
         priority: One of 'low', 'medium', 'high', 'urgent'.
         acceptance_criteria: List of verifiable conditions for completion.
+        status: Initial status ('draft' by default, or 'open' automatically
+                when auto_dispatch=True and status is omitted).
+        auto_dispatch: Mark the task 'Good to go' so an auto-dispatch
+                       workspace can automatically pick it up when capacity
+                       is available.
 
     Returns:
-        The created task with its ID, or an error if title/priority are
-        invalid.
+        The created task with its ID, or an error if title/priority/status
+        are invalid.
     """
-    return _create_task_impl(title, description, priority, acceptance_criteria, project="")
+    return _create_task_impl(
+        title, description, priority, acceptance_criteria,
+        project="", status=status, auto_dispatch=auto_dispatch,
+    )
 
 
 def _read_task_impl(task_id: str, project: str) -> dict:
@@ -142,6 +162,7 @@ def _read_task_impl(task_id: str, project: str) -> dict:
         "steps": [{"id": s.id, "title": s.title, "status": s.status.value} for s in task.steps],
         "progress_count": len(task.progress),
         "assigned_to": task.assigned_to,
+        "auto_dispatch": task.auto_dispatch,
     }
 
 
@@ -168,6 +189,7 @@ def _list_tasks_impl(status: str, project: str) -> dict:
                 "title": t.title,
                 "status": t.status.value,
                 "priority": t.priority.value,
+                "auto_dispatch": t.auto_dispatch,
                 "progress_count": len(t.progress),
             }
             for t in tasks
@@ -235,26 +257,16 @@ def update_task_status(task_id: str, status: str) -> dict:
     return _update_task_status_impl(task_id, status)
 
 
-@tool(description="Update a task's details — title, description, priority, or acceptance criteria. Only pass the fields you want to change.")
-def update_task(
+def _update_task_impl(
     task_id: str,
+    *,
     title: str = "",
     description: str = "",
     priority: str = "",
     acceptance_criteria: list[str] | None = None,
+    auto_dispatch: bool | None = None,
+    project: str = "",
 ) -> dict:
-    """Update a task's metadata fields in place.
-
-    Args:
-        task_id: The task ID.
-        title: New title (omit to keep current).
-        description: New description (omit to keep current).
-        priority: New priority (omit to keep current).
-        acceptance_criteria: New acceptance criteria list (omit to keep current).
-
-    Returns:
-        Updated task details, or an error if title/priority are invalid.
-    """
     to_check = {k: v for k, v in {"title": title, "priority": priority}.items() if v}
     validation = validate_task_output(to_check)
     if not validation["valid"]:
@@ -262,7 +274,7 @@ def update_task(
 
     store = _store()
     task = store.get(task_id)
-    if task is None:
+    if task is None or (project and task.project != project):
         return {"error": f"Task {task_id!r} not found"}
 
     changed = False
@@ -278,6 +290,9 @@ def update_task(
     if acceptance_criteria is not None:
         task.acceptance_criteria = acceptance_criteria
         changed = True
+    if auto_dispatch is not None:
+        task.auto_dispatch = bool(auto_dispatch)
+        changed = True
 
     if changed:
         store.update(task)
@@ -289,7 +304,41 @@ def update_task(
         "status": task.status.value,
         "priority": task.priority.value,
         "acceptance_criteria": task.acceptance_criteria,
+        "auto_dispatch": task.auto_dispatch,
     }
+
+
+@tool(description="Update a task's details — title, description, priority, acceptance criteria, or auto_dispatch ('Good to go'). Only pass the fields you want to change.")
+def update_task(
+    task_id: str,
+    title: str = "",
+    description: str = "",
+    priority: str = "",
+    acceptance_criteria: list[str] | None = None,
+    auto_dispatch: bool | None = None,
+) -> dict:
+    """Update a task's metadata fields in place.
+
+    Args:
+        task_id: The task ID.
+        title: New title (omit to keep current).
+        description: New description (omit to keep current).
+        priority: New priority (omit to keep current).
+        acceptance_criteria: New acceptance criteria list (omit to keep current).
+        auto_dispatch: Whether this task is 'Good to go' for automatic
+                       workspace pickup (omit to keep current).
+
+    Returns:
+        Updated task details, or an error if title/priority are invalid.
+    """
+    return _update_task_impl(
+        task_id,
+        title=title,
+        description=description,
+        priority=priority,
+        acceptance_criteria=acceptance_criteria,
+        auto_dispatch=auto_dispatch,
+    )
 
 
 _LOG_PROGRESS_DESCRIPTION = (
@@ -512,6 +561,8 @@ def make_session_aware_task_tools(session_manager: Any, session_id: str, project
         description: str = "",
         priority: str = "medium",
         acceptance_criteria: list[str] | None = None,
+        status: str = "",
+        auto_dispatch: bool = False,
     ) -> dict:
         """Create a new task.
 
@@ -520,20 +571,59 @@ def make_session_aware_task_tools(session_manager: Any, session_id: str, project
             description: Longer context about the task.
             priority: One of 'low', 'medium', 'high', 'urgent'.
             acceptance_criteria: List of verifiable conditions for completion.
+            status: Initial status ('draft' by default, or 'open' automatically
+                    when auto_dispatch=True and status is omitted).
+            auto_dispatch: Mark the task 'Good to go' so an auto-dispatch
+                           workspace can automatically pick it up when capacity
+                           is available.
 
         Returns:
-            The created task with its ID, or an error if title/priority are
-            invalid.
+            The created task with its ID, or an error if title/priority/status
+            are invalid.
         """
         sess = session_manager.get(session_id)
         # "lead" or "agent:<name>": the Tasks list filters on who made a task.
         who = "lead" if sess is not None and sess.role == "lead" else f"agent:{sess.name}" if sess else "agent"
         # A task an agent creates while working on another is part of it.
         parent = getattr(sess, "task_id", "") if sess is not None and sess.role != "lead" else ""
-        result = _create_task_impl(title, description, priority, acceptance_criteria,
-                                   project=project_id, created_by=who, parent=parent or "")
+        result = _create_task_impl(
+            title, description, priority, acceptance_criteria,
+            project=project_id, created_by=who, parent=parent or "",
+            status=status, auto_dispatch=auto_dispatch,
+        )
         if "id" in result:
             session_manager.maybe_adopt_task(session_id, result["id"])
+            if result.get("auto_dispatch") and result.get("status") == "open" and project_id:
+                from agent_knots.workflows.dispatcher import schedule_dispatch_soon
+
+                schedule_dispatch_soon(session_manager, project_id, loop=loop)
+        return result
+
+    @tool(description=f"Update a task's details — title, description, priority, acceptance criteria, or auto_dispatch ('Good to go'). Only pass the fields you want to change.{workspace_visibility_note}")
+    def update_task(
+        task_id: str,
+        title: str = "",
+        description: str = "",
+        priority: str = "",
+        acceptance_criteria: list[str] | None = None,
+        auto_dispatch: bool | None = None,
+    ) -> dict:
+        """Update a task's metadata fields in place."""
+        result = _update_task_impl(
+            task_id,
+            title=title,
+            description=description,
+            priority=priority,
+            acceptance_criteria=acceptance_criteria,
+            auto_dispatch=auto_dispatch,
+            project=project_id,
+        )
+        if "error" not in result and auto_dispatch is True and result.get("status") == "open":
+            target_project = project_id or getattr(_store().get(task_id), "project", "")
+            if target_project:
+                from agent_knots.workflows.dispatcher import schedule_dispatch_soon
+
+                schedule_dispatch_soon(session_manager, target_project, loop=loop)
         return result
 
     @tool(description=f"Read full details of a task by its ID.{workspace_visibility_note}")
@@ -571,6 +661,12 @@ def make_session_aware_task_tools(session_manager: Any, session_id: str, project
         _schedule_side_effects_if_status_changed(loop, session_manager, task_id, old_status, result)
         if "error" not in result:
             session_manager.maybe_adopt_task(session_id, task_id)
+            if result.get("status") == "open":
+                t = _store().get(task_id)
+                if t is not None and t.auto_dispatch and t.project:
+                    from agent_knots.workflows.dispatcher import schedule_dispatch_soon
+
+                    schedule_dispatch_soon(session_manager, t.project, loop=loop)
         return result
 
     @tool(description=_LOG_PROGRESS_DESCRIPTION)
@@ -584,6 +680,12 @@ def make_session_aware_task_tools(session_manager: Any, session_id: str, project
         _schedule_side_effects_if_status_changed(loop, session_manager, task_id, old_status, result)
         if "error" not in result:
             session_manager.maybe_adopt_task(session_id, task_id)
+            if result.get("status") == "open":
+                t = _store().get(task_id)
+                if t is not None and t.auto_dispatch and t.project:
+                    from agent_knots.workflows.dispatcher import schedule_dispatch_soon
+
+                    schedule_dispatch_soon(session_manager, t.project, loop=loop)
         return result
 
     @tool(description=_MARK_CRITERION_DESCRIPTION)
@@ -612,7 +714,7 @@ def make_session_aware_task_tools(session_manager: Any, session_id: str, project
             "all_criteria_met": task.all_criteria_met(),
         }
 
-    return [create_task, read_task, list_tasks, update_task_status, log_progress, mark_criterion_met]
+    return [create_task, read_task, list_tasks, update_task, update_task_status, log_progress, mark_criterion_met]
 
 
 # Export list of all task tools for easy passing to Agent.

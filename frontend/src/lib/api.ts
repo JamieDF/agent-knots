@@ -16,11 +16,41 @@ import { notifyWorkspacesChanged } from './workspace'
 // falls back to a plain HTTP status, and never masks a real failure
 // behind a secondary JSON-parse error.
 
+export interface GateCheckResult {
+  key: string
+  label: string
+  passed: boolean
+  detail: string
+  output: string
+}
+
+export interface GateEvaluation {
+  stage_key: string
+  stage_label: string
+  target_status: string
+  passed: boolean
+  overridable: boolean
+  message: string
+  checks: GateCheckResult[]
+}
+
+export class ApiError extends Error {
+  status: number
+  gateFailure?: GateEvaluation
+
+  constructor(message: string, status: number, gateFailure?: GateEvaluation) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.gateFailure = gateFailure
+  }
+}
+
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init)
   if (!res.ok) {
     const body = await res.json().catch(() => null)
-    throw new Error(body?.detail || `HTTP ${res.status}`)
+    throw new ApiError(body?.detail || `HTTP ${res.status}`, res.status, body?.gate_failure)
   }
   if (init?.method && /^(POST|PUT|PATCH|DELETE)$/.test(init.method) && /^\/api\/(workspaces|playground)(\/|$)/.test(url)) {
     notifyWorkspacesChanged()
@@ -106,6 +136,7 @@ export interface WastebinEntry {
 export interface TaskSummary {
   id: string; title: string; status: string; priority: string
   tags: string[]; project: string; assigned_to: string
+  auto_dispatch?: boolean
   created_at: number; updated_at: number; created_by: string
   progress_count: number; steps_count: number; steps_done: number
   criteria_count: number; criteria_met_count: number; waiting_on_you: boolean
@@ -122,7 +153,8 @@ export interface TaskDetail {
   id: string; title: string; description: string
   status: string; priority: string; tags: string[]; project: string
   review_gate: string; branch: string
-  assigned_to: string; created_at: number; updated_at: number; created_by: string
+  assigned_to: string; auto_dispatch?: boolean
+  created_at: number; updated_at: number; created_by: string
   acceptance_criteria: string[]; criteria_met: string[]; out_of_scope: string[]; dependencies: string[]
   /** Who marked each met criterion and when ("human" or "agent:<name>"). */
   criteria_met_by?: Record<string, { by: string; at: number }>
@@ -324,7 +356,7 @@ export async function createTask(data: {
   title: string; description?: string; priority?: string; tags?: string[]
   acceptance_criteria?: string[]; review_gate?: string; project?: string
   dependencies?: string[]; out_of_scope?: string[]; steps?: string[]; status?: string; parent?: string
-  required_credentials?: string[]
+  required_credentials?: string[]; auto_dispatch?: boolean
 }): Promise<TaskDetail> {
   return apiFetch('/api/tasks', jsonInit('POST', data))
 }
@@ -333,9 +365,13 @@ export async function updateTask(id: string, data: {
   status?: string; priority?: string; title?: string; description?: string; assign?: string
   tags?: string[]; acceptance_criteria?: string[]; steps?: string[]; review_gate?: string
   dependencies?: string[]; out_of_scope?: string[]; parent?: string
-  required_credentials?: string[]
+  required_credentials?: string[]; auto_dispatch?: boolean; force_gates?: boolean
 }): Promise<TaskDetail> {
   return apiFetch(`/api/tasks/${id}`, jsonInit('PATCH', data))
+}
+
+export async function checkTaskGates(id: string, status: string): Promise<GateEvaluation> {
+  return apiFetch(`/api/tasks/${id}/gates?status=${encodeURIComponent(status)}`)
 }
 
 export async function toggleCriterion(id: string, criterion: string, met: boolean): Promise<TaskDetail> {
@@ -436,6 +472,10 @@ export async function pushWorkspaceBranch(id: string, branch: string): Promise<{
   return apiFetch(`/api/workspaces/${id}/push`, jsonInit('POST', { branch }))
 }
 
+export async function dispatchWorkspaceQueue(id: string): Promise<{ dispatched: string[] }> {
+  return apiFetch(`/api/workspaces/${id}/dispatch`, jsonInit('POST', {}))
+}
+
 // ── playground ──────────────────────────────────────────────────────────────
 // The demo project: a real half-built app whose repo ships the tasks
 // that built it, so a new install has something to look at.
@@ -471,8 +511,27 @@ export async function deleteAgent(id: string): Promise<void> {
 
 // ── workflows: stages + roles ────────────────────────────────────────────────
 
+export interface StageGatesInfo {
+  require_criteria_met: boolean
+  require_deps_done: boolean
+  require_branch_up_to_date: boolean
+  require_clean_worktree: boolean
+  test_command: string
+  test_timeout_s: number
+}
+
+export interface StageActionsInfo {
+  notify_lead: boolean
+  notify_message: string
+  shell_command: string
+  shell_timeout_s: number
+  routine_id: string
+}
+
 export interface StageInfo {
   key: string; label: string; statuses: string[]; enabled: boolean; required: boolean
+  gates?: StageGatesInfo
+  on_enter?: StageActionsInfo
 }
 
 /** The stages of the workflow this workspace uses ("" = the default workflow). */

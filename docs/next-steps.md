@@ -142,6 +142,30 @@ session.
   risk callouts with one-click `→ Turn into change request`, and animated
   working ellipsis indicators while the Helper model runs.
 
+## Completed in the Workflow stage gates & auto-dispatch pass
+
+- **Per-stage entry gates:** Configurable per stage in `/workflows`
+  (`require_criteria_met`, `require_deps_done`, `require_branch_up_to_date`,
+  `require_clean_worktree`, and confined `test_command` with timeout).
+  Enforced strictly for agents on `update_task_status`; humans see a
+  structured gate-failure dialog (`HTTP 409`) on Kanban Board and Task Detail
+  with an explicit **Force move anyway** override logged to task progress.
+  Includes a dry-run preview endpoint (`GET /api/tasks/{id}/gates?status=...`).
+- **On-enter actions:** Beyond auto-starting workflow agent roles, stages can
+  now **Notify Lead chat** (`source="workflow"`), **Run a shell command**
+  (logged to task progress), or **Trigger a scheduled Routine** automatically
+  whenever a task enters the stage.
+- **Opt-in auto-dispatch queue ("Good to go" + workspace capacity):** Tasks
+  can be flagged **⚡ Good to go** (`auto_dispatch`) via the Board/Task
+  Detail/create-edit UI or Lead/agent task tools (`create_task`/`update_task`).
+  Workspaces opt in via **Auto-pick ready tasks** (`auto_assign`) and a
+  **Max concurrent agents** cap (`max_concurrent`), editable in Workspace
+  settings and inline on `/workflows/:id`. A background dispatcher sweeps
+  periodically and reacts immediately when tasks finish into Review/Done,
+  picking up ready `Open` tasks in priority + FIFO order, honoring
+  dependencies and `in_progress` stage gates, and firing the workflow's
+  enabled `IS_STARTED` role (e.g. Builder) or a standard autonomous writer.
+
 ## Current verification notes
 
 - A complete `mistral-5-0-nano` run covered lead chat, planning, and task

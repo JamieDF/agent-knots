@@ -145,6 +145,8 @@ def task_to_dict(task: Task) -> dict[str, Any]:
         d["required_credentials"] = task.required_credentials
     if task.assigned_to:
         d["assigned_to"] = task.assigned_to
+    if task.auto_dispatch:
+        d["auto_dispatch"] = True
     if task.merged_into:
         d["merged_into"] = task.merged_into
     if task.branch:
@@ -175,6 +177,7 @@ def task_from_dict(d: dict[str, Any]) -> Task:
         dependencies=d.get("dependencies", []),
         required_credentials=d.get("required_credentials", []),
         assigned_to=d.get("assigned_to", ""),
+        auto_dispatch=bool(d.get("auto_dispatch", False)),
         merged_into=d.get("merged_into", ""),
         branch=d.get("branch", ""),
         pull_request_url=d.get("pull_request_url", ""),
@@ -279,7 +282,12 @@ class TaskStore:
         with self._task_lock(task_id):
             task = self._must_get(task_id)
             if entry.status and entry.status != task.status:
+                from agent_knots.workflows.gates import StageGateError, evaluate_stage_gates
+
                 self._validate_transition(task, entry.status)
+                evaluation = evaluate_stage_gates(task, entry.status.value, task_store_instance=self)
+                if not evaluation.passed:
+                    raise StageGateError(evaluation)
             task.log_progress(entry)
             self._save(task)
             return task
@@ -291,10 +299,37 @@ class TaskStore:
         self._save(task)
         return task
 
-    def set_status(self, task_id: str, status: TaskStatus, actor: str = "agent") -> Task:
-        """Transition task to a new status."""
+    def set_status(
+        self,
+        task_id: str,
+        status: TaskStatus,
+        actor: str = "agent",
+        *,
+        force_gates: bool = False,
+    ) -> Task:
+        """Transition task to a new status.
+
+        Built-in invariants (review_gate, acceptance criteria for Done,
+        unfinished dependencies for In Progress) are always enforced.
+        Configured workflow stage entry gates are enforced strictly for
+        agents; humans may pass `force_gates=True` to override failed
+        stage gates with a logged audit note.
+        """
+        from agent_knots.workflows.gates import StageGateError, evaluate_stage_gates
+
         task = self._must_get(task_id)
         self._validate_transition(task, status, actor)
+        evaluation = evaluate_stage_gates(task, status.value, task_store_instance=self)
+        if not evaluation.passed:
+            if actor == "human" and force_gates:
+                bypassed = "; ".join(c.label for c in evaluation.failed_checks)
+                task.progress.append(ProgressEntry(
+                    timestamp=time.time(),
+                    caller="human",
+                    entry=f"[gate override] Forced move to {evaluation.stage_label} bypassing: {bypassed}",
+                ))
+            else:
+                raise StageGateError(evaluation)
         task.status = status
         task.updated_at = time.time()
         self._save(task)

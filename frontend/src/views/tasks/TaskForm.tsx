@@ -52,6 +52,7 @@ function TaskForm() {
   const [credentials, setCredentials] = useState<string[]>([])
   const [priority, setPriority] = useState('medium')
   const [review, setReview] = useState('manual')
+  const [autoDispatch, setAutoDispatch] = useState(false)
   const [tags, setTags] = useState<string[]>([])
   const [deps, setDeps] = useState<string[]>([])
   const [steps, setSteps] = useState<string[]>([])
@@ -81,7 +82,7 @@ function TaskForm() {
         setTitle(t.title); setProject(t.project); setDescription(t.description)
         setCriteria(rowsFrom(t.acceptance_criteria)); setOutOfScope(t.out_of_scope)
         setCredentials(t.required_credentials)
-        setPriority(t.priority); setReview(t.review_gate); setTags(t.tags)
+        setPriority(t.priority); setReview(t.review_gate); setAutoDispatch(!!t.auto_dispatch); setTags(t.tags)
         setDeps(t.dependencies); setSteps(t.steps.map(s => s.title)); setParent(t.parent?.id ?? '')
       })
       .catch(e => setError(e instanceof Error ? e.message : 'Could not load the task'))
@@ -111,12 +112,13 @@ function TaskForm() {
     if (JSON.stringify(credentials) !== JSON.stringify(task.required_credentials)) out.push('credentials')
     if (priority !== task.priority) out.push('priority')
     if (review !== task.review_gate) out.push('review')
+    if (autoDispatch !== !!task.auto_dispatch) out.push('auto-pickup')
     if (JSON.stringify(tags) !== JSON.stringify(task.tags)) out.push('tags')
     if (JSON.stringify(deps) !== JSON.stringify(task.dependencies)) out.push('dependencies')
     if (JSON.stringify(steps) !== JSON.stringify(task.steps.map(s => s.title))) out.push('steps')
     if (parent !== (task.parent?.id ?? '')) out.push('part of')
     return out
-  }, [task, title, description, criteria, outOfScope, credentials, priority, review, tags, deps, steps, parent])
+  }, [task, title, description, criteria, outOfScope, credentials, priority, review, autoDispatch, tags, deps, steps, parent])
 
   const moveCriterion = (from: number, to: number) => {
     if (from === to) return
@@ -154,7 +156,7 @@ function TaskForm() {
     setSaving(true); setError('')
     try {
       const fields = {
-        title: title.trim(), description, priority, review_gate: review, tags,
+        title: title.trim(), description, priority, review_gate: review, auto_dispatch: autoDispatch, tags,
         acceptance_criteria: liveCriteria, out_of_scope: outOfScope, dependencies: deps, steps,
         required_credentials: credentials,
       }
@@ -163,7 +165,7 @@ function TaskForm() {
         navigate(`/tasks/${task.id}`)
         return
       }
-      const created = await createTask({ ...fields, project: project || undefined, status: mode === 'start' ? 'open' : 'draft' })
+      const created = await createTask({ ...fields, project: project || undefined, status: mode === 'start' || autoDispatch ? 'open' : 'draft' })
       if (mode === 'start') {
         const session = await createSession({ prompt: '', mode: 'agent', task_id: created.id, project_id: project || undefined })
         navigate(`/agent/${session.id}`)
@@ -313,6 +315,23 @@ function TaskForm() {
         </Labeled>
     </>
   )
+  const autoDispatchField = (
+    <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, padding: '10px 12px', borderRadius: 'var(--r-sm)', background: 'var(--card2)', border: `var(--bw) solid ${autoDispatch ? 'var(--ok)' : 'var(--line2)'}`, fontSize: 13, color: 'var(--ink)', cursor: 'pointer' }}>
+      <input
+        type="checkbox"
+        aria-label="Good to go (auto-pickup)"
+        checked={autoDispatch}
+        onChange={e => setAutoDispatch(e.target.checked)}
+        style={{ width: 17, height: 17, marginTop: 2, accentColor: 'var(--acc)' }}
+      />
+      <span>
+        <strong style={{ display: 'block', fontWeight: 600 }}>⚡ Good to go (auto-pickup)</strong>
+        <span style={{ display: 'block', fontSize: 12, color: 'var(--mut)', marginTop: 2 }}>
+          When this task is Open in an auto-pickup workspace, the next available worker agent picks it up automatically.
+        </span>
+      </span>
+    </label>
+  )
   const tagsDepsFields = (
     <>
         <Labeled label="Tags">
@@ -344,6 +363,7 @@ function TaskForm() {
       {scopeField}
       {credentialsField}
       <div className="form-2col">{priorityReviewFields}</div>
+      {autoDispatchField}
       <div className="form-2col">{tagsDepsFields}</div>
       {stepsField}
       {errorLine}
@@ -382,6 +402,7 @@ function TaskForm() {
             <Card style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 16 }}>
               <div style={{ fontSize: 15, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', color: 'var(--ink)' }}>Details</div>
               {priorityReviewFields}
+              {autoDispatchField}
               {workflow && (
                 <Labeled label="Workflow" hint="Set per workspace. If the workspace switches workflow, this task keeps its stage.">
                   <div style={{ ...inputStyle, minHeight: 44, display: 'flex', alignItems: 'center', color: 'var(--ink)' }}>⇄ {workflow.name}</div>
@@ -418,7 +439,7 @@ function TaskForm() {
           {form}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <Button kind="primary" disabled={saving} onClick={() => save('start')}>Create and start an agent</Button>
-            <Button disabled={saving} onClick={() => save('draft')}>Save as draft</Button>
+            <Button disabled={saving} onClick={() => save('draft')}>{autoDispatch ? 'Save to queue (Open)' : 'Save as draft'}</Button>
             <Button kind="ghost" onClick={() => navigate('/tasks')}>Cancel</Button>
           </div>
         </div>
