@@ -5,7 +5,8 @@ review.
 
 ## Recommended order
 
-1. **Container isolation.** This remains the next substantial feature.
+1. **MCP servers** (wire the existing MCP registry into sessions) or
+   **concurrent multi-writer collaboration**.
 
 See [strands-features.md](strands-features.md) for current behavior, API
 details, and security constraints.
@@ -165,6 +166,41 @@ session.
   picking up ready `Open` tasks in priority + FIFO order, honoring
   dependencies and `in_progress` stage gates, and firing the workflow's
   enabled `IS_STARTED` role (e.g. Builder) or a standard autonomous writer.
+
+## Completed in the Container runtime pass
+
+- **Execution-sandbox container per session (`src/agent_knots/container/`):**
+  Keeps Strands, LLM API keys, Vault plaintext, and `state.db` on the host
+  while running `shell`, background commands, custom tools, and Agent Thread's
+  PTY Terminal tab inside a hardened Docker or Podman container
+  (`--cap-drop=ALL`, `--security-opt=no-new-privileges`, host UID/GID, CPU,
+  memory, and PIDs caps). Automatically mounts linked git worktree metadata
+  so `git status`/`diff`/`commit` work natively at `/workspace`.
+- **Maintainable images & multi-stack support:** Ships a content-hashed
+  polyglot `Dockerfile.sandbox` (`agent-knots-sandbox:<sha12>`), language
+  presets (`node:22-bookworm`, `python:3.12-slim`, `golang:1.23-bookworm`,
+  `rust:1-bookworm`, `ubuntu:24.04`), arbitrary custom image tags, and
+  auto-detected content-hashed repo Dockerfiles (`.agent-knots/Dockerfile`),
+  plus per-task `container_image` / `container_network` overrides and
+  Settings → **Containers** management (status, rebuild, prune).
+- **Isolated localhost preview passthrough:** Supports `isolated` (Docker
+  `--internal` bridge — zero outbound internet, host-reachable IP), `bridge`
+  (online), and `none` (air-gapped). Dynamic loopback TCP forwarders
+  (`POST /api/agent/{id}/preview-port`) map any container port to a free
+  `127.0.0.1:<port>` with automatic URL rewriting in Agent Thread's Browser
+  tab so SPAs, Vite HMR WebSockets, and parallel agents work with zero port
+  collisions.
+- **Lifecycle, zero-loss resilience & install:** Host bind-mounts preserve all
+  files on disk for both git worktrees and plain non-git local folders across
+  container stops. Containers suspend automatically when a task pauses in
+  Review (and transparently recreate on reject/follow-up), stop cleanly on
+  server shutdown, sweep orphans automatically on startup (plus a **Clean up
+  orphans** button in Settings → Containers), auto-prune superseded hash tags
+  on rebuild, and can be pre-built during installation via
+  `./install.sh --with-containers`.
+- **Lead container configuration:** Lead has `inspect_container_setup` and
+  `configure_workspace_container` tools plus a **✦ Configure with Lead**
+  shortcut in Workspace Settings.
 
 ## Current verification notes
 

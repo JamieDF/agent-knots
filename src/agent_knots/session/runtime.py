@@ -84,19 +84,31 @@ class InProcessRuntime(SessionRuntime):
         await self._mgr.set_mode(session.id, mode)
 
 
+class ContainerRuntime(InProcessRuntime):
+    """Runs the Strands orchestrator in-process while confining shell,
+    custom tools, and interactive terminal execution inside a dedicated
+    Docker/Podman container bound to the session's workspace/worktree."""
+
+    async def stop(self, session: Session) -> None:
+        await session.cancel()
+        if getattr(session, "_container", None) is not None:
+            await session._container.stop()
+
+
 # ── runtime factory ──────────────────────────────────────────────────────────
 
 _RUNTIME_TYPE = "inprocess"
+VALID_RUNTIMES = ("inprocess", "container")
 
 
 def set_runtime_type(runtime_type: str) -> None:
-    """Set the global runtime type. Only "inprocess" is real; anything
-    else (including "subprocess", still accepted from settings/project
-    files saved before it was removed) is silently treated as
-    "inprocess" by create_runtime() below rather than rejected — an
-    old saved value shouldn't suddenly break sessions on upgrade."""
+    """Set the global runtime type ("inprocess" or "container").
+
+    Unknown legacy values (such as the removed "subprocess") are ignored
+    so pre-existing settings files never crash on startup.
+    """
     global _RUNTIME_TYPE
-    if runtime_type == "inprocess":
+    if runtime_type in VALID_RUNTIMES:
         _RUNTIME_TYPE = runtime_type
 
 
@@ -105,16 +117,8 @@ def get_runtime_type() -> str:
 
 
 def create_runtime(session_manager: Any = None, runtime_type: str | None = None) -> SessionRuntime:
-    """Create a runtime for the given type, or the global setting if omitted.
-
-    Callers that have already resolved a runtime type (e.g. from a project
-    override) should pass it explicitly rather than relying on the global —
-    the global reflects only the last call to set_runtime_type() and can be
-    stale relative to a per-session/per-project resolution.
-
-    Only "inprocess" is implemented — any other value (including the
-    removed "subprocess") falls back to it rather than raising, so a
-    pre-existing settings.yaml/project.yaml with an old runtime value
-    keeps working instead of crashing session start.
-    """
+    """Create a runtime for the given type, or the global setting if omitted."""
+    resolved = runtime_type or _RUNTIME_TYPE
+    if resolved == "container":
+        return ContainerRuntime(session_manager)
     return InProcessRuntime(session_manager)

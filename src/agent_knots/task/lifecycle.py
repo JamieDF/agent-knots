@@ -51,6 +51,11 @@ async def maybe_pause_or_stop_finished_sessions(
     if new_status == "review":
         for session in [s for s in session_manager.active if s.task_id == task.id]:
             await session_manager.set_autonomous(session.id, False)
+            # Release idle containers while waiting in Review — all work lives
+            # on the host bind-mounted worktree/folder and the container
+            # transparently recreates if the reviewer requests changes.
+            if getattr(session, "_container", None) is not None:
+                await session._container.suspend()
         if task.project:
             from agent_knots.workflows.dispatcher import schedule_dispatch_soon
 

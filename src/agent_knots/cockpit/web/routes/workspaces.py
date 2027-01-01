@@ -40,6 +40,9 @@ from agent_knots.workspace_cleanup import remove_for_workspace
 
 
 def _workspace_to_response(w: Project) -> dict:
+    from agent_knots.container.config import find_repo_dockerfile
+
+    has_dockerfile = find_repo_dockerfile(w.repository, w.container_dockerfile) is not None
     return {
         "id": w.id,
         "name": w.name,
@@ -48,6 +51,12 @@ def _workspace_to_response(w: Project) -> dict:
         "source": w.source,
         "managed": w.managed,
         "runtime": w.runtime,
+        "container_image": w.container_image,
+        "container_dockerfile": w.container_dockerfile,
+        "container_network": w.container_network,
+        "container_memory": w.container_memory,
+        "container_cpus": w.container_cpus,
+        "has_repo_dockerfile": has_dockerfile,
         "provider": w.provider,
         "finish_action": w.finish_action,
         "finish_when": w.finish_when,
@@ -200,6 +209,11 @@ def create_router(session_manager: Any = None) -> APIRouter:
             source=source if managed else "",
             managed=managed,
             runtime=body.runtime,
+            container_image=body.container_image.strip(),
+            container_dockerfile=body.container_dockerfile.strip(),
+            container_network=body.container_network.strip(),
+            container_memory=body.container_memory.strip(),
+            container_cpus=float(body.container_cpus or 0.0),
             provider=body.provider,
             finish_action=body.finish_action,
             finish_when=body.finish_when,
@@ -252,6 +266,16 @@ def create_router(session_manager: Any = None) -> APIRouter:
             ws.repository = body.repository
         if body.runtime is not None:
             ws.runtime = body.runtime
+        if body.container_image is not None:
+            ws.container_image = body.container_image.strip()
+        if body.container_dockerfile is not None:
+            ws.container_dockerfile = body.container_dockerfile.strip()
+        if body.container_network is not None:
+            ws.container_network = body.container_network.strip()
+        if body.container_memory is not None:
+            ws.container_memory = body.container_memory.strip()
+        if body.container_cpus is not None:
+            ws.container_cpus = max(0.0, float(body.container_cpus or 0.0))
         if body.provider is not None:
             ws.provider = body.provider
         if body.finish_action is not None:

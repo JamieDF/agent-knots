@@ -84,6 +84,13 @@ _LEAD = "\n".join([
     "workspace, shell command vs agent permissions, and delivery to Lead/Memory) and create "
     "it directly with create_routine (or inspect/adjust existing ones with list_routines and "
     "update_routine). Point them to /routines when done.",
+    "- Container runtime: when the user asks to containerize a workspace or match a repo's "
+    "toolchain (Python, Node, Go, Rust, system libs), inspect the repo files and call "
+    "inspect_container_setup. Propose the image (or a .agent-knots/Dockerfile task), network "
+    "mode ('isolated' for no-internet + localhost preview, or 'bridge' when package installs "
+    "need internet), and CPU/RAM caps, and confirm with the user before enabling 'bridge' "
+    "network or writing a Dockerfile; apply approved workspace settings with "
+    "configure_workspace_container.",
     "- Small things don't need a task. Don't create tasks or agents for a question.",
     "- Keep replies short and concrete. The user's time matters more than thoroughness "
     "of prose.",

@@ -40,6 +40,8 @@ LEAD_ALLOWED_TOOLS = frozenset({
     "log_progress", "add_step", "mark_criterion_met",
     # scheduled routines
     "list_routines", "create_routine", "update_routine",
+    # container runtime setup
+    "inspect_container_setup", "configure_workspace_container",
     # subagents and the user
     "spawn_agent", "list_agents", "check_agent", "message_agent", "stop_agent", "ask_user",
     "propose_plan",
@@ -91,6 +93,8 @@ def make_lead_tools(
         list_routines,
         create_routine,
         update_routine,
+        inspect_container_setup,
+        configure_workspace_container,
     ]
 
 
@@ -586,6 +590,128 @@ def update_routine(
         "agent_mode": saved.agent_mode,
         "delivery": saved.delivery,
         "next_run_at": saved.next_run_at,
+    }
+
+
+@_tool_dec(description="Inspect the host container engine (Docker/Podman), global container defaults, presets, and a workspace's current container configuration.")
+def inspect_container_setup(project_id: str = "") -> dict:
+    """Return host Docker/Podman availability and container config for a workspace.
+
+    Args:
+        project_id: Optional workspace ID to inspect its runtime/image/network overrides.
+
+    Returns:
+        Engine status, global container defaults, available presets, and workspace overrides.
+    """
+    from agent_knots import settings as settings_mod
+    from agent_knots.container import (
+        IMAGE_PRESETS,
+        detect_engine,
+        sandbox_image_tag,
+    )
+    from agent_knots.container import (
+        load as load_container_settings,
+    )
+    from agent_knots.container.config import find_repo_dockerfile
+    from agent_knots.storage import project_store
+
+    cfg = load_container_settings()
+    info = detect_engine(cfg.engine)
+    out: dict[str, Any] = {
+        "engine": info.to_dict(),
+        "default_runtime": settings_mod.load().agent.runtime or "inprocess",
+        "sandbox_image_tag": sandbox_image_tag(),
+        "global_defaults": {
+            "default_image": cfg.default_image,
+            "network_mode": cfg.network_mode,
+            "memory_limit": cfg.memory_limit,
+            "cpu_limit": cfg.cpu_limit,
+            "pids_limit": cfg.pids_limit,
+        },
+        "presets": [p["id"] or "agent-knots-sandbox" for p in IMAGE_PRESETS],
+    }
+    if project_id.strip():
+        ws = project_store().get(project_id.strip())
+        if ws is None:
+            out["workspace_error"] = f"Workspace {project_id!r} not found"
+        else:
+            df = find_repo_dockerfile(ws.repository, ws.container_dockerfile)
+            out["workspace"] = {
+                "id": ws.id,
+                "name": ws.name,
+                "runtime": ws.runtime or "(global)",
+                "container_image": ws.container_image,
+                "container_dockerfile": ws.container_dockerfile,
+                "detected_repo_dockerfile": str(df) if df else "",
+                "container_network": ws.container_network or "(global)",
+                "container_memory": ws.container_memory or "(global)",
+                "container_cpus": ws.container_cpus,
+            }
+    return out
+
+
+@_tool_dec(description="Configure a workspace's container runtime, image, Dockerfile path, network policy, and CPU/memory caps. Always confirm with the user before enabling 'bridge' network or changing a Dockerfile.")
+def configure_workspace_container(
+    project_id: str,
+    runtime: str | None = None,
+    container_image: str | None = None,
+    container_dockerfile: str | None = None,
+    container_network: str | None = None,
+    container_memory: str | None = None,
+    container_cpus: float | None = None,
+) -> dict:
+    """Update a workspace's container configuration.
+
+    Args:
+        project_id: Workspace ID.
+        runtime: "container", "inprocess", or "" (inherit global).
+        container_image: Image tag (e.g. "node:22-bookworm", "rust:1-bookworm", or "" for default/Dockerfile).
+        container_dockerfile: Repo-relative Dockerfile path (e.g. ".agent-knots/Dockerfile").
+        container_network: "isolated" (no internet, preview works), "bridge" (internet on), "none", or "" (global).
+        container_memory: Memory cap like "4g" or "" (global).
+        container_cpus: CPU cap like 4.0 or 0 (global).
+
+    Returns:
+        Updated workspace container settings, or {"error": "..."}.
+    """
+    from agent_knots.container.config import NETWORK_MODES
+    from agent_knots.session.runtime import VALID_RUNTIMES
+    from agent_knots.storage import project_store
+
+    store = project_store()
+    ws = store.get(project_id.strip())
+    if ws is None:
+        return {"error": f"Workspace {project_id!r} not found."}
+
+    if runtime is not None:
+        r = runtime.strip().lower()
+        if r and r not in VALID_RUNTIMES:
+            return {"error": f"Invalid runtime {runtime!r}; expected '', 'inprocess', or 'container'."}
+        ws.runtime = r
+    if container_image is not None:
+        ws.container_image = container_image.strip()
+    if container_dockerfile is not None:
+        ws.container_dockerfile = container_dockerfile.strip()
+    if container_network is not None:
+        n = container_network.strip().lower()
+        if n and n not in NETWORK_MODES:
+            return {"error": f"Invalid container_network {container_network!r}; expected '', 'isolated', 'bridge', or 'none'."}
+        ws.container_network = n
+    if container_memory is not None:
+        ws.container_memory = container_memory.strip()
+    if container_cpus is not None:
+        ws.container_cpus = max(0.0, float(container_cpus))
+
+    store.update(ws)
+    return {
+        "id": ws.id,
+        "name": ws.name,
+        "runtime": ws.runtime or "(global)",
+        "container_image": ws.container_image,
+        "container_dockerfile": ws.container_dockerfile,
+        "container_network": ws.container_network or "(global)",
+        "container_memory": ws.container_memory or "(global)",
+        "container_cpus": ws.container_cpus,
     }
 
 

@@ -169,7 +169,10 @@ def create_router() -> APIRouter:
         if body.default_mode:
             s.agent.default_mode = body.default_mode
         if body.runtime:
+            from agent_knots.session.runtime import set_runtime_type
+
             s.agent.runtime = body.runtime
+            set_runtime_type(body.runtime)
 
         # Only update API key if a real value was provided (not masked).
         masked_key = _is_masked_key(body.api_key)

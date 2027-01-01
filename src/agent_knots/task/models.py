@@ -135,6 +135,10 @@ class Task:
     # move the task to in_progress and start a worker agent up to the
     # workspace's max_concurrent limit.
     auto_dispatch: bool = False
+    # Optional per-task container overrides (only used when the session runs
+    # with container runtime; empty string inherits workspace/global defaults).
+    container_image: str = ""
+    container_network: str = ""
 
     # Where this task's branch was merged, "" meaning not merged. Without
     # it, "done but its work is still only on a branch" is invisible —

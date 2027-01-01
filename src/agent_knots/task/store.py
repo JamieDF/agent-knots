@@ -147,6 +147,10 @@ def task_to_dict(task: Task) -> dict[str, Any]:
         d["assigned_to"] = task.assigned_to
     if task.auto_dispatch:
         d["auto_dispatch"] = True
+    if task.container_image:
+        d["container_image"] = task.container_image
+    if task.container_network:
+        d["container_network"] = task.container_network
     if task.merged_into:
         d["merged_into"] = task.merged_into
     if task.branch:
@@ -178,6 +182,8 @@ def task_from_dict(d: dict[str, Any]) -> Task:
         required_credentials=d.get("required_credentials", []),
         assigned_to=d.get("assigned_to", ""),
         auto_dispatch=bool(d.get("auto_dispatch", False)),
+        container_image=d.get("container_image", ""),
+        container_network=d.get("container_network", ""),
         merged_into=d.get("merged_into", ""),
         branch=d.get("branch", ""),
         pull_request_url=d.get("pull_request_url", ""),

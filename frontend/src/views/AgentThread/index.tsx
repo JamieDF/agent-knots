@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import {
-  setAutonomous, sendMessage, interruptAgent,
+  setAutonomous, sendMessage, interruptAgent, previewAgentPort,
   fetchTask, fetchAgent, deleteAgent, fetchModelHealth, type AgentInfo, type TaskDetail,
 } from '../../lib/api'
 import { subscribeToAgent, type SSEEvent } from '../../lib/sse'
@@ -152,13 +152,43 @@ function AgentThread() {
   }, [id, draft, agent, task])
   // A URL the agent mentions in chat (e.g. a dev server it just started)
   // opens in a brand-new Browser tab — like clicking a link in a real
+  // Translate localhost:<port> URLs through the container's dynamic loopback
+  // forwarder when this session is running inside a container.
+  const resolvePreviewUrl = useCallback(async (rawUrl: string): Promise<string> => {
+    if (!id || !agent?.container?.preview_available) return rawUrl
+    try {
+      const parsed = new URL(rawUrl)
+      if ((parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '0.0.0.0') && parsed.port) {
+        const portNum = Number(parsed.port)
+        // Avoid double-forwarding if already pointing at an active host_port.
+        const existingHostPorts = new Set((agent.container.ports ?? []).map(p => p.host_port))
+        if (portNum >= 1 && portNum <= 65535 && !existingHostPorts.has(portNum)) {
+          const mapping = await previewAgentPort(id, portNum)
+          parsed.hostname = '127.0.0.1'
+          parsed.port = String(mapping.host_port)
+          return parsed.toString()
+        }
+      }
+    } catch {
+      // Leave malformed or non-HTTP URLs untouched.
+    }
+    return rawUrl
+  }, [id, agent?.container])
+
   // browser, it doesn't clobber whatever the user already has open there.
   const openInNewBrowserTab = useCallback((url: string) => {
-    const id = newBrowserTabId()
-    setBrowserTabs(prev => [...prev, { id, url }])
-    setActiveBrowserTabId(id)
+    const tabId = newBrowserTabId()
+    setBrowserTabs(prev => [...prev, { id: tabId, url }])
+    setActiveBrowserTabId(tabId)
     setTab('browser')
-  }, [])
+    if (agent?.container?.preview_available) {
+      resolvePreviewUrl(url).then(resolved => {
+        if (resolved !== url) {
+          setBrowserTabs(prev => prev.map(t => (t.id === tabId ? { ...t, url: resolved } : t)))
+        }
+      }).catch(() => {})
+    }
+  }, [agent?.container?.preview_available, resolvePreviewUrl])
   const newBrowserTab = useCallback(() => {
     const id = newBrowserTabId()
     setBrowserTabs(prev => [...prev, { id, url: '' }])
@@ -181,7 +211,14 @@ function AgentThread() {
   }, [browserTabs, activeBrowserTabId])
   const updateBrowserTabUrl = useCallback((tabId: string, url: string) => {
     setBrowserTabs(prev => prev.map(t => (t.id === tabId ? { ...t, url } : t)))
-  }, [])
+    if (agent?.container?.preview_available) {
+      resolvePreviewUrl(url).then(resolved => {
+        if (resolved !== url) {
+          setBrowserTabs(prev => prev.map(t => (t.id === tabId ? { ...t, url: resolved } : t)))
+        }
+      }).catch(() => {})
+    }
+  }, [agent?.container?.preview_available, resolvePreviewUrl])
 
   // Drag-to-resize the right rail. Tracks the drag with window-level
   // listeners (not React state per mouse-move — that would re-render on
@@ -283,6 +320,14 @@ function AgentThread() {
           </div>
         </div>
         <Badge tone={state[1]}>{state[0]}</Badge>
+        {agent?.container && (
+          <Badge
+            tone="acc"
+            title={`${agent.container.engine} · ${agent.container.image} · network: ${agent.container.network_mode} · ${agent.container.container_id}`}
+          >
+            Container · {agent.container.network_mode}
+          </Badge>
+        )}
         {agent?.model && <span className="hide-phone" style={{ display: 'inline-flex', minWidth: 0 }}><ProviderChipDefault name={agent.provider || 'model'} model={modelShort(agent.model)} isDefault={!agent.provider || agent.provider === 'primary' || agent.provider === defaultProvider} /></span>}
         <span className="hide-phone" title={usageTitle} style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--mut)', whiteSpace: 'nowrap' }}>
           {agent?.tokens_used.toLocaleString() ?? 0} tok · {uptime}
@@ -465,6 +510,11 @@ function AgentThread() {
                     onCloseTab={closeBrowserTab}
                     onNewTab={newBrowserTab}
                     onUrlChange={updateBrowserTabUrl}
+                    container={agent?.container ?? null}
+                    onPreviewPort={async port => {
+                      const mapping = await previewAgentPort(id, port)
+                      openInNewBrowserTab(mapping.url)
+                    }}
                   />
                 )}
               </div>

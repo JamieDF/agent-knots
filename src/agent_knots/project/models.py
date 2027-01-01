@@ -44,7 +44,13 @@ class Project:
     # allowed to repoint or delete it.
     managed: bool = False
     default_branch: str = "main"
-    runtime: str = ""           # "inprocess" or "" (use global)
+    runtime: str = ""           # "inprocess", "container", or "" (use global)
+    # Per-workspace container overrides (only consulted when runtime resolves to "container").
+    container_image: str = ""       # custom image or preset; "" = repo Dockerfile or global default
+    container_dockerfile: str = ""  # repo-relative Dockerfile path; "" = auto-detect .agent-knots/Dockerfile
+    container_network: str = ""     # "isolated" | "bridge" | "none" | "" (global)
+    container_memory: str = ""      # e.g. "4g" | "" (global)
+    container_cpus: float = 0.0     # e.g. 4.0 | 0.0 (global)
     provider: str = ""          # named provider profile, or "" (use global)
     # How this workspace's tasks get finished once approved, "" = use the
     # global default. Not a matter of taste: "merge" suits a solo local

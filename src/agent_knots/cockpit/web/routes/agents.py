@@ -28,6 +28,7 @@ from agent_knots.cockpit.web.models import (
     CheckpointRequest,
     CreateSessionRequest,
     HandoffSessionRequest,
+    PreviewPortRequest,
 )
 from agent_knots.events import serialize_event
 from agent_knots.policies.store import PolicyStore
@@ -116,6 +117,8 @@ def _agent_to_response(session) -> dict:
         "last_activity": _summarize_last_activity(session),
         "parent_id": session.parent_id,
         "provider": getattr(session, "provider_name", "") or "",
+        "runtime": getattr(session, "runtime_type", "inprocess") or "inprocess",
+        "container": session._container.to_dict() if getattr(session, "_container", None) is not None else None,
         **_task_progress(session.task_id),
     }
 
@@ -383,10 +386,18 @@ def create_router(session_manager: SessionManager, auth: Auth) -> APIRouter:
 
         cwd = session.working_dir or os.getcwd()
         shell_cmd = os.environ.get("SHELL", "/bin/bash")
+        container = getattr(session, "_container", None)
+        if container is not None and getattr(container, "_suspended", False):
+            await container.ensure_running()
+        terminal_argv = container.get_terminal_argv() if container is not None else None
 
         pid, fd = pty.fork()
         if pid == 0:
-            # Child: replace this process image with a shell rooted at cwd.
+            # Child: attach into the session container if isolated, else
+            # replace this process image with a host shell rooted at cwd.
+            if terminal_argv:
+                os.execvp(terminal_argv[0], terminal_argv)
+                os._exit(1)
             try:
                 os.chdir(cwd)
             except OSError:
@@ -514,6 +525,29 @@ def create_router(session_manager: SessionManager, auth: Auth) -> APIRouter:
         pending["answer"] = answer
         pending["event"].set()
         return {"status": "ok", "answered": True}
+
+    @router.post("/api/agent/{agent_id}/preview-port")
+    async def agent_preview_port(agent_id: str, body: PreviewPortRequest):
+        """Open (or reuse) a loopback TCP forwarder for a containerized session's port."""
+        session = session_manager.get(agent_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Agent not found")
+        container = getattr(session, "_container", None)
+        if container is None:
+            # Host session: localhost:<port> is already directly reachable on host.
+            return {
+                "container_port": body.port,
+                "host_port": body.port,
+                "url": f"http://127.0.0.1:{body.port}",
+                "forwarded": False,
+            }
+        try:
+            mapping = await container.ensure_port_forward(body.port)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {**mapping, "forwarded": True}
 
     @router.delete("/api/agent/{agent_id}")
     async def agent_delete(agent_id: str):

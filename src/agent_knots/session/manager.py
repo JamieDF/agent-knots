@@ -160,6 +160,10 @@ class Session:
     # Key of the Role (Workflows screen) that auto-fired this session,
     # if any — "" for a manually-started session. Display-only.
     role: str = ""
+    # "inprocess" or "container"
+    runtime_type: str = "inprocess"
+    # Live ContainerHandle when running with container runtime; None otherwise.
+    _container: Any = field(default=None, repr=False)
     # The session that spawned this one (delegation), if any.
     parent_id: str | None = None
 
@@ -498,126 +502,168 @@ class SessionManager:
         if where:
             prompt_notes.append(where)
 
-        # Built here, after the branch step, so the repo's AGENTS.md is
-        # read from the worktree the agent will actually work in.
-        # Memories matching the task (or the session's own prompt) become
-        # its start hints. Off the event loop: it may call the embedder.
-        # Knowledge base hints the same way, from the knowledge bases
-        # attached to this workspace and role.
-        from agent_knots.knowledge import hints as kb_hints
-        from agent_knots.prompts import PromptContext, build_prompt
+        runtime_type = self._resolve_runtime_type(runtime_override, project_id)
+        container_handle = None
+        if (
+            runtime_type == "container"
+            and not advisory
+            and role != "lead"
+            and resolved_working_dir
+        ):
+            from agent_knots.container.config import resolve_container_spec
+            from agent_knots.container.engine import start_session_container
+            from agent_knots.storage import project_store, task_store
 
-        kb_role = role
-        kb_hints.register(session_id, project_id, kb_role)
-        if not resume_id:
-            from agent_knots.memory.hints import prepare_start
+            proj_obj = project_store().get(project_id) if project_id else None
+            task_obj = task_store().get(task_id) if task_id else None
+            spec = resolve_container_spec(
+                project=proj_obj,
+                task=task_obj,
+                working_dir=resolved_working_dir,
+            )
+            container_handle = await start_session_container(
+                session_id, resolved_working_dir, spec,
+            )
+            net_note = {
+                "isolated": "isolated (no outbound internet; localhost preview forwarding works)",
+                "bridge": "online (bridge)",
+                "none": "air-gapped (no network)",
+            }.get(container_handle.network_mode, container_handle.network_mode)
+            prompt_notes.append(
+                f"Container sandbox: shell and custom tools run inside an isolated "
+                f"{container_handle.engine} container (image {container_handle.image}, "
+                f"network: {net_note}) with the workspace mounted at /workspace. "
+                "When starting a dev server for preview, bind it to 0.0.0.0 (not 127.0.0.1) "
+                "so the cockpit's localhost preview forwarder can reach it."
+            )
 
-            hint_query = _hint_query(task_id) or task_description or system_prompt
-            await asyncio.to_thread(prepare_start, session_id, hint_query, project_id)
-            await asyncio.to_thread(kb_hints.prepare_start, session_id, hint_query, project_id,
-                                    kb_role)
+        try:
+            # Built here, after the branch step, so the repo's AGENTS.md is
+            # read from the worktree the agent will actually work in.
+            # Memories matching the task (or the session's own prompt) become
+            # its start hints. Off the event loop: it may call the embedder.
+            # Knowledge base hints the same way, from the knowledge bases
+            # attached to this workspace and role.
+            from agent_knots.knowledge import hints as kb_hints
+            from agent_knots.prompts import PromptContext, build_prompt
 
-        full_prompt = build_prompt(PromptContext(
-            role=role, session_id=session_id, mode=mode, project_id=project_id,
-            working_dir=resolved_working_dir,
-            session_prompt=system_prompt, workspace_context=workspace_context,
-            task_context=task_context, previous_context=previous_context, notes=prompt_notes,
-        ))
+            kb_role = role
+            kb_hints.register(session_id, project_id, kb_role)
+            if not resume_id:
+                from agent_knots.memory.hints import prepare_start
 
-        # Custom (shell-command) tools are bound to resolved_working_dir here
-        # since, unlike the built-in shell/editor tools below, they have no
-        # separate sandboxed-swap step.
-        cancel_signal = threading.Event()
-        all_tools = self._build_tools(
-            tools, resolved_working_dir, session_id, project_id, is_child=bool(parent_id),
-            role=kb_role, cancel_signal_provider=lambda: cancel_signal,
-        )
-        if role == "lead":
-            from agent_knots.session.lead import child_worktree, make_lead_tools
+                hint_query = _hint_query(task_id) or task_description or system_prompt
+                await asyncio.to_thread(prepare_start, session_id, hint_query, project_id)
+                await asyncio.to_thread(kb_hints.prepare_start, session_id, hint_query, project_id,
+                                        kb_role)
 
-            all_tools.extend(make_lead_tools(
-                resolved_working_dir, lambda agent: child_worktree(self, session_id, agent),
+            full_prompt = build_prompt(PromptContext(
+                role=role, session_id=session_id, mode=mode, project_id=project_id,
+                working_dir=resolved_working_dir,
+                session_prompt=system_prompt, workspace_context=workspace_context,
+                task_context=task_context, previous_context=previous_context, notes=prompt_notes,
             ))
-            from agent_knots.session.features import make_propose_plan_tool
 
-            all_tools.append(make_propose_plan_tool(self, session_id))
-        elif advisory:
-            # A reviewer shares the writer's tree read-only: it can't use
-            # the editor or shell, so give it read-only ways to see the work.
-            from agent_knots.session.lead import list_workspaces, make_repo_read_tools
+            # Custom (shell-command) tools are bound to resolved_working_dir here
+            # since, unlike the built-in shell/editor tools below, they have no
+            # separate sandboxed-swap step.
+            cancel_signal = threading.Event()
+            all_tools = self._build_tools(
+                tools, resolved_working_dir, session_id, project_id, is_child=bool(parent_id),
+                role=kb_role, cancel_signal_provider=lambda: cancel_signal,
+                container=container_handle,
+            )
+            if role == "lead":
+                from agent_knots.session.lead import child_worktree, make_lead_tools
 
-            all_tools.extend(make_repo_read_tools(resolved_working_dir))
-            if allowed_tools and "list_workspaces" in allowed_tools:
-                all_tools.append(list_workspaces)
-            if resolved_working_dir and allowed_tools and "run_check" in allowed_tools:
-                # ...and a way to run the tests there: run_check puts back
-                # anything the command changes (review_checks.py).
-                from agent_knots.review_checks import make_run_check_tool
-
-                wd = str(resolved_working_dir)
-                all_tools.append(make_run_check_tool(
-                    wd, session_id,
-                    writer_busy=lambda: self._writer_busy(wd, session_id),
-                    cancel_signal_provider=lambda: cancel_signal,
+                all_tools.extend(make_lead_tools(
+                    resolved_working_dir, lambda agent: child_worktree(self, session_id, agent),
                 ))
-        # The model's context size, which late compaction measures against
-        # (Settings → Models, else what its server reports, else the
-        # default). Off the event loop: it may ask the server.
-        if model_instance is None:
-            model_instance, run_settings = await self._build_session_model(provider, session_id)
+                from agent_knots.session.features import make_propose_plan_tool
 
-        # background_pids is created here (before the Session below exists)
-        # and handed to both the shell tool closure and the Session itself
-        # as the same list object, so a background=true shell command's pid
-        # lands somewhere SessionManager.stop() can find and clean up later
-        # — without this, a dev server an agent starts in the background
-        # would outlive the session indefinitely.
-        ws_sandbox, background_pids = self._maybe_create_sandbox(resolved_working_dir)
-        all_tools = self._swap_sandboxed_tools(
-            all_tools, ws_sandbox, session_id, background_pids,
-            env_provider=cred_env.get_env if cred_env else None,
-            cancel_signal_provider=lambda: cancel_signal,
-        )
-        # Only the tools this session may call: a definition it can't use
-        # is still sent (and paid for) on every model call.
-        from agent_knots.session.context import make_conversation_manager, trim_tools
+                all_tools.append(make_propose_plan_tool(self, session_id))
+            elif advisory:
+                # A reviewer shares the writer's tree read-only: it can't use
+                # the editor or shell, so give it read-only ways to see the work.
+                from agent_knots.session.lead import list_workspaces, make_repo_read_tools
 
-        all_tools = trim_tools(
-            all_tools, allowed=set(allowed_tools) if allowed_tools is not None else None,
-            is_child=bool(parent_id),
-        )
-        archive_dir = None
-        if run_settings.context_offload:
-            from agent_knots.session.context_spike import archive_dir_for
+                all_tools.extend(make_repo_read_tools(resolved_working_dir))
+                if allowed_tools and "list_workspaces" in allowed_tools:
+                    all_tools.append(list_workspaces)
+                if resolved_working_dir and allowed_tools and "run_check" in allowed_tools:
+                    # ...and a way to run the tests there: run_check puts back
+                    # anything the command changes (review_checks.py).
+                    from agent_knots.review_checks import make_run_check_tool
 
-            archive_dir = archive_dir_for(session_id)
-        conversation_manager = make_conversation_manager(
-            None, provider, archive_dir=archive_dir, settings=run_settings,
-        )
+                    wd = str(resolved_working_dir)
+                    all_tools.append(make_run_check_tool(
+                        wd, session_id,
+                        writer_busy=lambda: self._writer_busy(wd, session_id),
+                        cancel_signal_provider=lambda: cancel_signal,
+                    ))
+            # The model's context size, which late compaction measures against
+            # (Settings → Models, else what its server reports, else the
+            # default). Off the event loop: it may ask the server.
+            if model_instance is None:
+                model_instance, run_settings = await self._build_session_model(provider, session_id)
 
-        # Create the agent with mode-aware intervention handler.
-        from agent_knots.intervention import ModeInterventionHandler
+            # background_pids is created here (before the Session below exists)
+            # and handed to both the shell tool closure and the Session itself
+            # as the same list object, so a background=true shell command's pid
+            # lands somewhere SessionManager.stop() can find and clean up later
+            # — without this, a dev server an agent starts in the background
+            # would outlive the session indefinitely.
+            ws_sandbox, background_pids = self._maybe_create_sandbox(resolved_working_dir)
+            all_tools = self._swap_sandboxed_tools(
+                all_tools, ws_sandbox, session_id, background_pids,
+                env_provider=cred_env.get_env if cred_env else None,
+                cancel_signal_provider=lambda: cancel_signal,
+                container=container_handle,
+            )
+            # Only the tools this session may call: a definition it can't use
+            # is still sent (and paid for) on every model call.
+            from agent_knots.session.context import make_conversation_manager, trim_tools
 
-        intervention_handler = ModeInterventionHandler(
-            get_mode=lambda: session.mode,
-            get_allowed_tools=lambda: session.allowed_tools,
-        )
+            all_tools = trim_tools(
+                all_tools, allowed=set(allowed_tools) if allowed_tools is not None else None,
+                is_child=bool(parent_id),
+            )
+            archive_dir = None
+            if run_settings.context_offload:
+                from agent_knots.session.context_spike import archive_dir_for
 
-        agent_options: dict[str, Any] = {
-            "model": model_instance,
-            "messages": resume_messages or None,
-            "tools": all_tools,
-            "system_prompt": full_prompt,
-            "sandbox": None,
-            "agent_id": session_id,
-            "interventions": [intervention_handler],
-            "retry_strategy": self._make_retry_strategy(session_id),
-        }
-        if run_settings.context_offload:
-            agent_options["context_manager"] = conversation_manager
-        else:
-            agent_options["conversation_manager"] = conversation_manager
-        agent = Agent(**agent_options)
+                archive_dir = archive_dir_for(session_id)
+            conversation_manager = make_conversation_manager(
+                None, provider, archive_dir=archive_dir, settings=run_settings,
+            )
+
+            # Create the agent with mode-aware intervention handler.
+            from agent_knots.intervention import ModeInterventionHandler
+
+            intervention_handler = ModeInterventionHandler(
+                get_mode=lambda: session.mode,
+                get_allowed_tools=lambda: session.allowed_tools,
+            )
+
+            agent_options: dict[str, Any] = {
+                "model": model_instance,
+                "messages": resume_messages or None,
+                "tools": all_tools,
+                "system_prompt": full_prompt,
+                "sandbox": None,
+                "agent_id": session_id,
+                "interventions": [intervention_handler],
+                "retry_strategy": self._make_retry_strategy(session_id),
+            }
+            if run_settings.context_offload:
+                agent_options["context_manager"] = conversation_manager
+            else:
+                agent_options["conversation_manager"] = conversation_manager
+            agent = Agent(**agent_options)
+        except Exception:
+            if container_handle is not None:
+                await container_handle.stop()
+            raise
 
         session = Session(
             id=session_id,
@@ -642,6 +688,8 @@ class SessionManager:
             ),
             allowed_tools=set(allowed_tools) if allowed_tools is not None else None,
             role=role,
+            runtime_type="container" if container_handle is not None else "inprocess",
+            _container=container_handle,
             parent_id=parent_id,
             started_at=resume_started_at or time.time(),
             opening_prompt=task_description or "",
@@ -674,8 +722,6 @@ class SessionManager:
         if not run_settings.context_offload:
             conversation_manager._session = session
         self._register_hooks(agent, session, task_id)
-
-        runtime_type = self._resolve_runtime_type(runtime_override, project_id)
 
         # A session started with no explicit prompt but a bound task still
         # needs its first turn kicked off — the task's full context is
@@ -720,6 +766,10 @@ class SessionManager:
             from agent_knots.sandbox_tools import kill_background_process
             for pid in session._background_pids:
                 kill_background_process(pid)
+
+        if session._container is not None:
+            await session._container.stop()
+            session._container = None
 
         await self._teardown_branch(session)
         self._record_wastebin(session)
@@ -1003,6 +1053,11 @@ class SessionManager:
 
                 # Yield to let the event loop process the task's final cleanup.
                 await asyncio.sleep(0)
+
+                # If this session's container was suspended while paused in Review,
+                # recreate it transparently before the next turn executes tools.
+                if session._container is not None and getattr(session._container, "_suspended", False):
+                    await session._container.ensure_running()
 
                 session._broadcast(Event(
                     type=EventType.USER,
@@ -2210,7 +2265,7 @@ class SessionManager:
     def _build_tools(
         self, tools: list[Any] | None, resolved_working_dir: str | None, session_id: str,
         project_id: str | None = None, *, is_child: bool = False, role: str = "",
-        cancel_signal_provider: Any = None,
+        cancel_signal_provider: Any = None, container: Any = None,
     ) -> list[Any]:
         """Default tools + enabled custom tools from the registry, plus
         the subagent tools (spawn_agent and friends) for top-level
@@ -2224,6 +2279,7 @@ class SessionManager:
         registry = ToolRegistry()
         all_tools = list(tools or []) + registry.list_enabled(
             cwd=resolved_working_dir, cancel_signal_provider=cancel_signal_provider,
+            container=container,
         )
 
         # create_task/read_task/list_tasks/update_task_status/log_progress,
@@ -2393,6 +2449,7 @@ class SessionManager:
     def _swap_sandboxed_tools(
         all_tools: list[Any], ws_sandbox: Any, session_id: str, background_pids: list[int],
         env_provider: Any = None, cancel_signal_provider: Any = None,
+        container: Any = None,
     ) -> list[Any]:
         """Swap in sandboxed shell/editor tools if we have a workspace."""
         if not (ws_sandbox and ws_sandbox.exists):
@@ -2404,6 +2461,7 @@ class SessionManager:
             ws, max_output=ws_sandbox.max_output,
             session_id=session_id, background_pids=background_pids,
             env_provider=env_provider, cancel_signal_provider=cancel_signal_provider,
+            container=container,
         )
         sb_editor = make_sandboxed_editor(ws, max_file_size=ws_sandbox.max_file_size)
         return [

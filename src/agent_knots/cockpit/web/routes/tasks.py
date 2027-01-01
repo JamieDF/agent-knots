@@ -118,6 +118,8 @@ def _task_to_response(task: Task, store: TaskStore | None = None) -> dict:
         "review_gate": task.review_gate.value,
         "assigned_to": task.assigned_to,
         "auto_dispatch": task.auto_dispatch,
+        "container_image": task.container_image,
+        "container_network": task.container_network,
         "created_at": task.created_at,
         "updated_at": task.updated_at,
         "created_by": task.created_by,
@@ -464,6 +466,8 @@ def create_router(session_manager: SessionManager) -> APIRouter:
             steps=[Step(id=f"s-{secrets.token_hex(3)}", title=str(t)) for t in body.steps],
             parent=body.parent or "",
             auto_dispatch=bool(body.auto_dispatch),
+            container_image=(body.container_image or "").strip(),
+            container_network=(body.container_network or "").strip(),
         )
         store.create(task)
         if task.auto_dispatch and task.status == TaskStatus.OPEN and task.project:
@@ -601,6 +605,12 @@ def create_router(session_manager: SessionManager) -> APIRouter:
             dirty = True
         if body.auto_dispatch is not None:
             task.auto_dispatch = bool(body.auto_dispatch)
+            dirty = True
+        if body.container_image is not None:
+            task.container_image = body.container_image.strip()
+            dirty = True
+        if body.container_network is not None:
+            task.container_network = body.container_network.strip()
             dirty = True
         if body.acceptance_criteria is not None:
             # criteria_met is keyed by criterion text, so preserving it

@@ -1163,6 +1163,8 @@ class TestWorkspaceAPI:
             # "" on both = inherit the global finish defaults.
             "finish_action": "", "finish_when": "",
             "runtime": "", "provider": "", "tags": [], "auto_assign": False, "max_concurrent": 2,
+            "container_image": "", "container_dockerfile": "", "container_network": "",
+            "container_memory": "", "container_cpus": 0.0, "has_repo_dockerfile": False,
             "workflow": "", "default_branch": "main", "archived": False,
             "custom_instructions": "", "read_repo_instructions": False,
             "created_at": resp.json()["created_at"],
