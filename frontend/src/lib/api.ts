@@ -76,6 +76,23 @@ export interface Plan {
   tasks: { title: string; instructions: string; acceptance_criteria: string[] }[]
 }
 
+export interface ContainerPortForward {
+  container_port: number
+  host_port: number
+  url: string
+}
+
+export interface ContainerInfo {
+  engine: string
+  container_id: string
+  container_name: string
+  image: string
+  network_mode: string
+  container_ip: string
+  preview_available: boolean
+  ports: ContainerPortForward[]
+}
+
 export interface AgentInfo {
   id: string; name: string; mode: string; task_id: string | null; project_id: string | null
   tokens_used: number; cost_usd: number; running: boolean; error: string
@@ -88,6 +105,8 @@ export interface AgentInfo {
   parent_id?: string | null
   /** The provider profile it runs on ("primary" with none saved). */
   provider?: string
+  runtime?: string
+  container?: ContainerInfo | null
   task_title?: string; criteria_met?: number; criteria_total?: number
 }
 
@@ -154,6 +173,7 @@ export interface TaskDetail {
   status: string; priority: string; tags: string[]; project: string
   review_gate: string; branch: string
   assigned_to: string; auto_dispatch?: boolean
+  container_image?: string; container_network?: string
   created_at: number; updated_at: number; created_by: string
   acceptance_criteria: string[]; criteria_met: string[]; out_of_scope: string[]; dependencies: string[]
   /** Who marked each met criterion and when ("human" or "agent:<name>"). */
@@ -357,6 +377,7 @@ export async function createTask(data: {
   acceptance_criteria?: string[]; review_gate?: string; project?: string
   dependencies?: string[]; out_of_scope?: string[]; steps?: string[]; status?: string; parent?: string
   required_credentials?: string[]; auto_dispatch?: boolean
+  container_image?: string; container_network?: string
 }): Promise<TaskDetail> {
   return apiFetch('/api/tasks', jsonInit('POST', data))
 }
@@ -366,6 +387,7 @@ export async function updateTask(id: string, data: {
   tags?: string[]; acceptance_criteria?: string[]; steps?: string[]; review_gate?: string
   dependencies?: string[]; out_of_scope?: string[]; parent?: string
   required_credentials?: string[]; auto_dispatch?: boolean; force_gates?: boolean
+  container_image?: string; container_network?: string
 }): Promise<TaskDetail> {
   return apiFetch(`/api/tasks/${id}`, jsonInit('PATCH', data))
 }
@@ -412,6 +434,8 @@ export async function toggleTool(name: string): Promise<{ enabled: boolean }> {
 
 export interface Workspace {
   id: string; name: string; description: string; repository: string; runtime: string; provider: string; tags: string[]
+  container_image?: string; container_dockerfile?: string; container_network?: string
+  container_memory?: string; container_cpus?: number; has_repo_dockerfile?: boolean
   // `repository` is the folder sessions work in either way. `managed`
   // means agent-knots cloned/created it under the workspaces root and
   // owns it — so it can't be repointed, and deleting the workspace
@@ -441,11 +465,11 @@ export async function fetchWorkspace(id: string): Promise<Workspace> {
  * their old behaviour; the dialog passes it explicitly, which is what
  * makes managed the default a *user* sees. With managed, `repository`
  * is the clone source and the real path comes back in the response. */
-export async function createWorkspace(data: { id?: string; name: string; description?: string; repository?: string; managed?: boolean; init_git?: boolean; finish_action?: string; finish_when?: string; runtime?: string; provider?: string; tags?: string[]; auto_assign?: boolean; max_concurrent?: number; custom_instructions?: string; read_repo_instructions?: boolean }): Promise<{ status: string; id: string; repository: string; managed: boolean }> {
+export async function createWorkspace(data: { id?: string; name: string; description?: string; repository?: string; managed?: boolean; init_git?: boolean; finish_action?: string; finish_when?: string; runtime?: string; container_image?: string; container_dockerfile?: string; container_network?: string; container_memory?: string; container_cpus?: number; provider?: string; tags?: string[]; auto_assign?: boolean; max_concurrent?: number; custom_instructions?: string; read_repo_instructions?: boolean }): Promise<{ status: string; id: string; repository: string; managed: boolean }> {
   return apiFetch('/api/workspaces', jsonInit('POST', data))
 }
 
-export async function updateWorkspace(id: string, data: { name?: string; description?: string; repository?: string; finish_action?: string; finish_when?: string; runtime?: string; provider?: string; tags?: string[]; auto_assign?: boolean; max_concurrent?: number; archived?: boolean; custom_instructions?: string; read_repo_instructions?: boolean }) {
+export async function updateWorkspace(id: string, data: { name?: string; description?: string; repository?: string; finish_action?: string; finish_when?: string; runtime?: string; container_image?: string; container_dockerfile?: string; container_network?: string; container_memory?: string; container_cpus?: number; provider?: string; tags?: string[]; auto_assign?: boolean; max_concurrent?: number; archived?: boolean; custom_instructions?: string; read_repo_instructions?: boolean }) {
   return apiFetch<any>(`/api/workspaces/${id}`, jsonInit('PATCH', data))
 }
 
@@ -474,6 +498,75 @@ export async function pushWorkspaceBranch(id: string, branch: string): Promise<{
 
 export async function dispatchWorkspaceQueue(id: string): Promise<{ dispatched: string[] }> {
   return apiFetch(`/api/workspaces/${id}/dispatch`, jsonInit('POST', {}))
+}
+
+// ── containers ──────────────────────────────────────────────────────────────
+
+export interface ContainerImagePreset {
+  id: string
+  label: string
+  description: string
+}
+
+export interface ManagedContainerImage {
+  name: string
+  id: string
+  size: string
+  created: string
+}
+
+export interface ContainerSettingsInfo {
+  engine: string
+  default_image: string
+  network_mode: string
+  memory_limit: string
+  cpu_limit: number
+  pids_limit: number
+  auto_build_sandbox: boolean
+}
+
+export interface OrphanedContainerInfo {
+  id: string
+  name: string
+  image: string
+  status: string
+  session_id: string
+}
+
+export interface ContainerStatusResponse {
+  engine: { available: boolean; engine: string; version: string; error: string }
+  default_runtime: string
+  sandbox_image_tag: string
+  settings: ContainerSettingsInfo
+  presets: ContainerImagePreset[]
+  network_modes: string[]
+  images: ManagedContainerImage[]
+  active_containers: (ContainerInfo & { session_id: string; session_name: string; project_id: string | null })[]
+  orphaned_containers: OrphanedContainerInfo[]
+}
+
+export async function fetchContainerStatus(): Promise<ContainerStatusResponse> {
+  return apiFetch('/api/containers/status')
+}
+
+export async function saveContainerSettings(data: Partial<ContainerSettingsInfo> & { default_runtime?: string }): Promise<{ status: string; default_runtime: string; settings: ContainerSettingsInfo }> {
+  return apiFetch('/api/containers/settings', jsonInit('PUT', data))
+}
+
+export async function buildContainerImage(body?: { workspace_id?: string; force?: boolean }): Promise<{ image: string; built: boolean; duration_s: number; output: string }> {
+  return apiFetch('/api/containers/build', jsonInit('POST', body ?? { force: true }))
+}
+
+export async function pruneContainerImages(): Promise<{ removed: string[] }> {
+  return apiFetch('/api/containers/prune', jsonInit('POST', {}))
+}
+
+export async function cleanupOrphanedContainers(): Promise<{ removed: string[] }> {
+  return apiFetch('/api/containers/cleanup', jsonInit('POST', {}))
+}
+
+export async function previewAgentPort(agentId: string, port: number): Promise<ContainerPortForward & { forwarded: boolean }> {
+  return apiFetch(`/api/agent/${encodeURIComponent(agentId)}/preview-port`, jsonInit('POST', { port }))
 }
 
 // ── playground ──────────────────────────────────────────────────────────────

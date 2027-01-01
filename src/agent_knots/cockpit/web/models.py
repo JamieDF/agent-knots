@@ -78,6 +78,8 @@ class CreateTaskRequest(BaseModel):
     steps: list = []  # step title strings
     parent: str = ""  # the task this one is part of
     auto_dispatch: bool = False
+    container_image: str = ""
+    container_network: str = ""
 
 
 class UpdateTaskRequest(BaseModel):
@@ -95,6 +97,8 @@ class UpdateTaskRequest(BaseModel):
     required_credentials: list | None = None
     parent: str | None = None  # "" clears it
     auto_dispatch: bool | None = None
+    container_image: str | None = None
+    container_network: str | None = None
     force_gates: bool = False
 
 
@@ -222,6 +226,11 @@ class CreateWorkspaceRequest(BaseModel):
     # should not be able to put items on your board unasked.
     seed_tasks: bool = False
     runtime: str = ""
+    container_image: str = ""
+    container_dockerfile: str = ""
+    container_network: str = ""
+    container_memory: str = ""
+    container_cpus: float = 0.0
     provider: str = ""
     # "" = inherit the global default (settings.finish_*).
     finish_action: str = ""
@@ -247,6 +256,11 @@ class UpdateWorkspaceRequest(BaseModel):
     # moving or abandoning real code on disk.
     repository: str | None = None
     runtime: str | None = None
+    container_image: str | None = None
+    container_dockerfile: str | None = None
+    container_network: str | None = None
+    container_memory: str | None = None
+    container_cpus: float | None = None
     provider: str | None = None
     finish_action: str | None = None
     finish_when: str | None = None
@@ -256,3 +270,23 @@ class UpdateWorkspaceRequest(BaseModel):
     archived: bool | None = None
     custom_instructions: str | None = None
     read_repo_instructions: bool | None = None
+
+
+class PreviewPortRequest(BaseModel):
+    port: int
+
+
+class SaveContainerSettingsRequest(BaseModel):
+    default_runtime: str | None = None  # "inprocess" | "container"
+    engine: str | None = None           # "auto" | "docker" | "podman"
+    default_image: str | None = None
+    network_mode: str | None = None     # "isolated" | "bridge" | "none"
+    memory_limit: str | None = None
+    cpu_limit: float | None = None
+    pids_limit: int | None = None
+    auto_build_sandbox: bool | None = None
+
+
+class BuildContainerImageRequest(BaseModel):
+    workspace_id: str | None = None
+    force: bool = True

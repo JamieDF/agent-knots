@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Dialog, Field, inputStyle } from './primitives'
 import FolderPicker from './FolderPicker'
 import { KbPicker } from '../views/Knowledge/KbPicker'
-import { createWorkspace, updateWorkspace, fetchGitInfo, fetchSettings, type Workspace, type ProviderInfo } from '../lib/api'
+import { buildContainerImage, createWorkspace, updateWorkspace, fetchGitInfo, fetchSettings, type Workspace, type ProviderInfo } from '../lib/api'
 
 interface Props {
   workspace: Workspace | null
@@ -27,11 +28,19 @@ interface Props {
  * Shared by the Dashboard's empty-state CTA and the Settings
  * Workspaces card, so both stay in sync automatically. */
 function WorkspaceDialog({ workspace, onClose, onSaved }: Props) {
+  const navigate = useNavigate()
   const [name, setName] = useState(workspace?.name || '')
   const [repository, setRepository] = useState(workspace?.repository || '')
   const [managed, setManaged] = useState(workspace ? workspace.managed : true)
   const [initGit, setInitGit] = useState(false)
   const [runtime, setRuntime] = useState(workspace?.runtime || '')
+  const [containerImage, setContainerImage] = useState(workspace?.container_image || '')
+  const [containerDockerfile, setContainerDockerfile] = useState(workspace?.container_dockerfile || '')
+  const [containerNetwork, setContainerNetwork] = useState(workspace?.container_network || '')
+  const [containerMemory, setContainerMemory] = useState(workspace?.container_memory || '')
+  const [containerCpus, setContainerCpus] = useState(workspace?.container_cpus ? String(workspace.container_cpus) : '')
+  const [rebuildingImage, setRebuildingImage] = useState(false)
+  const [rebuildNotice, setRebuildNotice] = useState('')
   const [provider, setProvider] = useState(workspace?.provider || '')
   const [finishAction, setFinishAction] = useState(workspace?.finish_action || '')
   const [finishWhen, setFinishWhen] = useState(workspace?.finish_when || '')
@@ -77,7 +86,13 @@ function WorkspaceDialog({ workspace, onClose, onSaved }: Props) {
         // repository is omitted for a managed workspace — the backend
         // rejects repointing one, and there's nothing to change.
         await updateWorkspace(workspace.id, {
-          name, runtime, provider, finish_action: finishAction, finish_when: finishWhen,
+          name, runtime,
+          container_image: containerImage.trim(),
+          container_dockerfile: containerDockerfile.trim(),
+          container_network: containerNetwork,
+          container_memory: containerMemory.trim(),
+          container_cpus: Number(containerCpus) || 0,
+          provider, finish_action: finishAction, finish_when: finishWhen,
           custom_instructions: instructions, read_repo_instructions: readRepo,
           auto_assign: autoAssign, max_concurrent: Math.max(1, Math.min(20, maxConcurrent)),
           ...(workspace.managed ? {} : { repository }),
@@ -85,7 +100,13 @@ function WorkspaceDialog({ workspace, onClose, onSaved }: Props) {
       } else {
         if (!name.trim()) return
         await createWorkspace({
-          name: name.trim(), repository, runtime, provider,
+          name: name.trim(), repository, runtime,
+          container_image: containerImage.trim(),
+          container_dockerfile: containerDockerfile.trim(),
+          container_network: containerNetwork,
+          container_memory: containerMemory.trim(),
+          container_cpus: Number(containerCpus) || 0,
+          provider,
           finish_action: finishAction, finish_when: finishWhen,
           custom_instructions: instructions, read_repo_instructions: readRepo,
           auto_assign: autoAssign, max_concurrent: Math.max(1, Math.min(20, maxConcurrent)),
@@ -104,7 +125,7 @@ function WorkspaceDialog({ workspace, onClose, onSaved }: Props) {
   }
 
   return (
-    <Dialog open onClose={onClose} width={440}>
+    <Dialog open onClose={onClose} width={500}>
       <div style={{ fontSize: 16, fontWeight: 'var(--head-weight)', fontFamily: 'var(--font-head)', marginBottom: 14 }}>{workspace ? `Edit ${workspace.name}` : '+ New workspace'}</div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <Field label="Name">
@@ -174,14 +195,96 @@ function WorkspaceDialog({ workspace, onClose, onSaved }: Props) {
           </label>
         )}
         <Field label="Runtime">
-          {/* Subprocess used to be a second option here — removed along
-              with SubprocessRuntime, which never actually worked.
-              In-process is the only real runtime today. */}
           <select aria-label="Runtime" value={runtime} onChange={e => setRuntime(e.target.value)} style={inputStyle}>
             <option value="">(use global)</option>
-            <option value="inprocess">In-process</option>
+            <option value="inprocess">In-process (host shell)</option>
+            <option value="container">Container (Docker / Podman)</option>
           </select>
         </Field>
+        {runtime !== 'inprocess' && (
+          <div style={{ padding: '10px 12px', borderRadius: 'var(--r-sm)', background: 'var(--card2)', border: 'var(--bw) solid var(--line2)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink)' }}>
+                Container environment {runtime === '' && <span style={{ fontWeight: 500, color: 'var(--mut)' }}>(if global = Container)</span>}
+              </span>
+              {workspace && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose()
+                    navigate(`/?ws=${encodeURIComponent(workspace.id)}`, {
+                      state: {
+                        draft: `Inspect the "${workspace.name}" (${workspace.id}) workspace repository and configure its container runtime (image or .agent-knots/Dockerfile, network policy, and CPU/memory caps) to fit its stack. Confirm with me before enabling bridge network or adding a Dockerfile.`,
+                      },
+                    })
+                  }}
+                  style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--acc)' }}
+                >
+                  ✦ Configure with Lead
+                </button>
+              )}
+            </div>
+            <Field label="Image override (optional)" hint={workspace?.has_repo_dockerfile ? 'Repo Dockerfile detected — leave blank to build from it automatically.' : 'Leave blank to auto-detect .agent-knots/Dockerfile or use the global sandbox image.'}>
+              <input
+                aria-label="Container image"
+                value={containerImage}
+                onChange={e => setContainerImage(e.target.value)}
+                placeholder="e.g. node:22-bookworm, rust:1-bookworm"
+                style={{ ...inputStyle, fontFamily: 'var(--font-mono)', fontSize: 12 }}
+              />
+            </Field>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <Field label="Network policy">
+                <select aria-label="Container network" value={containerNetwork} onChange={e => setContainerNetwork(e.target.value)} style={inputStyle}>
+                  <option value="">(use global)</option>
+                  <option value="isolated">Isolated (no internet, preview ok)</option>
+                  <option value="bridge">Online (bridge)</option>
+                  <option value="none">Air-gapped (none)</option>
+                </select>
+              </Field>
+              <Field label="Dockerfile path (optional)">
+                <input
+                  aria-label="Container Dockerfile"
+                  value={containerDockerfile}
+                  onChange={e => setContainerDockerfile(e.target.value)}
+                  placeholder=".agent-knots/Dockerfile"
+                  style={{ ...inputStyle, fontFamily: 'var(--font-mono)', fontSize: 12 }}
+                />
+              </Field>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <Field label="Memory override">
+                <input aria-label="Container memory" value={containerMemory} onChange={e => setContainerMemory(e.target.value)} placeholder="global (e.g. 4g)" style={{ ...inputStyle, fontFamily: 'var(--font-mono)', fontSize: 12 }} />
+              </Field>
+              <Field label="CPU override">
+                <input aria-label="Container CPUs" type="number" step="0.5" min="0" max="64" value={containerCpus} onChange={e => setContainerCpus(e.target.value)} placeholder="global (e.g. 4)" style={{ ...inputStyle, fontFamily: 'var(--font-mono)', fontSize: 12 }} />
+              </Field>
+            </div>
+            {workspace?.has_repo_dockerfile && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  disabled={rebuildingImage}
+                  onClick={async () => {
+                    setRebuildingImage(true); setRebuildNotice(''); setError('')
+                    try {
+                      const res = await buildContainerImage({ workspace_id: workspace.id, force: true })
+                      setRebuildNotice(`Built ${res.image} in ${res.duration_s}s`)
+                    } catch (e) {
+                      setError(e instanceof Error ? e.message : 'Rebuild failed')
+                    } finally {
+                      setRebuildingImage(false)
+                    }
+                  }}
+                  style={{ padding: '5px 10px', borderRadius: 'var(--r-sm)', fontSize: 12, fontWeight: 600, background: 'var(--card)', border: 'var(--bw) solid var(--line2)', color: 'var(--ink)' }}
+                >
+                  {rebuildingImage ? 'Rebuilding…' : 'Rebuild workspace image'}
+                </button>
+                {rebuildNotice && <span style={{ fontSize: 12, color: 'var(--ok)' }}>{rebuildNotice}</span>}
+              </div>
+            )}
+          </div>
+        )}
         {/* Not a matter of taste — which of these is right depends on
             whether the repo has a protected mainline. Merging locally
             into a protected branch simply fails on push, so the labels

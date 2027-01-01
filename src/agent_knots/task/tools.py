@@ -75,6 +75,8 @@ def _create_task_impl(
     parent: str = "",
     status: str = "",
     auto_dispatch: bool = False,
+    container_image: str = "",
+    container_network: str = "",
 ) -> dict:
     resolved_status = status or ("open" if auto_dispatch else "draft")
     validation = validate_task_output({
@@ -97,6 +99,8 @@ def _create_task_impl(
         created_by=created_by,
         parent=parent,
         auto_dispatch=bool(auto_dispatch),
+        container_image=(container_image or "").strip(),
+        container_network=(container_network or "").strip(),
     )
     store.create(task)
     return {
@@ -106,6 +110,8 @@ def _create_task_impl(
         "priority": task.priority.value,
         "project": task.project,
         "auto_dispatch": task.auto_dispatch,
+        "container_image": task.container_image,
+        "container_network": task.container_network,
     }
 
 
@@ -117,6 +123,8 @@ def create_task(
     acceptance_criteria: list[str] | None = None,
     status: str = "",
     auto_dispatch: bool = False,
+    container_image: str = "",
+    container_network: str = "",
 ) -> dict:
     """Create a new task.
 
@@ -130,6 +138,8 @@ def create_task(
         auto_dispatch: Mark the task 'Good to go' so an auto-dispatch
                        workspace can automatically pick it up when capacity
                        is available.
+        container_image: Optional container image override for this task.
+        container_network: Optional container network override ('isolated', 'bridge', 'none').
 
     Returns:
         The created task with its ID, or an error if title/priority/status
@@ -138,6 +148,7 @@ def create_task(
     return _create_task_impl(
         title, description, priority, acceptance_criteria,
         project="", status=status, auto_dispatch=auto_dispatch,
+        container_image=container_image, container_network=container_network,
     )
 
 
@@ -265,6 +276,8 @@ def _update_task_impl(
     priority: str = "",
     acceptance_criteria: list[str] | None = None,
     auto_dispatch: bool | None = None,
+    container_image: str | None = None,
+    container_network: str | None = None,
     project: str = "",
 ) -> dict:
     to_check = {k: v for k, v in {"title": title, "priority": priority}.items() if v}
@@ -293,6 +306,12 @@ def _update_task_impl(
     if auto_dispatch is not None:
         task.auto_dispatch = bool(auto_dispatch)
         changed = True
+    if container_image is not None:
+        task.container_image = container_image.strip()
+        changed = True
+    if container_network is not None:
+        task.container_network = container_network.strip()
+        changed = True
 
     if changed:
         store.update(task)
@@ -305,10 +324,12 @@ def _update_task_impl(
         "priority": task.priority.value,
         "acceptance_criteria": task.acceptance_criteria,
         "auto_dispatch": task.auto_dispatch,
+        "container_image": task.container_image,
+        "container_network": task.container_network,
     }
 
 
-@tool(description="Update a task's details — title, description, priority, acceptance criteria, or auto_dispatch ('Good to go'). Only pass the fields you want to change.")
+@tool(description="Update a task's details — title, description, priority, acceptance criteria, auto_dispatch ('Good to go'), or optional container_image/container_network overrides. Only pass the fields you want to change.")
 def update_task(
     task_id: str,
     title: str = "",
@@ -316,21 +337,10 @@ def update_task(
     priority: str = "",
     acceptance_criteria: list[str] | None = None,
     auto_dispatch: bool | None = None,
+    container_image: str | None = None,
+    container_network: str | None = None,
 ) -> dict:
-    """Update a task's metadata fields in place.
-
-    Args:
-        task_id: The task ID.
-        title: New title (omit to keep current).
-        description: New description (omit to keep current).
-        priority: New priority (omit to keep current).
-        acceptance_criteria: New acceptance criteria list (omit to keep current).
-        auto_dispatch: Whether this task is 'Good to go' for automatic
-                       workspace pickup (omit to keep current).
-
-    Returns:
-        Updated task details, or an error if title/priority are invalid.
-    """
+    """Update a task's metadata fields in place."""
     return _update_task_impl(
         task_id,
         title=title,
@@ -338,6 +348,8 @@ def update_task(
         priority=priority,
         acceptance_criteria=acceptance_criteria,
         auto_dispatch=auto_dispatch,
+        container_image=container_image,
+        container_network=container_network,
     )
 
 
@@ -563,24 +575,10 @@ def make_session_aware_task_tools(session_manager: Any, session_id: str, project
         acceptance_criteria: list[str] | None = None,
         status: str = "",
         auto_dispatch: bool = False,
+        container_image: str = "",
+        container_network: str = "",
     ) -> dict:
-        """Create a new task.
-
-        Args:
-            title: Short summary of what needs to be done.
-            description: Longer context about the task.
-            priority: One of 'low', 'medium', 'high', 'urgent'.
-            acceptance_criteria: List of verifiable conditions for completion.
-            status: Initial status ('draft' by default, or 'open' automatically
-                    when auto_dispatch=True and status is omitted).
-            auto_dispatch: Mark the task 'Good to go' so an auto-dispatch
-                           workspace can automatically pick it up when capacity
-                           is available.
-
-        Returns:
-            The created task with its ID, or an error if title/priority/status
-            are invalid.
-        """
+        """Create a new task."""
         sess = session_manager.get(session_id)
         # "lead" or "agent:<name>": the Tasks list filters on who made a task.
         who = "lead" if sess is not None and sess.role == "lead" else f"agent:{sess.name}" if sess else "agent"
@@ -590,6 +588,7 @@ def make_session_aware_task_tools(session_manager: Any, session_id: str, project
             title, description, priority, acceptance_criteria,
             project=project_id, created_by=who, parent=parent or "",
             status=status, auto_dispatch=auto_dispatch,
+            container_image=container_image, container_network=container_network,
         )
         if "id" in result:
             session_manager.maybe_adopt_task(session_id, result["id"])
@@ -599,7 +598,7 @@ def make_session_aware_task_tools(session_manager: Any, session_id: str, project
                 schedule_dispatch_soon(session_manager, project_id, loop=loop)
         return result
 
-    @tool(description=f"Update a task's details — title, description, priority, acceptance criteria, or auto_dispatch ('Good to go'). Only pass the fields you want to change.{workspace_visibility_note}")
+    @tool(description=f"Update a task's details — title, description, priority, acceptance criteria, auto_dispatch ('Good to go'), or optional container_image/container_network overrides. Only pass the fields you want to change.{workspace_visibility_note}")
     def update_task(
         task_id: str,
         title: str = "",
@@ -607,6 +606,8 @@ def make_session_aware_task_tools(session_manager: Any, session_id: str, project
         priority: str = "",
         acceptance_criteria: list[str] | None = None,
         auto_dispatch: bool | None = None,
+        container_image: str | None = None,
+        container_network: str | None = None,
     ) -> dict:
         """Update a task's metadata fields in place."""
         result = _update_task_impl(
@@ -616,6 +617,8 @@ def make_session_aware_task_tools(session_manager: Any, session_id: str, project
             priority=priority,
             acceptance_criteria=acceptance_criteria,
             auto_dispatch=auto_dispatch,
+            container_image=container_image,
+            container_network=container_network,
             project=project_id,
         )
         if "error" not in result and auto_dispatch is True and result.get("status") == "open":

@@ -55,6 +55,7 @@ class CustomTool:
     def to_strands_tool(
         self, cwd: str | None = None,
         cancel_signal_provider: Callable[[], threading.Event] | None = None,
+        container: Any = None,
     ):
         """Convert to a Strands DecoratedFunctionTool.
 
@@ -83,6 +84,8 @@ class CustomTool:
                 resolved = resolved.replace("{" + key + "}", str(val))
 
             cancel_signal = cancel_signal_provider() if cancel_signal_provider else None
+            if container is not None:
+                return container.exec_command(resolved, cancel_signal=cancel_signal)
             return run_confined(resolved, cwd=cwd, cancel_signal=cancel_signal)
 
         _custom_tool.__name__ = self.name
@@ -145,6 +148,7 @@ class ToolRegistry:
     def list_enabled(
         self, cwd: str | None = None,
         cancel_signal_provider: Callable[[], threading.Event] | None = None,
+        container: Any = None,
     ) -> list[Any]:
         """Return the actual tool objects for all enabled tools.
 
@@ -171,6 +175,7 @@ class ToolRegistry:
             if ct.enabled:
                 tools.append(ct.to_strands_tool(
                     cwd=cwd, cancel_signal_provider=cancel_signal_provider,
+                    container=container,
                 ))
 
         return tools

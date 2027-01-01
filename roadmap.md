@@ -206,8 +206,6 @@
   or custom tool allowlist) and results delivered to a lead, memory, or both.
   Includes a top-level **Routines** view, live cron validation, manual
   `Run now`, run history, and `agent-knots routine` CLI
-- [ ] Pluggable memory backends — a `MemoryBackend` interface with
-  Hindsight as an optional alternative to the built-in store
 - [x] Workflow stage gates & auto-dispatch queue — per-stage entry rules
   (criteria met, deps done, branch up to date, clean worktree, test command
   passes) enforced strictly for agents with a logged human Force-move
@@ -216,13 +214,19 @@
   auto-pickup (`auto_assign` + `max_concurrent` capacity) that automatically
   drains `Open` tasks marked **"Good to go"** (`auto_dispatch`) in priority
   and FIFO order while freeing slots as tasks move into Review/Done
-- [ ] Container runtime — Podman/Docker isolation with full filesystem +
-  network sandboxing. Managed workspaces are the enabling step: agent-knots
-  owns the directory, so mounting it into a container is a bind-mount of our
-  own path rather than exposing the user's real checkout. The seam already
-  exists too — `SessionRuntime`/`InProcessRuntime` in `session/runtime.py`,
-  plus `Project.runtime` and its dropdown — so a `ContainerRuntime` slots in
-  without new architecture
+- [x] Container runtime — Podman/Docker execution-sandbox isolation
+  (`ContainerRuntime` in `session/runtime.py` + `src/agent_knots/container/`).
+  Strands orchestrator, API keys, and `state.db` stay on the host while
+  `shell`, background processes, custom tools, and Agent Thread's PTY
+  Terminal run inside a hardened per-session container (`--cap-drop=ALL`,
+  `no-new-privileges`, host UID/GID, CPU/memory/PIDs caps, linked git
+  worktree support). Includes content-hashed built-in polyglot
+  `Dockerfile.sandbox` + auto-detected repo `.agent-knots/Dockerfile`,
+  three network modes (`isolated` internal bridge with zero outbound internet
+  + working localhost preview, `bridge`, `none`), dynamic loopback TCP
+  port forwarding (`POST /api/agent/{id}/preview-port` + Browser tab
+  auto-rewrite), Lead container-setup tools (`inspect_container_setup`,
+  `configure_workspace_container`), and Settings → Containers UI
 - [ ] Concurrent multi-writer collaboration — more than one agent actively
   editing the same task/branch at once, with conflict/result merging.
   Today only one writer session per task is active at a time (see

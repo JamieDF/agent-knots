@@ -26,6 +26,7 @@ from agent_knots.cockpit.web.auth import COOKIE_NAME, Auth, verify_token
 from agent_knots.cockpit.web.htmltemplates import LOGIN_HTML, SPA_SHELL_HTML
 from agent_knots.cockpit.web.routes import (
     agents,
+    containers,
     fs,
     knowledge,
     lead,
@@ -83,13 +84,32 @@ def create_app(
         # Automatic task queue dispatcher for opt-in workspaces.
         from agent_knots.workflows.dispatcher import dispatcher_loop
         dispatcher = asyncio.create_task(dispatcher_loop(session_manager))
+        # Sweep any orphaned agent-knots containers left over from a previous
+        # crash, kill -9, or reboot (non-blocking, safe if Docker/Podman absent).
+        async def _startup_orphan_sweep() -> None:
+            try:
+                from agent_knots.container import cleanup_orphaned_containers
+
+                live_ids = {s.id for s in (getattr(session_manager, "active", []) or [])}
+                await asyncio.to_thread(cleanup_orphaned_containers, active_session_ids=live_ids)
+            except Exception:
+                pass
+
+        orphan_sweep = asyncio.create_task(_startup_orphan_sweep())
         try:
             yield
         finally:
-            for job in (sweeper, curator, knowledge_refresh, scheduler, dispatcher):
+            for job in (sweeper, curator, knowledge_refresh, scheduler, dispatcher, orphan_sweep):
                 job.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await job
+            # Gracefully stop & remove any live session containers on server shutdown
+            # so stopping agent-knots for the night leaves zero containers behind.
+            for sess in list(getattr(session_manager, "active", []) or []):
+                ct = getattr(sess, "_container", None)
+                if ct is not None:
+                    with contextlib.suppress(Exception):
+                        await ct.stop()
 
     app = FastAPI(title="agent-knots", lifespan=lifespan)
 
@@ -182,6 +202,7 @@ def create_app(
     # ── REST API ─────────────────────────────────────────────────────────
 
     app.include_router(agents.create_router(session_manager, auth))
+    app.include_router(containers.create_router(session_manager))
     app.include_router(lead.create_router(session_manager))
     app.include_router(tasks.create_router(session_manager))
     app.include_router(workspaces.create_router(session_manager))

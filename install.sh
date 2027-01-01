@@ -5,12 +5,29 @@
 # Run from inside a cloned checkout:
 #   git clone https://github.com/jamiedf/agent-knots.git
 #   cd agent-knots
-#   ./install.sh
+#   ./install.sh                  # standard install
+#   ./install.sh --with-containers  # also verify Docker/Podman & pre-build sandbox image
 #
 # Installs uv if missing, syncs Python dependencies, builds the web
 # cockpit frontend (if Node is available), and installs the `agent-knots`
 # command globally via `uv tool install`. Safe to re-run.
 set -euo pipefail
+
+WITH_CONTAINERS=0
+for arg in "$@"; do
+    case "$arg" in
+        --with-containers) WITH_CONTAINERS=1 ;;
+        -h|--help)
+            echo "Usage: ./install.sh [--with-containers]"
+            echo "  --with-containers   Check Docker/Podman and pre-build the default sandbox image."
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $arg (use --help)" >&2
+            exit 1
+            ;;
+    esac
+done
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
@@ -65,6 +82,41 @@ rm -f "$constraints"
 trap - EXIT
 ok "agent-knots command installed"
 
+# ── optional container runtime setup ─────────────────────────────────
+
+if [ "$WITH_CONTAINERS" -eq 1 ]; then
+    echo ""
+    info "Checking Docker / Podman for container runtime..."
+    if command -v docker &>/dev/null && docker info &>/dev/null; then
+        ok "Docker detected: $(docker info --format '{{.ServerVersion}}' 2>/dev/null || docker --version)"
+        info "Pre-building default agent-knots sandbox image (cached locally)..."
+        uv run python -c "
+from agent_knots.container import detect_engine, ensure_image, sandbox_dockerfile_path, sandbox_image_tag
+info = detect_engine('auto')
+df = sandbox_dockerfile_path()
+res = ensure_image(info.engine, sandbox_image_tag(), dockerfile=df, context_dir=df.parent)
+print(f'Image ready: {res[\"image\"]} (built={res[\"built\"]}, {res[\"duration_s\"]}s)')
+"
+        ok "Container sandbox image ready"
+    elif command -v podman &>/dev/null && podman info &>/dev/null; then
+        ok "Podman detected: $(podman --version)"
+        info "Pre-building default agent-knots sandbox image (cached locally)..."
+        uv run python -c "
+from agent_knots.container import detect_engine, ensure_image, sandbox_dockerfile_path, sandbox_image_tag
+info = detect_engine('auto')
+df = sandbox_dockerfile_path()
+res = ensure_image(info.engine, sandbox_image_tag(), dockerfile=df, context_dir=df.parent)
+print(f'Image ready: {res[\"image\"]} (built={res[\"built\"]}, {res[\"duration_s\"]}s)')
+"
+        ok "Container sandbox image ready"
+    else
+        warn "Neither a running Docker nor Podman daemon was found."
+        warn "Install one to use Container runtime, then re-run ./install.sh --with-containers (or build from Settings → Containers):"
+        warn "  Ubuntu/Debian: sudo apt-get update && sudo apt-get install -y docker.io && sudo usermod -aG docker \$USER"
+        warn "  macOS:         brew install --cask docker   (or: brew install podman)"
+    fi
+fi
+
 # ── done ─────────────────────────────────────────────────────────────
 
 echo ""
@@ -86,3 +138,8 @@ echo ""
 echo "To skip the wizard — scripted installs, CI, containers — either:"
 echo "  - export AGENT_KNOTS_API_KEY=... AGENT_KNOTS_MODEL=... before launch, or"
 echo "  - or configure a provider in the Settings screen after first launch"
+if [ "$WITH_CONTAINERS" -eq 0 ]; then
+    echo ""
+    echo "Optional: pre-build the Docker/Podman sandbox image up front with:"
+    echo "  ./install.sh --with-containers"
+fi

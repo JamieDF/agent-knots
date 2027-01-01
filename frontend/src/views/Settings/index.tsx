@@ -2,6 +2,7 @@ import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import DeskLayout from '../../components/DeskLayout'
 import { AppearanceCard } from './AppearanceCard'
+import { ContainersCard } from './ContainersCard'
 import { IntegrationsCard } from './IntegrationsCard'
 import { KnowledgeCard } from './KnowledgeCard'
 import { MemoryCard } from './MemoryCard'
@@ -23,6 +24,7 @@ const PAGES: { id: string; label: string; sub: string; body: () => ReactNode }[]
   { id: 'appearance', label: 'Appearance', sub: 'Theme, colours, font, light or dark, text size.', body: () => <AppearanceCard /> },
   { id: 'models', label: 'Models', sub: 'The model providers agents run on, and each model\'s context size.', body: () => <><ProvidersCard /><ModelContextCard /></> },
   { id: 'runs', label: 'Runs', sub: 'Tool output, command timeouts and compaction: how much a run sends its model.', body: () => <RunsCard /> },
+  { id: 'containers', label: 'Containers', sub: 'Docker / Podman isolation, sandbox images, network policy and resource limits.', body: () => <ContainersCard /> },
   { id: 'prompts', label: 'Prompts', sub: 'What agents are told: your instructions, the built-in prompts, and a preview.', body: () => <PromptsCard /> },
   { id: 'memory', label: 'Memory', sub: 'Models, schedule, approval and hints. The memories themselves are on the Memory page.', body: () => <MemoryCard /> },
   { id: 'knowledge', label: 'Knowledge', sub: 'Hints, chunking, refresh and summaries. The knowledge bases themselves are on the Knowledge page.', body: () => <KnowledgeCard /> },

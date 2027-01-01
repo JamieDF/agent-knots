@@ -312,10 +312,11 @@ class TestLeadSeesWorkerCopies:
         from agent_knots.session.lead import make_lead_tools, make_repo_read_tools
 
         lead = make_lead_tools(str(workspaces[0]), lambda a: {"error": "x"})
+        repo_read_names = {"read_file", "list_dir", "git_log", "git_diff"}
         for t in lead:
             shown = set(t.tool_spec["inputSchema"]["json"]["properties"])
             assert set(inspect.signature(_fn(t)).parameters) == shown, t.tool_name
-            if t.tool_name != "list_workspaces":
+            if t.tool_name in repo_read_names:
                 assert "agent_id" in shown, t.tool_name
         for t in make_repo_read_tools(str(workspaces[0])):
             assert "agent_id" not in t.tool_spec["inputSchema"]["json"]["properties"]

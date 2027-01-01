@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { ContainerInfo } from '../../lib/api'
 import type { BrowserTab } from './types'
 
 /** A small in-panel browser — real tabs, like the one on your desktop.
@@ -18,7 +19,7 @@ import type { BrowserTab } from './types'
  * per-tab process model.
  */
 export function BrowserPanel({
-  tabs, activeTabId, onSelectTab, onCloseTab, onNewTab, onUrlChange,
+  tabs, activeTabId, onSelectTab, onCloseTab, onNewTab, onUrlChange, container, onPreviewPort,
 }: {
   tabs: BrowserTab[]
   activeTabId: string
@@ -26,10 +27,32 @@ export function BrowserPanel({
   onCloseTab: (id: string) => void
   onNewTab: () => void
   onUrlChange: (tabId: string, url: string) => void
+  container?: ContainerInfo | null
+  onPreviewPort?: (port: number) => Promise<void>
 }) {
   const activeTab = tabs.find(t => t.id === activeTabId) ?? tabs[0]
   const [draft, setDraft] = useState(activeTab?.url ?? '')
   const [reloadKey, setReloadKey] = useState(0)
+  const [portDraft, setPortDraft] = useState('')
+  const [portErr, setPortErr] = useState('')
+  const [forwarding, setForwarding] = useState(false)
+
+  const handleForwardPort = async () => {
+    const p = Number(portDraft.trim())
+    if (!onPreviewPort || !Number.isInteger(p) || p < 1 || p > 65535) {
+      setPortErr('Enter a port (1–65535)')
+      return
+    }
+    setForwarding(true); setPortErr('')
+    try {
+      await onPreviewPort(p)
+      setPortDraft('')
+    } catch (e) {
+      setPortErr(e instanceof Error ? e.message : 'Preview failed')
+    } finally {
+      setForwarding(false)
+    }
+  }
 
   useEffect(() => { setDraft(activeTab?.url ?? '') }, [activeTab?.id, activeTab?.url])
 
@@ -103,6 +126,45 @@ export function BrowserPanel({
           ↗
         </a>
       </div>
+      {container && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', padding: '5px 8px', borderBottom: 'var(--bw) solid var(--line)', background: 'var(--card2)', fontSize: 11.5 }}>
+          <span style={{ color: 'var(--mut)', fontWeight: 600 }}>Container preview:</span>
+          {container.preview_available ? (
+            <>
+              {(container.ports ?? []).map(p => (
+                <button
+                  key={p.container_port}
+                  type="button"
+                  onClick={() => activeTab && onUrlChange(activeTab.id, p.url)}
+                  title={`Open container :${p.container_port} via ${p.url}`}
+                  style={{ padding: '2px 7px', borderRadius: 99, background: 'var(--acc-soft)', color: 'var(--acc)', fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 600 }}
+                >
+                  :{p.container_port} → :{p.host_port}
+                </button>
+              ))}
+              <input
+                aria-label="Preview container port"
+                value={portDraft}
+                onChange={e => setPortDraft(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') handleForwardPort() }}
+                placeholder="Port (e.g. 5173)"
+                style={{ width: 108, padding: '2px 6px', borderRadius: 'var(--r-xs)', border: 'var(--bw) solid var(--line2)', background: 'var(--card)', color: 'var(--ink)', fontFamily: 'var(--font-mono)', fontSize: 11 }}
+              />
+              <button
+                type="button"
+                onClick={handleForwardPort}
+                disabled={forwarding}
+                style={{ padding: '2px 8px', borderRadius: 'var(--r-xs)', fontSize: 11, fontWeight: 600, background: 'var(--acc)', color: 'var(--acc-ink)' }}
+              >
+                {forwarding ? '…' : 'Preview'}
+              </button>
+              {portErr && <span style={{ color: 'var(--err)', fontSize: 11 }}>{portErr}</span>}
+            </>
+          ) : (
+            <span style={{ color: 'var(--mut)' }}>Disabled (air-gapped network=none)</span>
+          )}
+        </div>
+      )}
       <div style={{ flex: 1, minHeight: 0 }}>
         {activeTab?.url ? (
           <iframe

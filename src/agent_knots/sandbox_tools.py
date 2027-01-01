@@ -281,6 +281,7 @@ def make_sandboxed_shell(
     session_id: str = "", background_pids: list[int] | None = None,
     env_provider: Callable[[], dict[str, str]] | None = None,
     cancel_signal_provider: Callable[[], threading.Event] | None = None,
+    container: Any = None,
 ):
     """Create a shell tool that defaults cwd to the workspace directory.
 
@@ -330,6 +331,8 @@ def make_sandboxed_shell(
             }
         env = env_provider() if env_provider else None
         if background:
+            if container is not None:
+                return container.exec_background(command, session_id=session_id, env=env)
             result = run_background(command, cwd=workspace, session_id=session_id, env=env)
             if background_pids is not None and "pid" in result:
                 background_pids.append(result["pid"])
@@ -338,10 +341,16 @@ def make_sandboxed_shell(
 
         rs = runs.load()
         timeout, note = resolve_timeout(timeout_seconds, rs)
-        result = run_confined(
-            command, cwd=workspace, timeout=timeout, max_output=max_output, env=env,
-            cancel_signal=cancel_signal,
-        )
+        if container is not None:
+            result = container.exec_command(
+                command, timeout=timeout, max_output=max_output, env=env,
+                cancel_signal=cancel_signal,
+            )
+        else:
+            result = run_confined(
+                command, cwd=workspace, timeout=timeout, max_output=max_output, env=env,
+                cancel_signal=cancel_signal,
+            )
         if note:
             result["note"] = note
         if "error" in result and "timed out" in str(result["error"]):
